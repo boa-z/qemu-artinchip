@@ -102,3 +102,7 @@ config IP_OCTAL_232
 config DW8250
     bool
     select SERIAL_MM
+
+config ARTINCHIP_UART
+    bool
+    select DW8250
