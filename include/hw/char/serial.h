@@ -58,6 +58,7 @@
 #define UART_FCR_XFR        0x04    /* XMIT Fifo Reset */
 #define UART_FCR_RFR        0x02    /* RCVR Fifo Reset */
 #define UART_FCR_FE         0x01    /* FIFO Enable */
+#define UART_LCR_DLAB       0x80    /* Divisor latch access bit */
 
 struct SerialState {
     DeviceState parent;
@@ -93,6 +94,11 @@ struct SerialState {
     Fifo8 xmit_fifo;
     /* Interrupt trigger level for recv_fifo */
     uint8_t recv_fifo_itl;
+    unsigned fifo_size;
+    bool programmable_thre;
+    bool tx_halted;
+    void (*update_fifo)(void *opaque);
+    void *update_fifo_opaque;
 
     QEMUTimer *fifo_timeout_timer;
     int timeout_ipending;           /* timeout interrupt pending state */
@@ -109,5 +115,8 @@ extern const MemoryRegionOps serial_io_ops;
 
 #define TYPE_SERIAL "serial"
 OBJECT_DECLARE_SIMPLE_TYPE(SerialState, SERIAL)
+
+unsigned serial_tx_threshold(const SerialState *s);
+void serial_set_tx_halt(SerialState *s, bool halt);
 
 #endif
