@@ -2007,7 +2007,7 @@ static void test_codec_dma(void)
     qtest_quit(qts);
 }
 
-static void test_codec_capture_path(bool adc)
+static void test_codec_capture_path(bool adc, bool stereo)
 {
     QTestState *qts = qtest_init("-M artinchip-d213-evb -audio driver=none");
     unsigned port = adc ? CODEC_ADC_DMA : CODEC_DMA;
@@ -2020,7 +2020,9 @@ static void test_codec_capture_path(bool adc)
     unsigned status = adc ? 0x8c : 0x3c;
     uint32_t reset_status = adc ? 0 : 0x800000;
     uint32_t descriptor = SRAM_BASE + 0x4000;
-    uint32_t config = (1 << 25) | (1 << 16) | (1 << 9) | (1 << 8) | port;
+    unsigned width = stereo ? 2 : 1;
+    uint32_t config = (width << 25) | (1 << 16) | (width << 9) |
+                      (1 << 8) | port;
 
     qtest_writel(qts, CMU_CODEC, 0x3100);
     qtest_writel(qts, CMU_DMA, 0x3000);
@@ -2034,8 +2036,9 @@ static void test_codec_capture_path(bool adc)
     g_assert_cmpuint(qtest_readl(qts, DMA_LEFT), ==, 4);
 
     qtest_writel(qts, CODEC_BASE + enable, 1 << 3);
-    qtest_writel(qts, CODEC_BASE + fifo, 1);
-    qtest_writel(qts, CODEC_BASE + control, 1 << enable_bit);
+    qtest_writel(qts, CODEC_BASE + fifo, stereo ? 3 : 1);
+    qtest_writel(qts, CODEC_BASE + control,
+                 (1 << enable_bit) | (stereo ? 1 << 15 : 0));
     qtest_writel(qts, CODEC_BASE + 0x60, 1);
     qtest_clock_step(qts, 10000000);
     qtest_clock_step(qts, 2000);
@@ -2051,12 +2054,17 @@ static void test_codec_capture_path(bool adc)
 
 static void test_codec_dmic_capture(void)
 {
-    test_codec_capture_path(false);
+    test_codec_capture_path(false, false);
+}
+
+static void test_codec_dmic_stereo_capture(void)
+{
+    test_codec_capture_path(false, true);
 }
 
 static void test_codec_adc_capture(void)
 {
-    test_codec_capture_path(true);
+    test_codec_capture_path(true, false);
 }
 
 static void test_codec_wav_path(bool stereo)
@@ -3419,6 +3427,8 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/codec-dma", test_codec_dma);
     qtest_add_func("/artinchip-d213/codec-dmic-capture",
                    test_codec_dmic_capture);
+    qtest_add_func("/artinchip-d213/codec-dmic-stereo-capture",
+                   test_codec_dmic_stereo_capture);
     qtest_add_func("/artinchip-d213/codec-adc-capture", test_codec_adc_capture);
     qtest_add_func("/artinchip-d213/codec-wav", test_codec_wav);
     qtest_add_func("/artinchip-d213/codec-stereo-wav", test_codec_stereo_wav);

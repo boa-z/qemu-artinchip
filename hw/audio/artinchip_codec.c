@@ -13,6 +13,7 @@
 #include "migration/vmstate.h"
 
 #define CODEC_DMIC_IF       0x00
+#define CODEC_DMIC_SHIFT    BIT(15)
 #define CODEC_TX_IF         0x24
 #define CODEC_DMIC_FIFO     0x30
 #define CODEC_TX_FIFO       0x34
@@ -99,6 +100,12 @@ static bool codec_enabled(const ArtInChipCodecState *s, CodecChannel channel)
            (s->regs[fifo_regs[channel] / 4] & 3);
 }
 
+static bool codec_dmic_packed(const ArtInChipCodecState *s)
+{
+    return (s->regs[CODEC_DMIC_IF / 4] & CODEC_DMIC_SHIFT) &&
+           (s->regs[CODEC_DMIC_FIFO / 4] & 3) == 3;
+}
+
 static void codec_update_requests(ArtInChipCodecState *s)
 {
     qemu_set_irq(s->request[CODEC_TX], codec_enabled(s, CODEC_TX) &&
@@ -106,7 +113,7 @@ static void codec_update_requests(ArtInChipCodecState *s)
                  s->fifo[CODEC_TX].used < CODEC_FIFO_DEPTH);
     qemu_set_irq(s->request[CODEC_DMIC], codec_enabled(s, CODEC_DMIC) &&
                  (s->regs[CODEC_FIFO_ENABLE / 4] & BIT(3)) &&
-                 s->fifo[CODEC_DMIC].used);
+                 s->fifo[CODEC_DMIC].used >= (codec_dmic_packed(s) ? 2 : 1));
     qemu_set_irq(s->request[CODEC_ADC], !s->v11 &&
                  codec_enabled(s, CODEC_ADC) &&
                  (s->regs[CODEC_ADC_ENABLE / 4] & BIT(3)) &&
@@ -270,15 +277,22 @@ static uint64_t codec_read(void *opaque, hwaddr offset, unsigned size)
         return s->fifo[CODEC_ADC].transferred;
     case ARTINCHIP_CODEC_DMIC_DATA:
     case ARTINCHIP_CODEC_ADC_DATA: {
-        CodecFifo *fifo = &s->fifo[offset == ARTINCHIP_CODEC_DMIC_DATA ?
-                                  CODEC_DMIC : CODEC_ADC];
+        bool dmic = offset == ARTINCHIP_CODEC_DMIC_DATA;
+        CodecFifo *fifo = &s->fifo[dmic ? CODEC_DMIC : CODEC_ADC];
+        bool packed = dmic && size == 4 && codec_dmic_packed(s);
+        unsigned count = packed ? 2 : 1;
         uint32_t sample;
 
-        if (!fifo->used) {
+        if (fifo->used < count) {
             return 0;
         }
         sample = fifo->sample[fifo->start];
-        codec_pop(fifo, 1);
+        if (packed) {
+            uint32_t right = fifo->sample[(fifo->start + 1) % CODEC_FIFO_DEPTH];
+
+            sample = (sample >> 16) | (right & 0xffff0000);
+        }
+        codec_pop(fifo, count);
         codec_update_requests(s);
         return size == 2 ? sample >> 16 : sample;
     }
