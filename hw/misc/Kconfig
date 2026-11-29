@@ -8,6 +8,9 @@ config ARTINCHIP_CE
 config ARTINCHIP_CMU
     bool
 
+config ARTINCHIP_GPAI
+    bool
+
 config ARTINCHIP_WRI
     bool
 

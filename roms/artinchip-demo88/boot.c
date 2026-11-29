@@ -29,7 +29,13 @@
 #define IMAGE_BUFFER_ADDR 0x30040800
 #define PSRAM_BASE 0x40000000
 #define PSRAM_END 0x40800000
+#define NOR_SPL_PART_BYTES (512 * 1024)
+#define BOOT_SPI0_NOR 0x44
 #define BOOT_SPI0_NAND 0x45
+
+#ifndef DEMO88_BOOT_NOR
+#define DEMO88_BOOT_NOR 0
+#endif
 
 #define MMIO32(address) (*(volatile uint32_t *)(address))
 #define MMIO8(address) (*(volatile uint8_t *)(address))
@@ -188,13 +194,44 @@ static bool image_valid(const ImageHeader *image, size_t available)
            checksum(image, image->image_len) == UINT32_MAX;
 }
 
-static void load_spl(const uint8_t *buffer, size_t length,
-                     uint32_t last_checksum)
+static bool spl_valid(const ImageHeader *spl, size_t length)
+{
+    return image_valid(spl, length) &&
+           spl->load_address >= PSRAM_BASE && spl->load_address < PSRAM_END &&
+           spl->image_len <= PSRAM_END - spl->load_address &&
+           spl->firmware_len &&
+           spl->firmware_len <= spl->image_len - BOOT_HEADER_BYTES &&
+           spl->entry_point >= spl->load_address + BOOT_HEADER_BYTES &&
+           spl->entry_point < spl->load_address + BOOT_HEADER_BYTES +
+                              spl->firmware_len &&
+           !(spl->entry_point & 1) &&
+           spl->private_offset <= spl->image_len &&
+           spl->private_len <= spl->image_len - spl->private_offset &&
+           !(spl->private_offset & 3);
+}
+
+static void start_spl(const ImageHeader *spl, uint32_t boot_source)
+{
+    uint8_t *destination = (uint8_t *)spl->load_address;
+    void (*entry)(uint32_t, void *);
+
+    for (size_t offset = 0; offset < spl->image_len; offset++) {
+        destination[offset] = ((const uint8_t *)spl)[offset];
+    }
+    boot_print(boot_source == BOOT_SPI0_NOR ?
+               "Demo88 boot ROM: SPI NOR SPL\r\n" :
+               "Demo88 boot ROM: SPI NAND SPL\r\n");
+    asm volatile ("fence.i" : : : "memory");
+    entry = (void (*)(uint32_t, void *))spl->entry_point;
+    entry(boot_source, spl->private_len ? destination + spl->private_offset
+                                      : NULL);
+}
+
+static void nand_load_spl(const uint8_t *buffer, size_t length,
+                          uint32_t last_checksum)
 {
     const ImageHeader *pbp = (const ImageHeader *)buffer;
     const ImageHeader *spl;
-    uint8_t *destination;
-    void (*entry)(uint32_t, void *);
     size_t final_page = length - NAND_PAGE_BYTES;
     size_t image_end;
 
@@ -206,18 +243,7 @@ static void load_spl(const uint8_t *buffer, size_t length,
     }
 
     spl = (const ImageHeader *)(buffer + pbp->loader_offset);
-    if (!image_valid(spl, length - pbp->loader_offset) ||
-        spl->load_address < PSRAM_BASE || spl->load_address >= PSRAM_END ||
-        spl->image_len > PSRAM_END - spl->load_address ||
-        !spl->firmware_len ||
-        spl->firmware_len > spl->image_len - BOOT_HEADER_BYTES ||
-        spl->entry_point < spl->load_address + BOOT_HEADER_BYTES ||
-        spl->entry_point >= spl->load_address + BOOT_HEADER_BYTES +
-                            spl->firmware_len ||
-        (spl->entry_point & 1) ||
-        spl->private_offset > spl->image_len ||
-        spl->private_len > spl->image_len - spl->private_offset ||
-        (spl->private_offset & 3)) {
+    if (!spl_valid(spl, length - pbp->loader_offset)) {
         boot_print("Demo88 boot ROM: invalid SPL image\r\n");
         return;
     }
@@ -232,25 +258,15 @@ static void load_spl(const uint8_t *buffer, size_t length,
         return;
     }
 
-    destination = (uint8_t *)spl->load_address;
-    for (size_t offset = 0; offset < spl->image_len; offset++) {
-        destination[offset] = ((const uint8_t *)spl)[offset];
-    }
-    boot_print("Demo88 boot ROM: SPI NAND SPL\r\n");
-    asm volatile ("fence.i" ::: "memory");
-    entry = (void (*)(uint32_t, void *))spl->entry_point;
-    entry(BOOT_SPI0_NAND, spl->private_len ? destination + spl->private_offset
-                                         : NULL);
+    start_spl(spl, BOOT_SPI0_NAND);
 }
 
-void demo88_boot(void)
+static void nand_boot(void)
 {
     NandPageTable *table = (NandPageTable *)PAGE_TABLE_ADDR;
     uint8_t *buffer = (uint8_t *)IMAGE_BUFFER_ADDR;
     uint32_t last_checksum = 0;
 
-    MMIO32(CMU_QSPI0) = 0x3100;
-    MMIO32(QSPI_CFG) = 0x83;
     if (!nand_read_table(table) ||
         table->magic != TABLE_MAGIC ||
         table->page_bytes != NAND_PAGE_BYTES ||
@@ -281,5 +297,68 @@ void demo88_boot(void)
             return;
         }
     }
-    load_spl(buffer, (table->page_count - 1) * NAND_PAGE_BYTES, last_checksum);
+    nand_load_spl(buffer, (table->page_count - 1) * NAND_PAGE_BYTES,
+                  last_checksum);
+}
+
+static bool nor_read(uint32_t address, void *data, size_t length)
+{
+    uint32_t command = 0x03 | (address >> 16) << 8 |
+                       ((address >> 8) & 0xff) << 16 | (address & 0xff) << 24;
+
+    return spi_transfer(command, 4, data, length);
+}
+
+static bool nor_read_image(uint32_t offset, uint8_t *buffer)
+{
+    const ImageHeader *image = (const ImageHeader *)buffer;
+    size_t limit = NOR_SPL_PART_BYTES - offset;
+    size_t length;
+
+    if (limit < BOOT_HEADER_BYTES ||
+        !nor_read(offset, buffer, BOOT_HEADER_BYTES)) {
+        return false;
+    }
+    length = image->image_len;
+    if (image->magic != BOOT_MAGIC || length < BOOT_HEADER_BYTES ||
+        length > limit) {
+        return false;
+    }
+    return length == BOOT_HEADER_BYTES ||
+           nor_read(offset + BOOT_HEADER_BYTES, buffer + BOOT_HEADER_BYTES,
+                    length - BOOT_HEADER_BYTES);
+}
+
+static void nor_boot(void)
+{
+    uint8_t *buffer = (uint8_t *)IMAGE_BUFFER_ADDR;
+    const ImageHeader *image = (const ImageHeader *)buffer;
+    uint32_t offset;
+
+    if (!nor_read_image(0, buffer) || !image_valid(image, NOR_SPL_PART_BYTES) ||
+        image->firmware_len || image->loader_offset < image->image_len ||
+        image->loader_offset > NOR_SPL_PART_BYTES - BOOT_HEADER_BYTES ||
+        (image->loader_offset & 3)) {
+        boot_print("Demo88 boot ROM: invalid PBP header\r\n");
+        return;
+    }
+
+    offset = image->loader_offset;
+    if (!nor_read_image(offset, buffer) ||
+        !spl_valid(image, NOR_SPL_PART_BYTES - offset)) {
+        boot_print("Demo88 boot ROM: invalid SPL image\r\n");
+        return;
+    }
+    start_spl(image, BOOT_SPI0_NOR);
+}
+
+void demo88_boot(void)
+{
+    MMIO32(CMU_QSPI0) = 0x3100;
+    MMIO32(QSPI_CFG) = 0x83;
+    if (DEMO88_BOOT_NOR) {
+        nor_boot();
+    } else {
+        nand_boot();
+    }
 }

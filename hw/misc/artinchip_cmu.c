@@ -44,6 +44,7 @@
 #define CMU_CAN0        0x980
 #define CMU_CAN1        0x984
 #define CMU_ADCIM       0x9a0
+#define CMU_GPAI        0x9a4
 #define CMU_TSEN        0x9ac
 #define CMU_VERSION     0xffc
 #define CMU_SIZE        0x1000
@@ -78,6 +79,7 @@ struct ArtInChipCMUState {
     Clock *syscfg_clock;
     Clock *adcim_bus_clock;
     Clock *adcim_clock;
+    Clock *gpai_clock;
     Clock *tsen_clock;
     Clock *psadc_bus_clock;
     Clock *psadc_clock;
@@ -104,6 +106,7 @@ struct ArtInChipCMUState {
     qemu_irq usb_phy_reset[2];
     qemu_irq gmac_reset[2];
     qemu_irq adcim_reset;
+    qemu_irq gpai_reset;
     qemu_irq tsen_reset;
     qemu_irq psadc_reset;
     qemu_irq de_reset;
@@ -125,6 +128,7 @@ struct ArtInChipCMUState {
     uint32_t usbd;
     uint32_t dvp;
     uint32_t adcim;
+    uint32_t gpai;
     uint32_t tsen;
     uint32_t psadc;
     uint32_t usb_host[2];
@@ -266,6 +270,8 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
         return s->can[(offset - CMU_CAN0) / 4];
     case CMU_ADCIM:
         return s->adcim;
+    case CMU_GPAI:
+        return s->gpai;
     case CMU_TSEN:
         return s->tsen;
     case CMU_PSADC:
@@ -495,6 +501,14 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
             qemu_irq_pulse(s->adcim_reset);
         }
         break;
+    case CMU_GPAI:
+        old = s->gpai;
+        s->gpai = value & CMU_BUS_MASK;
+        clock_update_hz(s->gpai_clock, s->gpai == CMU_BUS_MASK ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->gpai & CMU_RESET_N)) {
+            qemu_irq_pulse(s->gpai_reset);
+        }
+        break;
     case CMU_TSEN:
         old = s->tsen;
         s->tsen = value & CMU_BUS_MASK;
@@ -558,6 +572,7 @@ static void artinchip_cmu_init(Object *obj)
     s->syscfg_clock = qdev_init_clock_out(DEVICE(s), "syscfg-clock");
     s->adcim_bus_clock = qdev_init_clock_out(DEVICE(s), "adcim-bus-clock");
     s->adcim_clock = qdev_init_clock_out(DEVICE(s), "adcim-clock");
+    s->gpai_clock = qdev_init_clock_out(DEVICE(s), "gpai-clock");
     s->tsen_clock = qdev_init_clock_out(DEVICE(s), "tsen-clock");
     s->psadc_bus_clock = qdev_init_clock_out(DEVICE(s), "psadc-bus-clock");
     s->psadc_clock = qdev_init_clock_out(DEVICE(s), "psadc-clock");
@@ -612,6 +627,7 @@ static void artinchip_cmu_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), &s->syscfg_reset, "syscfg-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->dma_reset, "dma-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->adcim_reset, "adcim-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->gpai_reset, "gpai-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->tsen_reset, "tsen-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->psadc_reset, "psadc-reset", 1);
     memory_region_init_io(&s->iomem, obj, &artinchip_cmu_ops, s,
@@ -628,6 +644,7 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     s->dma = 0;
     s->ce = 0;
     s->adcim = 0;
+    s->gpai = 0;
     s->tsen = 0;
     s->psadc = 0;
     s->sid = CMU_MOD_ENABLE;
@@ -667,6 +684,7 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     }
     clock_update_hz(s->adcim_bus_clock, 0);
     clock_update_hz(s->adcim_clock, 0);
+    clock_update_hz(s->gpai_clock, 0);
     clock_update_hz(s->tsen_clock, 0);
     clock_update_hz(s->psadc_bus_clock, 0);
     clock_update_hz(s->psadc_clock, 0);
@@ -698,6 +716,25 @@ static int artinchip_cmu_post_load(void *opaque, int version_id)
     }
     return 0;
 }
+
+static bool artinchip_cmu_gpai_needed(void *opaque)
+{
+    ArtInChipCMUState *s = opaque;
+
+    return s->gpai != 0;
+}
+
+static const VMStateDescription vmstate_artinchip_cmu_gpai = {
+    .name = TYPE_ARTINCHIP_CMU "/gpai",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_cmu_gpai_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(gpai, ArtInChipCMUState),
+        VMSTATE_CLOCK(gpai_clock, ArtInChipCMUState),
+        VMSTATE_END_OF_LIST()
+    },
+};
 
 static const VMStateDescription vmstate_artinchip_cmu = {
     .name = TYPE_ARTINCHIP_CMU,
@@ -766,6 +803,10 @@ static const VMStateDescription vmstate_artinchip_cmu = {
         VMSTATE_CLOCK_V(dvp_clock, ArtInChipCMUState, 19),
         VMSTATE_CLOCK_V(usbd_clock, ArtInChipCMUState, 19),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_artinchip_cmu_gpai,
+        NULL
     },
 };
 

@@ -70,6 +70,10 @@
 #define I2C_STOP BIT(9)
 #define I2C_RESTART BIT(10)
 #define NAND_IMAGE_SIZE ((2048 + 64) * (128 * MiB / 2048))
+#define CMU_GPAI 0x180209a4
+#define GPAI_BASE 0x19251000
+#define GPAI_CH7_BASE (GPAI_BASE + 0x100 + 7 * 0x40)
+#define CLIC_GPAI_IP (0x20801000 + 92 * 4)
 
 static void test_gtc_gate(void)
 {
@@ -394,6 +398,33 @@ static void test_warm_reset_flags(void)
     qtest_quit(qts);
 }
 
+static void test_gpai_single_sample(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-demo88-nor");
+
+    g_assert_cmphex(qtest_readl(qts, GPAI_BASE + 0xffc), ==, 0);
+    qtest_writel(qts, CMU_GPAI, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, GPAI_BASE + 0xffc), ==, 0x100);
+    qtest_writel(qts, GPAI_BASE, BIT(15) | BIT(0));
+    qtest_writel(qts, GPAI_BASE + 4, BIT(7));
+    qtest_writel(qts, GPAI_CH7_BASE + 0x04, 1);
+    qtest_writel(qts, GPAI_CH7_BASE + 0x20, 0x100);
+    qtest_writel(qts, GPAI_CH7_BASE, 0x2f01);
+    g_assert_cmphex(qtest_readb(qts, CLIC_GPAI_IP), ==, 0);
+    qtest_clock_step(qts, 3000);
+    g_assert_cmphex(qtest_readb(qts, CLIC_GPAI_IP), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE), ==, 0x00072f00);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE + 0x20), ==, 0x01000100);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE + 0x24), ==, 0x800);
+    qtest_writel(qts, GPAI_CH7_BASE + 0x04, BIT(16) | BIT(0));
+    g_assert_cmphex(qtest_readb(qts, CLIC_GPAI_IP), ==, 0);
+    qtest_writel(qts, CMU_GPAI, 0x1000);
+    qtest_writel(qts, CMU_GPAI, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, GPAI_BASE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE + 0x20), ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -408,5 +439,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/ve-jpeg-rgb", test_ve_jpeg_rgb);
     qtest_add_func("/artinchip-demo88/gt911-route", test_gt911_route);
     qtest_add_func("/artinchip-demo88/warm-reset-flags", test_warm_reset_flags);
+    qtest_add_func("/artinchip-demo88/gpai-single-sample",
+                   test_gpai_single_sample);
     return g_test_run();
 }

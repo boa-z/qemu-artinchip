@@ -24,6 +24,7 @@ if unpack_edk2_blobs
 endif
 
 blobs = [
+  'artinchip-demo88-nor-rom.bin',
   'artinchip-demo88-rom.bin',
   'ast27x0_bootrom.bin',
   'bios.bin',

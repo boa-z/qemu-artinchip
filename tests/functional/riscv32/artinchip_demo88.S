@@ -3,8 +3,8 @@
 .section .text
 .globl _start
 _start:
-#ifdef NAND_BOOT
-    li t0, 0x45
+#ifdef BOOT_SOURCE
+    li t0, BOOT_SOURCE
     bne a0, t0, fail
     li t0, 0x40000000
     lw t1, 0x40(t0)
