@@ -460,9 +460,14 @@ The stock Luban 5.10.44 NAND image reaches the shell and registers
 write. In ``aic_core_hw_init1()``, the vendor driver calls
 ``aic_writel(gg, USBDEVFUNC, USBDEVFUNC_SFTDISCON)`` with the value and
 register arguments reversed, issuing a word store at offset ``0x2``.
-The guest image was left unchanged. The loopback test with that image
-shows the UDC remains unattached. QTest exercises control and bulk
-traffic separately through the emulated USB1 EHCI controller.
+The stock image remains unattached in the loopback test. A separate
+Luban build with the arguments corrected enumerates the FunctionFS
+gadget as ``18d1:4e26`` on USB1. The UDC preserves the EP0 OUT enable
+across a USB bus reset so an already queued SETUP request remains armed.
+QTest covers a SETUP buffer armed before reset and exercises control and
+bulk traffic through the emulated USB1 EHCI controller. In the corrected
+Luban build, an ADB client running in the guest selected the USB transport
+with ``adb -d`` and received the output of a shell command over the loopback.
 
 UART DMA
 --------

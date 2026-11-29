@@ -183,10 +183,12 @@ static void udc_bus_reset(USBDevice *dev)
 
     for (unsigned ep = 0; ep < UDC_EPS; ep++) {
         s->regs[UDC_IN_CONF / 4 + ep] &= ~(UDC_EP_ENABLE | UDC_EP_STALL);
-        s->regs[UDC_OUT_CONF / 4 + ep] &= ~(UDC_EP_ENABLE | UDC_EP_STALL);
+        s->regs[UDC_OUT_CONF / 4 + ep] &=
+            ~(UDC_EP_STALL | (ep ? UDC_EP_ENABLE : 0));
         s->regs[UDC_IN_ISR / 4 + ep] = 0;
         s->regs[UDC_OUT_ISR / 4 + ep] = 0;
     }
+    memset(s->transferred, 0, sizeof(s->transferred));
     memset(s->tx_used, 0, sizeof(s->tx_used));
     udc_flush_rx(s);
     s->set_address = false;
