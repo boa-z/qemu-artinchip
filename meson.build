@@ -2291,6 +2291,7 @@ config_host_data.set('CONFIG_HMP', have_hmp)
 config_host_data.set('CONFIG_ARTINCHIP_VE_JPEG', ve_jpeg.found())
 config_host_data.set('CONFIG_ARTINCHIP_VE_AVC',
                      ve_avcodec.found() and ve_avutil.found())
+config_host_data.set('CONFIG_ARTINCHIP_CE_RSA', gmp.found())
 config_host_data.set('CONFIG_HAVE_RUST', have_rust)
 audio_drivers_selected = []
 if have_system

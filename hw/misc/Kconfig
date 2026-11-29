@@ -1,6 +1,10 @@
 config ARTINCHIP_ADCIM
     bool
 
+config ARTINCHIP_CE
+    bool
+    select PTIMER
+
 config ARTINCHIP_CMU
     bool
 
