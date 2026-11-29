@@ -323,6 +323,7 @@ struct CPUArchState {
     bool thead_mm;
     bool thead_isa_disabled;
     bool thead_ucme_disabled;
+    uint32_t thead_mexstatus;
 
     uint64_t mip;
     /*
@@ -360,6 +361,8 @@ struct CPUArchState {
     uint64_t scause;
 
     uint64_t mtvec;
+    uint64_t mtvt;
+    uint8_t clic_level;
     uint64_t mepc;
     uint64_t mcause;
     uint64_t mtval;  /* since: priv-1.10.0 */
@@ -580,6 +583,9 @@ struct ArchCPU {
     CPUState parent_obj;
 
     CPURISCVState env;
+#ifndef CONFIG_USER_ONLY
+    struct RISCVCLICState *clic;
+#endif
 
     GDBFeature dyn_csr_feature;
     GDBFeature dyn_vreg_feature;

@@ -39,6 +39,7 @@
 #define CSR_TH_MCINDEX         0x7d3
 #define CSR_TH_MCDATA0         0x7d4
 #define CSR_TH_MCDATA1         0x7d5
+#define CSR_TH_MEXSTATUS       0x7e1
 #define CSR_TH_MSMPR           0x7f3
 #define CSR_TH_CPUID           0xfc0
 #define CSR_TH_MAPBADDR        0xfc1
@@ -119,6 +120,26 @@ static bool test_thead_mvendorid(RISCVCPU *cpu)
     return cpu->cfg.mvendorid == THEAD_VENDOR_ID;
 }
 
+static bool test_thead_isr(RISCVCPU *cpu)
+{
+    return cpu->cfg.thead_isr;
+}
+
+static RISCVException read_th_mexstatus(CPURISCVState *env, int csrno,
+                                       target_ulong *val)
+{
+    *val = env->thead_mexstatus;
+    return RISCV_EXCP_NONE;
+}
+
+static RISCVException write_th_mexstatus(CPURISCVState *env, int csrno,
+                                        target_ulong val, uintptr_t ra)
+{
+    env->thead_mexstatus = val & (THEAD_MEXSTATUS_SPUSHEN |
+                                  THEAD_MEXSTATUS_SPSWAPEN);
+    return RISCV_EXCP_NONE;
+}
+
 static RISCVException read_th_xstatus(CPURISCVState *env, int csrno,
                                       target_ulong *val)
 {
@@ -176,6 +197,12 @@ static RISCVException write_th_sxstatus(CPURISCVState *env, int csrno,
 }
 
 const RISCVCSR th_csr_list[] = {
+    {
+        .csrno = CSR_TH_MEXSTATUS,
+        .insertion_test = test_thead_isr,
+        .csr_ops = { "th.mexstatus", mmode,
+                     read_th_mexstatus, write_th_mexstatus }
+    },
     {
         .csrno = CSR_TH_MXSTATUS,
         .insertion_test = test_thead_mvendorid,

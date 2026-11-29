@@ -38,7 +38,7 @@ static uint8_t clic_low_mask(unsigned int bits)
     return 0xff >> bits;
 }
 
-static bool clic_pending(RISCVCLICState *s, unsigned int irq)
+static bool clic_pending(const RISCVCLICState *s, unsigned int irq)
 {
     if (s->attr[irq] & CLIC_EDGE) {
         return s->pending[irq];
@@ -46,21 +46,30 @@ static bool clic_pending(RISCVCLICState *s, unsigned int irq)
     return s->input[irq] ^ !!(s->attr[irq] & CLIC_INVERTED);
 }
 
-static void clic_update(RISCVCLICState *s)
+static int clic_select_irq(const RISCVCLICState *s, uint8_t min_level,
+                           bool include_shv, uint8_t *level)
 {
     uint8_t level_mask = clic_low_mask(MIN(s->level_bits, s->control_bits));
     uint8_t best_control = 0;
+    int best_irq = -1;
 
-    s->best_irq = -1;
+    min_level = MAX(min_level, s->threshold);
     for (unsigned int irq = 0; irq < s->num_sources; irq++) {
-        if (s->enable[irq] && clic_pending(s, irq) &&
-            (s->control[irq] | level_mask) > s->threshold &&
+        if (s->enable[irq] && (include_shv || !(s->attr[irq] & CLIC_SHV)) &&
+            clic_pending(s, irq) &&
+            (s->control[irq] | level_mask) > min_level &&
             s->control[irq] >= best_control) {
             best_control = s->control[irq];
-            s->best_irq = irq;
+            best_irq = irq;
         }
     }
-    s->best_level = best_control | level_mask;
+    *level = best_control | level_mask;
+    return best_irq;
+}
+
+static void clic_update(RISCVCLICState *s)
+{
+    s->best_irq = clic_select_irq(s, 0, true, &s->best_level);
     qemu_set_irq(s->irq, s->best_irq >= 0);
 }
 
@@ -76,9 +85,15 @@ bool riscv_clic_get_irq(RISCVCLICState *s, uint8_t active_level,
     return true;
 }
 
+int riscv_clic_next_irq(const RISCVCLICState *s, uint8_t previous_level,
+                       uint8_t *level)
+{
+    return clic_select_irq(s, previous_level, false, level);
+}
+
 void riscv_clic_ack_irq(RISCVCLICState *s, unsigned int irq)
 {
-    if ((s->attr[irq] & (CLIC_EDGE | CLIC_SHV)) == (CLIC_EDGE | CLIC_SHV)) {
+    if (s->attr[irq] & CLIC_EDGE) {
         s->pending[irq] = 0;
         clic_update(s);
     }

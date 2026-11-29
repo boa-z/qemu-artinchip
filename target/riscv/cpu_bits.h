@@ -1182,6 +1182,19 @@ typedef enum CTRType {
 
 /* RISC-V-specific interrupt pending bits. */
 #define CPU_INTERRUPT_RNMI                 CPU_INTERRUPT_TGT_EXT_0
+#define CPU_INTERRUPT_CLIC                 CPU_INTERRUPT_TGT_EXT_1
+
+#define CLIC_MTVEC_MODE                    3
+#define CSR_CLIC_MTVT                      0x307
+#define CSR_CLIC_MNXTI                     0x345
+#define CSR_CLIC_MINTSTATUS                0x346
+#define CLIC_MCAUSE_EXCCODE                MAKE_64BIT_MASK(0, 12)
+#define CLIC_MCAUSE_MPIE                   BIT(27)
+#define CLIC_MCAUSE_MPP                    MAKE_64BIT_MASK(28, 2)
+#define CLIC_MCAUSE_MPIL                   MAKE_64BIT_MASK(16, 8)
+#define CLIC_MCAUSE_MINHV                  BIT(30)
+#define THEAD_MEXSTATUS_SPUSHEN            BIT(16)
+#define THEAD_MEXSTATUS_SPSWAPEN           BIT(17)
 
 /* JVT CSR bits */
 #define JVT_MODE                           0x3F

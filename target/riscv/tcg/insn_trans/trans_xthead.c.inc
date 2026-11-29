@@ -1058,6 +1058,42 @@ static bool trans_th_sync_is(DisasContext *ctx, arg_th_sync_is *a)
     return trans_th_sync_i(ctx, a);
 }
 
+static bool trans_th_ipush(DisasContext *ctx, arg_th_ipush *a)
+{
+#ifndef CONFIG_USER_ONLY
+    if (ctx->priv != PRV_M || !ctx->cfg_ptr->thead_isr) {
+        return false;
+    }
+    decode_save_opc(ctx, 0);
+    translator_io_start(&ctx->base);
+    gen_helper_thead_ipush(tcg_env);
+    gen_update_pc(ctx, ctx->cur_insn_len);
+    exit_tb(ctx);
+    ctx->base.is_jmp = DISAS_NORETURN;
+    return true;
+#else
+    return false;
+#endif
+}
+
+static bool trans_th_ipop(DisasContext *ctx, arg_th_ipop *a)
+{
+#ifndef CONFIG_USER_ONLY
+    if (ctx->priv != PRV_M || !ctx->cfg_ptr->thead_isr) {
+        return false;
+    }
+    decode_save_opc(ctx, 0);
+    translator_io_start(&ctx->base);
+    gen_update_pc(ctx, 0);
+    gen_helper_thead_ipop(cpu_pc, tcg_env);
+    exit_tb(ctx);
+    ctx->base.is_jmp = DISAS_NORETURN;
+    return true;
+#else
+    return false;
+#endif
+}
+
 static bool trans_th_sync_s(DisasContext *ctx, arg_th_sync_s *a)
 {
     /* This instruction has the same behaviour like th.sync. */

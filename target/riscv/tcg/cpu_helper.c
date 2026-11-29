@@ -18,7 +18,11 @@
  */
 
 #include "qemu/osdep.h"
+#ifndef CONFIG_USER_ONLY
+#include CONFIG_DEVICES
+#endif
 #include "exec/tlb-flags.h"
+#include "hw/intc/riscv_clic.h"
 #include "qemu/log.h"
 #include "qemu/main-loop.h"
 #include "qemu/atomic.h"
@@ -495,9 +499,70 @@ static int riscv_cpu_local_irq_pending(CPURISCVState *env)
     return RISCV_EXCP_NONE;
 }
 
+#ifdef CONFIG_RISCV_CLIC
+static bool riscv_cpu_exec_clic(CPUState *cs)
+{
+    RISCVCPU *cpu = RISCV_CPU(cs);
+    CPURISCVState *env = &cpu->env;
+    unsigned int irq;
+    uint8_t level;
+    bool vector;
+    target_ulong target = env->mtvec & ~0x3f;
+    target_ulong old_pc = env->pc;
+
+    if (!(env->mstatus & MSTATUS_MIE) ||
+        !riscv_clic_get_irq(cpu->clic, env->clic_level, &irq, &level,
+                            &vector)) {
+        return false;
+    }
+
+    env->mepc = old_pc;
+    env->mcause = BIT(31) | (env->clic_level << 16) | irq;
+    env->mstatus = set_field((env->mstatus & ~MSTATUS_MIE) | MSTATUS_MPIE,
+                             MSTATUS_MPP, PRV_M);
+    env->mtval = 0;
+    if (vector) {
+        uint32_t vector_address = env->mtvt + sizeof(uint32_t) * irq;
+        pmp_priv_t allowed;
+        MemTxResult result = MEMTX_ACCESS_ERROR;
+        uint32_t entry = 0;
+
+        if (pmp_hart_has_privs(env, vector_address, sizeof(entry),
+                               PMP_EXEC, &allowed, PRV_M)) {
+            entry = address_space_ldl_le(cs->as, vector_address,
+                                         MEMTXATTRS_UNSPECIFIED, &result);
+        }
+        if (result != MEMTX_OK) {
+            env->mcause = CLIC_MCAUSE_MINHV | (env->clic_level << 16) |
+                          RISCV_EXCP_INST_ACCESS_FAULT;
+            env->mtval = vector_address;
+            env->pc = target;
+            qemu_plugin_vcpu_exception_cb(cs, old_pc);
+            return true;
+        }
+        target = entry & ~1u;
+    }
+
+    if (vector) {
+        riscv_clic_ack_irq(cpu->clic, irq);
+    }
+    if (!env->clic_level && (env->thead_mexstatus & THEAD_MEXSTATUS_SPSWAPEN)) {
+        target_ulong scratch = env->mscratch;
+
+        env->mscratch = env->gpr[2];
+        env->gpr[2] = scratch;
+    }
+    env->clic_level = level;
+    env->pc = target;
+    qemu_plugin_vcpu_interrupt_cb(cs, old_pc);
+    return true;
+}
+#endif
+
 bool riscv_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
 {
-    uint32_t mask = CPU_INTERRUPT_HARD | CPU_INTERRUPT_RNMI;
+    uint32_t mask = CPU_INTERRUPT_HARD | CPU_INTERRUPT_RNMI |
+                    CPU_INTERRUPT_CLIC;
 
     if (interrupt_request & mask) {
         RISCVCPU *cpu = RISCV_CPU(cs);
@@ -507,6 +572,13 @@ bool riscv_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
             (env->dcsr & DCSR_STEP) && !(env->dcsr & DCSR_STEPIE)) {
             return false;
         }
+
+#ifdef CONFIG_RISCV_CLIC
+        if (cpu->clic && (env->mtvec & 3) == CLIC_MTVEC_MODE) {
+            return (interrupt_request & CPU_INTERRUPT_CLIC) &&
+                   riscv_cpu_exec_clic(cs);
+        }
+#endif
 
         int interruptno = riscv_cpu_local_irq_pending(env);
         if (interruptno >= 0) {
@@ -2516,6 +2588,9 @@ void riscv_cpu_do_interrupt(CPUState *cs)
         }
         env->mstatus = s;
         env->mcause = cause | ((target_ulong)async << (mxlen - 1));
+        if (cpu->clic && (env->mtvec & 3) == CLIC_MTVEC_MODE) {
+            env->mcause |= env->clic_level << 16;
+        }
         if (smode_double_trap) {
             env->mtval2 = env->mcause;
             env->mcause = RISCV_EXCP_DOUBLE_TRAP;
