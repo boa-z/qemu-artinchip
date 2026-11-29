@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#ifndef HW_AUDIO_ARTINCHIP_CODEC_H
+#define HW_AUDIO_ARTINCHIP_CODEC_H
+
+#define TYPE_ARTINCHIP_CODEC "artinchip-codec"
+#define ARTINCHIP_CODEC_DMIC_DATA 0x40
+#define ARTINCHIP_CODEC_TX_DATA   0x48
+#define ARTINCHIP_CODEC_ADC_DATA  0x90
+#define ARTINCHIP_CODEC_TX_DRQ    0
+#define ARTINCHIP_CODEC_DMIC_DRQ  1
+#define ARTINCHIP_CODEC_ADC_DRQ   2
+
+#endif
