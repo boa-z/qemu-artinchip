@@ -38,7 +38,6 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
 
-#define UART_LCR_DLAB   0x80    /* Divisor latch access bit */
 #define UART_LCR_SB     0x40    /* Set break */
 #define UART_LCR_EPS    0x10    /* Even parity select */
 #define UART_LCR_PEN    0x08    /* Parity enable */
@@ -49,6 +48,7 @@
 #define UART_IER_RLSI   0x04    /* Enable receiver line status interrupt */
 #define UART_IER_THRI   0x02    /* Enable Transmitter holding register int. */
 #define UART_IER_RDI    0x01    /* Enable receiver data interrupt */
+#define UART_IER_PTIME  0x80
 
 #define UART_IIR_NO_INT 0x01    /* No interrupts pending */
 #define UART_IIR_ID     0x06    /* Mask for the interrupt ID */
@@ -89,6 +89,28 @@
 static void serial_receive1(void *opaque, const uint8_t *buf, int size);
 static void serial_xmit(SerialState *s);
 
+unsigned serial_tx_threshold(const SerialState *s)
+{
+    switch (extract32(s->fcr, 4, 2)) {
+    case 1:
+        return 2;
+    case 2:
+        return s->fifo_size / 4;
+    case 3:
+        return s->fifo_size / 2;
+    default:
+        return 0;
+    }
+}
+
+static bool serial_tx_irq_pending(const SerialState *s)
+{
+    if ((s->ier & UART_IER_PTIME) && (s->fcr & UART_FCR_FE)) {
+        return fifo8_num_used(&s->xmit_fifo) <= serial_tx_threshold(s);
+    }
+    return s->thr_ipending;
+}
+
 static inline void recv_fifo_put(SerialState *s, uint8_t chr)
 {
     /* Receive overruns do not overwrite FIFO contents. */
@@ -114,7 +136,7 @@ static void serial_update_irq(SerialState *s)
                (!(s->fcr & UART_FCR_FE) ||
                 fifo8_num_used(&s->recv_fifo) >= s->recv_fifo_itl)) {
         tmp_iir = UART_IIR_RDI;
-    } else if ((s->ier & UART_IER_THRI) && s->thr_ipending) {
+    } else if ((s->ier & UART_IER_THRI) && serial_tx_irq_pending(s)) {
         tmp_iir = UART_IIR_THRI;
     } else if ((s->ier & UART_IER_MSI) && (s->msr & UART_MSR_ANY_DELTA)) {
         tmp_iir = UART_IIR_MSI;
@@ -126,6 +148,9 @@ static void serial_update_irq(SerialState *s)
         qemu_irq_raise(s->irq);
     } else {
         qemu_irq_lower(s->irq);
+    }
+    if (s->update_fifo) {
+        s->update_fifo(s->update_fifo_opaque);
     }
 }
 
@@ -221,6 +246,9 @@ static void serial_xmit(SerialState *s)
             assert(!(s->lsr & UART_LSR_THRE));
 
             if (s->fcr & UART_FCR_FE) {
+                if (s->tx_halted) {
+                    return;
+                }
                 assert(!fifo8_is_empty(&s->xmit_fifo));
                 s->tsr = fifo8_pop(&s->xmit_fifo);
                 if (fifo8_is_empty(&s->xmit_fifo)) {
@@ -232,6 +260,8 @@ static void serial_xmit(SerialState *s)
             }
             if ((s->lsr & UART_LSR_THRE) && !s->thr_ipending) {
                 s->thr_ipending = 1;
+                serial_update_irq(s);
+            } else if (s->programmable_thre) {
                 serial_update_irq(s);
             }
         }
@@ -263,6 +293,17 @@ static void serial_xmit(SerialState *s)
 
     s->last_xmit_ts = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->lsr |= UART_LSR_TEMT;
+    if (s->update_fifo) {
+        s->update_fifo(s->update_fifo_opaque);
+    }
+}
+
+void serial_set_tx_halt(SerialState *s, bool halt)
+{
+    s->tx_halted = halt;
+    if (!halt && !s->tsr_retry && !(s->lsr & UART_LSR_THRE)) {
+        serial_xmit(s);
+    }
 }
 
 static void serial_write_fcr(SerialState *s, uint8_t val)
@@ -278,13 +319,13 @@ static void serial_write_fcr(SerialState *s, uint8_t val)
             s->recv_fifo_itl = 1;
             break;
         case UART_FCR_ITL_2:
-            s->recv_fifo_itl = 4;
+            s->recv_fifo_itl = s->fifo_size / 4;
             break;
         case UART_FCR_ITL_3:
-            s->recv_fifo_itl = 8;
+            s->recv_fifo_itl = s->fifo_size / 2;
             break;
         case UART_FCR_ITL_4:
-            s->recv_fifo_itl = 14;
+            s->recv_fifo_itl = s->fifo_size - 2;
             break;
         }
     } else {
@@ -346,8 +387,9 @@ static void serial_ioport_write(void *opaque, hwaddr addr, uint64_t val,
             s->divider = deposit32(s->divider, 8 * addr, 8, val);
             serial_update_parameters(s);
         } else {
-            uint8_t changed = (s->ier ^ val) & 0x0f;
-            s->ier = val & 0x0f;
+            uint8_t mask = 0x0f | (s->programmable_thre ? UART_IER_PTIME : 0);
+            uint8_t changed = (s->ier ^ val) & mask;
+            s->ier = val & mask;
             /* If the backend device is a real serial port, turn polling of the modem
              * status lines on physical port on or off depending on UART_IER_MSI state.
              */
@@ -402,11 +444,14 @@ static void serial_ioport_write(void *opaque, hwaddr addr, uint64_t val,
 
         if (val & UART_FCR_XFR) {
             s->lsr |= UART_LSR_THRE;
+            if (s->tx_halted && !s->tsr_retry) {
+                s->lsr |= UART_LSR_TEMT;
+            }
             s->thr_ipending = 1;
             fifo8_reset(&s->xmit_fifo);
         }
 
-        serial_write_fcr(s, val & 0xC9);
+        serial_write_fcr(s, val & (s->programmable_thre ? 0xf9 : 0xc9));
         serial_update_irq(s);
         break;
     case 3:
@@ -419,6 +464,9 @@ static void serial_ioport_write(void *opaque, hwaddr addr, uint64_t val,
                 s->last_break_enable = break_enable;
                 qemu_chr_fe_ioctl(&s->chr, CHR_IOCTL_SERIAL_SET_BREAK,
                                   &break_enable);
+            }
+            if (s->update_fifo) {
+                s->update_fifo(s->update_fifo_opaque);
             }
         }
         break;
@@ -544,8 +592,12 @@ static int serial_can_receive(SerialState *s)
              * the guest has a chance to respond, effectively overriding the ITL
              * that the guest has set.
              */
-            return (fifo8_num_used(&s->recv_fifo) <= s->recv_fifo_itl) ?
-                        s->recv_fifo_itl - fifo8_num_used(&s->recv_fifo) : 1;
+            unsigned count = fifo8_num_used(&s->recv_fifo);
+
+            if (count == s->recv_fifo_itl && s->update_fifo) {
+                return 1;
+            }
+            return count <= s->recv_fifo_itl ? s->recv_fifo_itl - count : 1;
         } else {
             return 0;
         }
@@ -652,8 +704,8 @@ static int serial_post_load(void *opaque, int version_id)
         s->watch_tag = qemu_chr_fe_add_watch(&s->chr, G_IO_OUT | G_IO_HUP,
                                              serial_watch_cb, s);
     } else {
-        /* tsr_retry == 0 implies LSR.TEMT = 1 (transmitter empty).  */
-        if (!(s->lsr & UART_LSR_TEMT)) {
+        if (!(s->lsr & UART_LSR_TEMT) &&
+            !(s->programmable_thre && !fifo8_is_empty(&s->xmit_fifo))) {
             error_report("inconsistent state in serial device "
                          "(tsr not empty, tsr_retry=0");
             return -1;
@@ -664,6 +716,9 @@ static int serial_post_load(void *opaque, int version_id)
     /* Initialize fcr via setter to perform essential side-effects */
     serial_write_fcr(s, s->fcr_vmstate);
     serial_update_parameters(s);
+    if (s->update_fifo) {
+        serial_update_irq(s);
+    }
     return 0;
 }
 
@@ -863,6 +918,11 @@ static void serial_reset(void *opaque)
     s->thr_ipending = 0;
     s->last_break_enable = 0;
     qemu_irq_lower(s->irq);
+    if (s->update_fifo) {
+        serial_write_fcr(s, 0);
+        s->tx_halted = false;
+        s->update_fifo(s->update_fifo_opaque);
+    }
 
     serial_update_msl(s);
     s->msr &= ~UART_MSR_ANY_DELTA;
@@ -907,8 +967,9 @@ static void serial_realize(DeviceState *dev, Error **errp)
 
     qemu_chr_fe_set_handlers(&s->chr, serial_can_receive1, serial_receive1,
                              serial_event, serial_be_change, s, NULL, true);
-    fifo8_create(&s->recv_fifo, UART_FIFO_LENGTH);
-    fifo8_create(&s->xmit_fifo, UART_FIFO_LENGTH);
+    s->fifo_size = s->fifo_size ?: UART_FIFO_LENGTH;
+    fifo8_create(&s->recv_fifo, s->fifo_size);
+    fifo8_create(&s->xmit_fifo, s->fifo_size);
 }
 
 static void serial_unrealize(DeviceState *dev)
