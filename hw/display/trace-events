@@ -227,3 +227,6 @@ apple_gfx_iosfc_unmap_memory(void *a, void *b, void *c, void *d, void *e, void *
 apple_gfx_iosfc_unmap_memory_region(void* mem, void *region) "unmapping @ %p from memory region %p"
 apple_gfx_iosfc_raise_irq(uint32_t vector) "vector=0x%x"
 
+# artinchip_ge.c
+artinchip_ge_render(uint32_t src, uint32_t dst, uint32_t out, uint32_t blend, uint32_t in_size, uint32_t out_size) "src=0x%x dst=0x%x out=0x%x blend=0x%x in_size=0x%x out_size=0x%x"
+artinchip_ge_finish(bool queued, bool success) "queued=%d success=%d"
