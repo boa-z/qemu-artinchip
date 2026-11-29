@@ -1,0 +1,333 @@
+ArtInChip D13x Demo88 NAND (``artinchip-demo88-nand``)
+=====================================================
+
+The experimental Demo88 machine runs on the RV32 system target. Its
+board model supplies 8 MiB of PSRAM at ``0x40000000`` to the D13x SoC.
+The SoC contains one ``thead-e907fd`` hart, the SRAM and reset ROM
+windows, the machine-mode CLIC, the 4 MHz core timer, and UART0.
+
+Build and test
+--------------
+
+Build both ArtInChip machines from the same source tree::
+
+  ../configure --target-list=riscv32-softmmu,riscv64-softmmu
+  ninja
+  ./run ./pyvenv/bin/meson test --no-rebuild --num-processes 1 \
+    func-riscv32-thead_e907fd func-riscv32-artinchip_demo88 \
+    qtest-riscv32/artinchip-demo88-test \
+    func-riscv64-artinchip_d213 qtest-riscv64/artinchip-d213-test
+
+The E907FD test exercises double-precision arithmetic, ``sync.i``,
+machine-mode ``ecall`` and the 13 packed DSP operations observed in the
+SDK ELFs. The Demo88 test delivers an edge-triggered
+software interrupt through ``mtvt`` and preempts it with a higher-level
+timer interrupt through ``mtvec``. It checks the ``ipush`` frame layout,
+the ``ipop`` restoration of registers and interrupt levels, the outermost
+``sp``/``mscratch`` exchange and the clearing of the edge pending bit.
+The NAND boot test builds a small AICP image with its own SPL payload.
+It checks the ROM's boot-source argument and private-data pointer, then
+repeats the handoff and nested-interrupt checks after a QMP system reset.
+It also covers an OOB-marked bad first block, a relocated page table and
+rejection of a mismatched final page checksum.
+The device tests cover the last word of SRAM, GTC clock gating and reset,
+SYSCFG trim fields, and delivery of a QSPI NAND transfer interrupt to CLIC.
+They also check USB0 clock and reset, OHCI interrupt routing to CLIC, and
+the POR flag, W1C and watchdog reset flag retention in WRI.
+The graphics test fills PSRAM with the GE, scans it out through the DE and
+LVDS, and checks both GE completion and DE VBlank at CLIC.
+The SDMC test checks both controllers' reset and missing-card response
+timeout interrupt paths.
+The VE tests check the v3.0 JPEG register window, IRQ enable polarity,
+error status and W1C at CLIC source 61. With libjpeg enabled, they compare
+the decoded RGBA pixels and preserved stride padding in PSRAM. The touch
+test reads the GT911 product ID over I2C2 and raises CLIC source 68 with
+a QMP input event on PA.11.
+
+Luban-Lite firmware
+-------------------
+
+The reference SDK is ``boa-z/luban-lite`` at commit
+``90a740fe9c1b663ea52ec3f7e1af35acde200aea``. Use the
+``d13x_demo88-nand_rt-thread_helloworld_defconfig`` or
+``d13x_demo88-nand_baremetal_bootloader_defconfig``. Apply the defconfig
+with ``scons --apply-def=<config>`` and build with ``scons``, or use the
+corresponding existing ``images/d13x.elf``.
+
+Load an ELF using the generic loader::
+
+  ./qemu-system-riscv32 -M artinchip-demo88-nand -display none \
+    -serial stdio -monitor none -device loader,file=d13x.elf,cpu-num=0
+
+The official RT-Thread ELF prints its startup banner, completes the
+first context switch and initializes the audio codec, the 1024 by 600
+LVDS framebuffer and the GE command queue. Use NAND boot for filesystem
+and persistence tests.
+
+To attach an existing W25N01GV image to the native QSPI0 bus, add::
+
+  -drive if=none,format=raw,id=nand,file=nand.raw \
+  -device w25n01gv,bus=qspi0,drive=nand
+
+The backend expects 65,536 physical pages of 2,048 data bytes and 64
+spare bytes each. The board accepts this geometry as a test device.
+The flash model persists program and erase operations to a writable
+backend.
+
+Preparing a physical NAND image
+-------------------------------
+
+The packaged SDK ``.img`` is an AIC.FW upgrade container. Import the
+complete Demo88 2 KiB/128 KiB image from the QEMU source directory::
+
+  sdk=/path/to/luban-lite
+  images=$sdk/output/d13x_demo88-nand_rt-thread_helloworld/images
+  python3 scripts/artinchip-demo88-nand.py "$sdk" \
+    "$images/d13x_demo88-nand_page_2k_block_128k_v1.0.0.img" demo88-oob.raw
+
+The importer checks the target partition layout and payload CRCs and
+uses the SDK packer to build the burner layout. It appends 64 erased
+OOB bytes per page and creates a new output file. The command takes the
+SDK checkout for its packer and board configuration and the ``.img``
+for all firmware content.
+
+To generate a burner image directly from the SDK build artifacts, stage
+them and run the packer with ``--burner``::
+
+  sdk=/path/to/luban-lite
+  stage=$(mktemp -d)
+  images=$sdk/output/d13x_demo88-nand_rt-thread_helloworld/images
+  cp -a "$images/." "$stage/"
+  python3 "$sdk/tools/scripts/mk_image.py" --burner \
+    --config "$stage/image_cfg.json" --datadir "$stage"
+
+Append 64 erased spare bytes to each page of the resulting burner image::
+
+  burner=$stage/burner/d13x_demo88-nand_page_2k_block_128k_v1.0.0.bin
+  python3 - "$burner" demo88-oob.raw <<'PY'
+  import sys
+
+  with open(sys.argv[1], 'rb') as burner, open(sys.argv[2], 'xb') as nand:
+      for _ in range(65536):
+          page = burner.read(2048)
+          if len(page) != 2048:
+              raise ValueError('truncated NAND image')
+          nand.write(page + b'\xff' * 64)
+      if burner.read(1):
+          raise ValueError('unexpected trailing data in burner image')
+  PY
+
+SPI NAND cold boot
+------------------
+
+Use the packaged replacement ROM with a physical NAND image populated
+from the SDK burner layout::
+
+  ./qemu-system-riscv32 -M artinchip-demo88-nand,boot-nand=on -display none \
+    -serial stdio -monitor none \
+    -drive if=none,format=raw,id=nand,file=demo88-oob.raw \
+    -device w25n01gv,bus=qspi0,drive=nand
+
+For ROM development, rebuild it with the SDK toolchain from the QEMU
+source directory::
+
+  riscv64-unknown-elf-gcc -march=rv32imac_zifencei -mabi=ilp32 -Os \
+    -ffreestanding -fno-pic -msmall-data-limit=0 -nostdlib \
+    -Wl,--build-id=none -T roms/artinchip-demo88/demo88.ld \
+    roms/artinchip-demo88/start.S roms/artinchip-demo88/boot.c \
+    -o demo88-rom.elf
+  riscv64-unknown-elf-objcopy -O binary demo88-rom.elf demo88-rom.bin
+
+For a custom ROM, use ``-M artinchip-demo88-nand -bios demo88-rom.bin``
+in the boot command. Omitting both ROM options leaves the machine
+available for direct boot with the generic loader.
+
+The ROM checks the first two OOB bytes of each SPL candidate block in
+the order used by the SDK NAND writer in ``nand_fwc_spl.c``. It reads the
+AICP page table from the first good block and follows its physical page
+addresses through QSPI0. It checks page and image checksums, loads the
+SDK SPL to PSRAM and passes the SPI NAND boot source and private data.
+A corrupt table in the selected block terminates boot. This path expects
+unsigned and unencrypted boot images and the W25N01GV geometry. PSRAM
+is ready at reset in this model, so the ROM bypasses the hardware PSRAM
+training procedure. The official SPL prints ``tinySPL (full)`` and reports a
+power-on reset. It initializes EHCI and OHCI, reads the default FIT image
+from NAND, verifies its FDT CRC32 and starts the stock RT-Thread firmware.
+The firmware reaches the ``aic />`` prompt without any guest driver
+changes. The first cold boot may spend time converting the raw ``data``
+partition to NFTL format.
+
+The test image uses the SDK burner layout with 64 erased spare bytes
+inserted after each 2 KiB page. Raw burner conversion does not generate
+NFTL metadata for partitions the device upgrader writes through NFTL.
+The guest detects this and converts the FAT image on first boot.
+The importer preserves the FIT bytes in the complete production image.
+When regenerating a burner from build outputs, the reference SDK rebuilds
+the FIT with a fresh timestamp. Apart from that timestamp, the two NAND
+backends were byte-identical. With the imported image, a file written to
+``/data`` was recovered after starting a new QEMU process with the same
+NAND backend.
+
+While the guest polls an active DMA transfer, the QSPI controller refreshes its
+DMA request lines. An asserted request wakes the event loop if the DMA
+virtual timer is overdue, preventing the full RX FIFO from stalling
+while the guest waits for transfer completion. Instruction counting is
+optional. To retain writes across QEMU processes, use a writable image
+without ``snapshot=on``.
+
+Four cold boots with independent copies of the original burner image
+completed the first FAT remap and listed ``/data/readme.txt`` without
+instruction counting or a QSPI timeout. The first-boot remaps took about
+one minute on the test host. Before refreshing the DMA requests, three
+of four comparable boots stalled with a full receive FIFO and an
+overdue DMA timer.
+
+At the prompt, ``version`` prints Luban-Lite 1.3.3, ``ls /rodata`` lists
+``lvgl_data`` and ``ls /data`` lists the packaged JPEGs and ``readme.txt``.
+Write a marker and unmount the data volume::
+
+  echo demo88-stock-nand-persistence /data/qemu-check.txt
+  umount /data
+
+Quit QEMU and cold-start it with the same NAND file. The stock firmware
+mounts the existing volume without a second remap, and
+``cat /data/qemu-check.txt`` prints the marker. This procedure was tested
+with the SDK's unmodified Demo88 NAND RT-Thread image.
+
+SD card
+-------
+
+Attach a FAT-formatted card image on the board's SDMC1 bus::
+
+  -drive if=none,format=raw,id=sd,file=sd.raw \
+  -device sd-card,bus=sdmc1,drive=sd
+
+The default firmware mounts the card asynchronously at ``/sdcard``.
+Wait for ``SD Card initialization complete`` before opening files.
+With a host-created ``HOST.TXT`` on the card, the tested commands are::
+
+  cat /sdcard/HOST.TXT
+  echo demo88-sd-write /sdcard/GUEST.TXT
+  umount /sdcard
+
+After QEMU exits, ``mtype -i sd.raw ::GUEST.TXT`` reads the marker from
+the image. This verifies SDMC1 data transfers and persistence across the
+guest and host on the default NAND firmware. A QMP ``system_reset``
+also reran the packaged ROM and the stock SPL, and the guest read back
+the same SD card marker after reboot.
+
+LVGL and touch
+--------------
+
+Build QEMU with libjpeg development headers installed to enable VE JPEG
+decoding. With the same stock NAND firmware, the boot logo animation
+finishes and the unmodified LVGL hub appears on the 1024 by 600 console.
+The guest reads GT911 ID and panel dimensions on I2C2 at address ``0x5d``.
+PA.10 drives reset and PA.11 carries the touch interrupt.
+
+For a headless check, add ``-qmp unix:demo88.qmp,server=on,wait=off`` to
+the NAND boot command. Connect a QMP client, send ``qmp_capabilities``,
+and use ``screendump`` to capture the console. Once the hub appears,
+the following QMP events press and release the dashboard icon at pixel
+``(146, 151)``::
+
+  {"execute":"input-send-event","arguments":{"events":[
+    {"type":"abs","data":{"axis":"x","value":4672}},
+    {"type":"abs","data":{"axis":"y","value":8246}},
+    {"type":"btn","data":{"button":"left","down":true}}]}}
+  {"execute":"input-send-event","arguments":{"events":[
+    {"type":"btn","data":{"button":"left","down":false}}]}}
+
+Allow the guest to service the press before sending the release. A second
+``screendump`` shows the rendered dashboard. This interaction was tested
+using the stock NAND image after its first FAT remap.
+
+Support status
+--------------
+
+.. list-table::
+   :header-rows: 1
+
+   * - Component
+     - Status
+   * - E907FD
+     - RV32 IMAFDC and the existing applicable XThead extensions.
+       The explicit ``ipush`` and ``ipop`` path and the ``mexstatus``
+       stack swap are tested in machine mode. The packed DSP decoder
+       covers the operations present in the reference ELFs. Other
+       packed operations, ``mexstatus`` fields and TCM control are
+       incomplete. The stack instruction
+       behavior follows the XUANTIE-RV QEMU reference and needs hardware
+       comparison, including the effect of clearing ``SPUSHEN`` and fault
+       handling during stack accesses.
+   * - CLIC and core timer
+     - Machine-mode edge and level sources, priority, thresholds,
+       hardware vectoring, and interrupt nesting. The tests cover a
+       vectored edge interrupt and non-vectored timer nesting. Tail
+       chaining and privilege modes beyond machine mode are unimplemented.
+   * - SRAM, PSRAM and reset ROM window
+     - One MiB of SRAM at ``0x30040000`` and 8 MiB of PSRAM at
+       ``0x40000000``, based on the SDK linker map. The reset ROM
+       window accepts a raw image via ``-bios``. PSRAM is ready at reset.
+   * - UART0
+     - DW8250 at ``0x18710000``. Output is exercised by the functional test.
+   * - CMU, SYSCFG, SID, GPIO and GTC
+     - Shared models with a SYSCFG v1.1 register table for Demo88.
+       GTC gating, reset and counting are tested. CMU PLL registers,
+       SID package identity and GPIO bank variants need further work.
+   * - DMA, QSPI0 and SPI NAND
+     - Common FIFO and DMA register paths at the native addresses.
+       Demonstrated JEDEC ID and CLIC IRQ 44 with a W25N01GV backend.
+       QSPI v1.1 internal DMA, display modes and on-die ECC correction
+       are unimplemented. The NAND model reports an ECC failure for
+       unreadable pages and exposes backend OOB bytes to the guest.
+   * - NAND boot chain
+     - The functional ROM and official SPL cold-boot RT-Thread from the
+       SDK FIT. The shell, FAT remap and persistence across QEMU processes
+       are tested. The first-good-block lookup covers marked bad blocks
+       and relocated SPL pages. The vendor ROM and PBP are not modeled.
+   * - USB host
+     - EHCI/OHCI host 0 at ``0x10210000``, wired to CLIC sources 35 and 36.
+       The stock SPL initializes both controllers; clock, reset and OHCI
+       interrupt routing are tested. USB transfers are unverified. Host 1
+       and USB device mode are not modeled.
+   * - Display and Graphics Engines, LVDS
+     - Shared DE and GE register paths and functional LVDS output. The
+       reference RT-Thread firmware initializes the framebuffer and GE
+       command queue. The tests verify RGB565 fill and scanout and both
+       interrupt routes. The stock LVGL hub and dashboard were captured
+       using QMP at 1024 by 600.
+   * - Video Engine
+     - Partial v3.0 PNG and JPEG register windows, CMU clock/reset and
+       interrupt routing. Baseline JPEG decode into packed RGB uses
+       libjpeg and renders the stock boot logo and LVGL images. Packed
+       RGB scaling and rotation, crop, v3.0 JPEG encode and AVC are
+       unimplemented.
+   * - GT911 touchscreen
+     - One absolute contact on I2C2 with reset and IRQ via GPIOA.
+       QMP input opens the dashboard in the stock LVGL hub.
+   * - SDMC0 and SDMC1
+     - Shared register and descriptor layout from the SDK v1.x HAL.
+       The stock RT-Thread image reads and writes FAT files on SDMC1.
+       Clock, reset and missing-card interrupt routing are tested.
+   * - WRI, watchdog, RTC and I2C
+     - WRI power-on, W1C and watchdog reset flags are tested. RTC and
+       four I2C controllers are mapped. I2C2 is tested with the GT911.
+   * - Audio codec
+     - The shared codec models the v1.1 PCM playback and digital input
+       paths at ``0x18610000``. The stock RT-Thread initialization was
+       exercised. Guest playback and capture on the Demo88 board remain
+       unverified.
+   * - Other peripherals
+     - Unimplemented.
+
+The addresses and register layout come from the SDK's D13x linker script,
+``aic_soc.h``, ``core_rv32.h``, and the official ELF disassembly. The
+XUANTIE-RV QEMU ``xuantie-qemu-9.0`` commit
+``0258f62b9436e72a8d6710f924ff09b6e54d4abf`` is a behavior reference for
+E907FD, CLIC v0.8 and core trap entry. The native Demo88 uses the CLIC at
+``0x20800000`` and CORET at ``0x20004000``. The SDK's separate SmartL
+configuration uses a different CPU peripheral window.
+
+This machine and its tests are experimental fork code. See
+:doc:`../../devel/code-provenance` for QEMU's upstream contribution policy.
