@@ -21,6 +21,9 @@ config G364FB
 config JAZZ_LED
     bool
 
+config ARTINCHIP_DE
+    bool
+
 config DIGITAL_VIDEO
     bool
 
