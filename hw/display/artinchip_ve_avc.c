@@ -313,20 +313,29 @@ static bool avc_payload(AVCStream *stream, const AVCBits *slice,
     uint32_t offset = input[(AVC_INPUT_OFFSET - AVC_INPUT_VALID) / 4];
     uint32_t length = input[(AVC_INPUT_BITS - AVC_INPUT_VALID) / 4];
     unsigned shift = offset % 8;
-    uint64_t size = ((uint64_t)length + shift) / 8;
+    uint64_t bits = (uint64_t)length + shift;
+    uint64_t size = bits / 8;
     unsigned prefix = MIN(offset / 8, 2);
     hwaddr address = base + offset / 8 - prefix;
+    size_t tail, head;
     g_autofree uint8_t *data = NULL;
     unsigned zeros = 0;
 
-    if (!size || size > AVC_MAX_BYTES || (length + shift) % 8 ||
-        address + prefix + size > end + 1 ||
-        !artinchip_ve_dma_range(address, size + prefix, false)) {
+    if (!size || size > AVC_MAX_BYTES || bits % 8 || end < base ||
+        base + offset / 8 > end || size > end - base + 1) {
+        return false;
+    }
+    tail = MIN(size + prefix, end - address + 1);
+    head = size + prefix - tail;
+    if (!artinchip_ve_dma_range(address, tail, false) ||
+        (head && !artinchip_ve_dma_range(base, head, false))) {
         return false;
     }
     data = g_try_malloc(size + prefix);
     if (!data || dma_memory_read(&address_space_memory, address, data,
-                                 size + prefix, attrs) != MEMTX_OK) {
+                                 tail, attrs) != MEMTX_OK ||
+        (head && dma_memory_read(&address_space_memory, base, data + tail,
+                                 head, attrs) != MEMTX_OK)) {
         return false;
     }
     avc_nal(stream, predicted ? 0x41 : 0x65, slice);

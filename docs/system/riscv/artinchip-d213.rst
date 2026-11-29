@@ -1035,12 +1035,14 @@ the software test coverage. Every row is pending physical board comparison.
        With libavcodec enabled, VE reconstructs a standalone IDR picture
        from the programmed intra slice and preserves entropy data and
        byte alignment. It supports a progressive 8-bit 4:2:0 frame with
-       one complete slice and contiguous DMA input. The model reconstructs
+       one complete slice, including input that wraps once in the DMA ring.
+       The model reconstructs
        4 by 4 and 8 by 8 scaling lists from the programmed tables.
        CAVLC and CABAC are supported. The model writes planar YUV420,
        NV12 or NV21 into the selected picture slot. QTest uses a
        non-byte-aligned I_PCM slice to check NV21 samples, untouched
-       stride padding, the DMA boundary, completed macroblock count,
+       stride padding, a wrapped DMA read, rejection of input larger than
+       the ring, the completed macroblock count,
        interrupt delivery, W1C and reset. A CAVLC or CABAC P slice can
        use up to 16 list 0 entries, with a 24 MiB limit on unique reference
        samples per job. The emulator reads the guest surfaces and losslessly
@@ -1074,8 +1076,8 @@ the software test coverage. Every row is pending physical board comparison.
        This verifies functional playback, not real-time performance.
        The ``artinchip_ve_avc_finish`` trace event reports each job's
        macroblock count (zero on error) and output picture slot.
-       B slices, multi-slice jobs, interlace, and wrapped
-       input are unsupported. They report the AVC error status instead
+       B slices, multi-slice jobs and interlace are unsupported.
+       They report the AVC error status instead
        of returning a successful frame. With the stock player, an
        H.264 test clip with two slices per intra picture hit the payload
        rejection path on its first job. A separate single-slice B-frame
