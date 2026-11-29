@@ -1,3 +1,6 @@
+config ARTINCHIP_GPIO
+    bool
+
 config PL061
     bool
 
