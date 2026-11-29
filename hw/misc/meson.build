@@ -1,4 +1,7 @@
 system_ss.add(when: 'CONFIG_APPLESMC', if_true: files('applesmc.c'))
+system_ss.add(when: 'CONFIG_ARTINCHIP_ADCIM', if_true: files('artinchip_adcim.c'))
+system_ss.add(when: 'CONFIG_ARTINCHIP_TSEN', if_true: files('artinchip_tsen.c'))
+system_ss.add(when: 'CONFIG_ARTINCHIP_PSADC', if_true: files('artinchip_psadc.c'))
 system_ss.add(when: 'CONFIG_ARTINCHIP_CMU', if_true: files('artinchip_cmu.c'))
 system_ss.add(when: 'CONFIG_ARTINCHIP_WRI', if_true: files('artinchip_wri.c'))
 system_ss.add(when: 'CONFIG_ARTINCHIP_SYSCFG', if_true: files('artinchip_syscfg.c'))
