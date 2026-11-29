@@ -1,5 +1,10 @@
 # See docs/devel/tracing.rst for syntax documentation.
 
+# artinchip_dma.c
+artinchip_dma_request_overdue(uint64_t deadline, uint64_t now) "deadline %" PRIu64 " now %" PRIu64
+artinchip_dma_task_done(unsigned channel, uint32_t descriptor, uint32_t config, uint32_t length, uint32_t mode) "channel %u descriptor 0x%08x config 0x%08x length %u mode 0x%x"
+artinchip_dma_task_error(unsigned channel, uint32_t descriptor, uint32_t status) "channel %u descriptor 0x%08x status 0x%x"
+
 # rc4030.c
 jazzio_read(uint64_t addr, uint32_t ret) "read reg[0x%"PRIx64"] = 0x%x"
 jazzio_write(uint64_t addr, uint32_t val) "write reg[0x%"PRIx64"] = 0x%x"
