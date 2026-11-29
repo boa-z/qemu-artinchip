@@ -16,6 +16,8 @@
 #define DW_UART_REGION_SIZE 0x100
 
 #define DW_UART_USR   (0x7C >> 2) /* UART Status Register */
+#define DW_UART_TFL   (0x80 >> 2)
+#define DW_UART_RFL   (0x84 >> 2)
 #define DW_UART_RE_EN (0xB4 >> 2) /* Receiver Output Enable Register */
 #define DW_UART_DLF   (0xC0 >> 2) /* Divisor Latch Fraction Register */
 #define DW_UART_CPR   (0xF4 >> 2) /* Component Parameter Register */
@@ -63,6 +65,10 @@ static uint64_t dw8250_ext_read(void *opaque, hwaddr addr, unsigned int size)
                (rx_ready ? DW_UART_USR_RFNE : 0) |
                (rx_full ? DW_UART_USR_RFF : 0);
     }
+    case DW_UART_TFL:
+        return fifo8_num_used(&serial->xmit_fifo);
+    case DW_UART_RFL:
+        return fifo8_num_used(&serial->recv_fifo);
     case DW_UART_UCV:
         return DW_UART_UCV_VALUE;
     case DW_UART_CPR:
