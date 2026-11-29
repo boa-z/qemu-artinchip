@@ -1,8 +1,9 @@
-ArtInChip D13x Demo88 NAND (``artinchip-demo88-nand``)
-=====================================================
+ArtInChip D13x Demo88
+====================
 
-The experimental Demo88 machine runs on the RV32 system target. Its
-board model supplies 8 MiB of PSRAM at ``0x40000000`` to the D13x SoC.
+The experimental ``artinchip-demo88-nand`` and ``artinchip-demo88-nor``
+machines run on the RV32 system target. Both supply 8 MiB of PSRAM at
+``0x40000000`` to the same D13x SoC.
 The SoC contains one ``thead-e907fd`` hart, the SRAM and reset ROM
 windows, the machine-mode CLIC, the 4 MHz core timer, and UART0.
 
@@ -43,6 +44,10 @@ error status and W1C at CLIC source 61. With libjpeg enabled, they compare
 the decoded RGBA pixels and preserved stride padding in PSRAM. The touch
 test reads the GT911 product ID over I2C2 and raises CLIC source 68 with
 a QMP input event on PA.11.
+The NOR tests check the SPI NOR boot parameter and private-data pointer,
+SPL checksum rejection and the handoff after QMP reset. The GPAI test
+checks clock gating, FIFO readout, the interrupt at CLIC source 92
+and reset.
 
 Luban-Lite firmware
 -------------------
@@ -77,8 +82,11 @@ backend.
 Preparing a physical NAND image
 -------------------------------
 
-The packaged SDK ``.img`` is an AIC.FW upgrade container. Import the
-complete Demo88 2 KiB/128 KiB image from the QEMU source directory::
+The packaged SDK ``.img`` is an AIC.FW upgrade container. The importer
+is provided by the separate ``artinchip-flash`` project. The compatibility
+command locates a sibling ``artinchip-flash`` checkout or uses
+``ARTINCHIP_FLASH_DIR``. Import the complete Demo88 2 KiB/128 KiB image
+from the QEMU source directory::
 
   sdk=/path/to/luban-lite
   images=$sdk/output/d13x_demo88-nand_rt-thread_helloworld/images
@@ -138,6 +146,8 @@ source directory::
     -o demo88-rom.elf
   riscv64-unknown-elf-objcopy -O binary demo88-rom.elf demo88-rom.bin
 
+For the NOR ROM, add ``-DDEMO88_BOOT_NOR=1`` to the compiler invocation.
+
 For a custom ROM, use ``-M artinchip-demo88-nand -bios demo88-rom.bin``
 in the boot command. Omitting both ROM options leaves the machine
 available for direct boot with the generic loader.
@@ -193,6 +203,49 @@ Quit QEMU and cold-start it with the same NAND file. The stock firmware
 mounts the existing volume without a second remap, and
 ``cat /data/qemu-check.txt`` prints the marker. This procedure was tested
 with the SDK's unmodified Demo88 NAND RT-Thread image.
+
+SPI NOR cold boot
+-----------------
+
+Build the Luban-Lite ``d13x_demo88-nor_baremetal_bootloader_defconfig``
+and ``d13x_demo88-nor_rt-thread_helloworld_defconfig`` in that order.
+Use the SDK burner image or import the complete AIC.FW container::
+
+  sdk=/path/to/luban-lite
+  flash=/path/to/artinchip-flash
+  images=$sdk/output/d13x_demo88-nor_rt-thread_helloworld/images
+  python3 "$flash/tools/artinchip-demo88-image.py" --media nor "$sdk" \
+    "$images/d13x_demo88-nor_v1.0.0.img" demo88-nor.raw
+
+Attach the resulting 16 MiB image to QSPI0 CS0::
+
+  ./qemu-system-riscv32 -M artinchip-demo88-nor,boot-nor=on -display none \
+    -serial stdio -monitor none -audio driver=none \
+    -drive if=none,format=raw,id=nor,file=demo88-nor.raw \
+    -device w25q128,bus=qspi0,drive=nor
+
+The functional ROM reads the PBP header directly from flash offset zero
+over QSPI0. It follows the loader offset within the first 512 KiB, checks
+both unsigned AIC image checksums, and copies the SPL to PSRAM. The SDK
+image loads SPL at ``0x406c0000`` and enters it at ``0x406c0100`` with
+the SPI0 NOR boot parameter ``0x44`` and the private-data pointer. SPL
+reads the FIT at flash offset ``0xc0000`` and enters RT-Thread at
+``0x40000000``. The test image mounts FAT at ``/rodata`` and LittleFS at
+``/data``. The NOR path supplies ready PSRAM and skips the vendor PBP
+training sequence, as the NAND path does. The W25Q128 model supports the
+SDK's JEDEC-ID fallback and 4 KiB erase operations.
+
+The unmodified image remounts LittleFS after QMP reset and preserves a
+file across separate QEMU processes. The SDK reports 0 MiB from the
+default SID fuse values. The board provides 8 MiB at the D13x PSRAM base.
+
+The D13x SoC shares the existing CAN, ADCIM, TSEN and PSADC models.
+The GPAI V1.0 model handles CPU-driven single and periodic sampling,
+FIFO counts and interrupt delivery to CLIC. It supplies deterministic
+midscale samples and uses a nominal 24 MHz clock for acquisition timing.
+Analog inputs, DMA and threshold alarms are unmodeled. See the
+`D13x GPAI register reference
+<https://aicdoc.artinchip.com/topics/ic/gpai/gpai-register-d13x.html>`__.
 
 SD card
 -------

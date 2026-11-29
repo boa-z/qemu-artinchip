@@ -16,9 +16,14 @@
 #include "hw/i2c/artinchip_i2c.h"
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/riscv_clic.h"
+#include "hw/misc/artinchip_adcim.h"
 #include "hw/misc/artinchip_cmu.h"
+#include "hw/misc/artinchip_gpai.h"
+#include "hw/misc/artinchip_psadc.h"
 #include "hw/misc/artinchip_syscfg.h"
+#include "hw/misc/artinchip_tsen.h"
 #include "hw/misc/artinchip_wri.h"
+#include "hw/net/artinchip_can.h"
 #include "hw/nvram/artinchip_sid.h"
 #include "hw/riscv/artinchip_d13x.h"
 #include "hw/rtc/artinchip_rtc.h"
@@ -77,6 +82,19 @@
 #define D13X_I2C_BASE 0x19220000
 #define D13X_I2C_STRIDE 0x1000
 #define D13X_I2C_IRQ 84
+#define D13X_CAN_BASE 0x19230000
+#define D13X_CAN_STRIDE 0x1000
+#define D13X_CAN_COUNT 2
+#define D13X_CAN_IRQ 88
+#define D13X_ADCIM_BASE 0x19250000
+#define D13X_GPAI_BASE 0x19251000
+#define D13X_GPAI_IRQ 92
+#define D13X_TSEN_BASE 0x19253000
+#define D13X_TSEN_IRQ 94
+#define D13X_PSADC_BASE 0x18210000
+#define D13X_PSADC_IRQ 28
+#define D13X_PSADC_Q1_DMA 4
+#define D13X_PSADC_Q2_DMA 5
 
 static void artinchip_d13x_init(Object *obj)
 {
@@ -98,7 +116,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     DeviceState *dma, *qspi, *usb;
     DeviceState *display, *lvds, *ge, *ve;
     DeviceState *codec;
-    DeviceState *syscfg;
+    DeviceState *syscfg, *adcim, *tsen, *psadc, *gpai;
     DeviceState *rtc, *wdt, *wri;
     RISCVCPU *cpu;
 
@@ -136,6 +154,61 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(cmu), 0, D13X_CMU_BASE);
+
+    adcim = qdev_new(TYPE_ARTINCHIP_ADCIM);
+    object_property_add_child(OBJECT(soc), "adcim", OBJECT(adcim));
+    qdev_connect_clock_in(adcim, "bus-clock",
+                          qdev_get_clock_out(cmu, "adcim-bus-clock"));
+    qdev_connect_clock_in(adcim, "adc-clock",
+                          qdev_get_clock_out(cmu, "adcim-clock"));
+    qdev_connect_gpio_out_named(cmu, "adcim-reset", 0,
+                               qdev_get_gpio_in_named(adcim, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(adcim), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(adcim), 0, D13X_ADCIM_BASE);
+
+    gpai = qdev_new(TYPE_ARTINCHIP_GPAI);
+    object_property_add_child(OBJECT(soc), "gpai", OBJECT(gpai));
+    qdev_connect_clock_in(gpai, "clock", qdev_get_clock_out(cmu, "gpai-clock"));
+    qdev_connect_gpio_out_named(cmu, "gpai-reset", 0,
+                               qdev_get_gpio_in_named(gpai, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(gpai), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(gpai), 0, D13X_GPAI_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(gpai), 0,
+                       qdev_get_gpio_in(clic, D13X_GPAI_IRQ));
+
+    tsen = qdev_new(TYPE_ARTINCHIP_TSEN);
+    object_property_add_child(OBJECT(soc), "tsen", OBJECT(tsen));
+    qdev_connect_clock_in(tsen, "clock", qdev_get_clock_out(cmu, "tsen-clock"));
+    qdev_connect_gpio_out_named(cmu, "tsen-reset", 0,
+                               qdev_get_gpio_in_named(tsen, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(tsen), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(tsen), 0, D13X_TSEN_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(tsen), 0,
+                       qdev_get_gpio_in(clic, D13X_TSEN_IRQ));
+
+    for (unsigned index = 0; index < D13X_CAN_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("can%u", index);
+        g_autofree char *clock = g_strdup_printf("%s-clock", name);
+        DeviceState *can = qdev_new(TYPE_ARTINCHIP_CAN);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(can);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(can));
+        qdev_connect_clock_in(can, "clock", qdev_get_clock_out(cmu, clock));
+        qdev_connect_gpio_out_named(cmu, "can-reset", index,
+                                   qdev_get_gpio_in_named(can, "reset", 0));
+        if (!sysbus_realize_and_unref(busdev, errp)) {
+            return;
+        }
+        sysbus_mmio_map(busdev, 0, D13X_CAN_BASE + index * D13X_CAN_STRIDE);
+        sysbus_connect_irq(busdev, 0,
+                           qdev_get_gpio_in(clic, D13X_CAN_IRQ + index));
+    }
 
     display = qdev_new(TYPE_ARTINCHIP_DE);
     object_property_add_child(OBJECT(soc), "de", OBJECT(display));
@@ -212,6 +285,29 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(dma), 0, D13X_DMA_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(dma), 0,
                        qdev_get_gpio_in(clic, D13X_DMA_IRQ));
+
+    psadc = qdev_new(TYPE_ARTINCHIP_PSADC);
+    object_property_add_child(OBJECT(soc), "psadc", OBJECT(psadc));
+    qdev_connect_clock_in(psadc, "bus-clock",
+                          qdev_get_clock_out(cmu, "psadc-bus-clock"));
+    qdev_connect_clock_in(psadc, "adc-clock",
+                          qdev_get_clock_out(cmu, "psadc-clock"));
+    qdev_connect_gpio_out_named(cmu, "psadc-reset", 0,
+                               qdev_get_gpio_in_named(psadc, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(psadc), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(psadc), 0, D13X_PSADC_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(psadc), 0,
+                       qdev_get_gpio_in(clic, D13X_PSADC_IRQ));
+    artinchip_dma_set_port(dma, D13X_PSADC_Q1_DMA,
+                          D13X_PSADC_BASE + ARTINCHIP_PSADC_Q1FDR, 0);
+    artinchip_dma_set_port(dma, D13X_PSADC_Q2_DMA,
+                          D13X_PSADC_BASE + ARTINCHIP_PSADC_Q2FDR, 0);
+    qdev_connect_gpio_out_named(psadc, "dma-request", 0,
+        qdev_get_gpio_in_named(dma, "rx-request", D13X_PSADC_Q1_DMA));
+    qdev_connect_gpio_out_named(psadc, "dma-request", 1,
+        qdev_get_gpio_in_named(dma, "rx-request", D13X_PSADC_Q2_DMA));
 
     usb = qdev_new(TYPE_ARTINCHIP_USB_HOST);
     object_property_add_child(OBJECT(soc), "usbh0", OBJECT(usb));

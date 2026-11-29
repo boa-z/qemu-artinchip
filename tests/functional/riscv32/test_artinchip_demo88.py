@@ -20,16 +20,16 @@ class ArtInChipDemo88(QemuSystemTest):
         wait_for_console_pattern(self,
                                  'Demo88 boot ROM: invalid NAND page table')
 
-    def _build_firmware(self, nand_boot=False):
+    def _build_firmware(self, boot_source=None):
         gcc = shutil.which('riscv64-unknown-elf-gcc')
         if not gcc:
             self.skipTest('RISC-V bare-metal toolchain is unavailable')
 
         source = self.data_file('riscv32', 'artinchip_demo88.S')
         firmware = self.scratch_file('demo88.elf')
-        link_address = '0x40000100' if nand_boot else '0x40000000'
+        link_address = '0x40000100' if boot_source else '0x40000000'
         link_options = f'-Wl,-n,-Ttext={link_address},--build-id=none'
-        defines = ['-DNAND_BOOT'] if nand_boot else []
+        defines = [f'-DBOOT_SOURCE={boot_source}'] if boot_source else []
         subprocess.run([gcc, '-march=rv32imafdc_zicsr', '-mabi=ilp32d',
                         '-nostdlib', link_options, *defines,
                         '-o', firmware, source], check=True)
@@ -40,8 +40,7 @@ class ArtInChipDemo88(QemuSystemTest):
         total = sum(word for (word,) in struct.iter_unpack('<I', data))
         return ~total & 0xffffffff
 
-    def _nand_image(self, payload, table_page=0, corrupt_tail=False):
-        page_size = 2048
+    def _spl_image(self, payload):
         header_size = 256
         load_address = 0x40000000
         payload += bytes(-len(payload) % 4)
@@ -57,7 +56,11 @@ class ArtInChipDemo88(QemuSystemTest):
         struct.pack_into('<4sIII', pbp, 0, b'AIC ', 0, 0x10001, len(pbp))
         struct.pack_into('<I', pbp, 0x50, 2 * header_size)
         struct.pack_into('<I', pbp, 4, self._checksum(pbp))
-        image = pbp + bytes(header_size) + spl
+        return pbp + bytes(header_size) + spl
+
+    def _nand_image(self, payload, table_page=0, corrupt_tail=False):
+        page_size = 2048
+        image = self._spl_image(payload)
         self.assertLessEqual(len(image), page_size)
 
         table = bytearray(b'\xff' * page_size)
@@ -92,15 +95,18 @@ class ArtInChipDemo88(QemuSystemTest):
                          '-device', 'w25n01gv,bus=qspi0,drive=nand')
         self.vm.launch()
 
-    def _boot_nand_fixture(self, table_page):
+    def _spl_payload(self, boot_source):
         objcopy = shutil.which('riscv64-unknown-elf-objcopy')
         if not objcopy:
             self.skipTest('RISC-V bare-metal toolchain is unavailable')
 
-        firmware = self._build_firmware(nand_boot=True)
+        firmware = self._build_firmware(boot_source)
         binary = self.scratch_file('demo88-spl.bin')
         subprocess.run([objcopy, '-O', 'binary', firmware, binary], check=True)
-        payload = Path(binary).read_bytes()
+        return Path(binary).read_bytes()
+
+    def _boot_nand_fixture(self, table_page):
+        payload = self._spl_payload(0x45)
         self._launch_nand(self._nand_image(payload, table_page))
         wait_for_console_pattern(self, 'Demo88 CLIC PASS',
                                  failure_message='Demo88 CLIC FAIL')
@@ -118,6 +124,32 @@ class ArtInChipDemo88(QemuSystemTest):
         self._launch_nand(self._nand_image(bytes(4), corrupt_tail=True))
         wait_for_console_pattern(self,
                                  'Demo88 boot ROM: invalid NAND image tail')
+
+    def _launch_nor(self, image):
+        backend = self.scratch_file('demo88-nor.raw')
+        with open(backend, 'wb') as flash:
+            flash.write(image)
+            flash.truncate(16 * 1024 * 1024)
+        self.set_machine('artinchip-demo88-nor')
+        self.require_accelerator('tcg')
+        self.vm.set_console()
+        self.vm.add_args('-accel', 'tcg', '-machine', 'boot-nor=on',
+                         '-drive', f'if=none,id=nor,format=raw,file={backend}',
+                         '-device', 'w25q128,bus=qspi0,drive=nor')
+        self.vm.launch()
+
+    def test_nor_boot_reset(self):
+        self._launch_nor(self._spl_image(self._spl_payload(0x44)))
+        wait_for_console_pattern(self, 'Demo88 CLIC PASS',
+                                 failure_message='Demo88 CLIC FAIL')
+        self.vm.cmd('system_reset')
+        wait_for_console_pattern(self, 'Demo88 CLIC PASS',
+                                 failure_message='Demo88 CLIC FAIL')
+
+    def test_nor_boot_bad_spl(self):
+        image = self._spl_image(bytes(4))
+        self._launch_nor(image[:-1] + b'\xff')
+        wait_for_console_pattern(self, 'Demo88 boot ROM: invalid SPL image')
 
     def test_nested_interrupts(self):
         self.set_machine('artinchip-demo88-nand')

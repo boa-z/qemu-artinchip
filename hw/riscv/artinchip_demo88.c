@@ -13,23 +13,52 @@
 #include "system/address-spaces.h"
 #include "system/system.h"
 
-#define TYPE_ARTINCHIP_DEMO88_MACHINE MACHINE_TYPE_NAME("artinchip-demo88-nand")
-OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipDemo88State, ARTINCHIP_DEMO88_MACHINE)
+#define TYPE_ARTINCHIP_DEMO88_MACHINE MACHINE_TYPE_NAME("artinchip-demo88-base")
+OBJECT_DECLARE_TYPE(ArtInChipDemo88State, ArtInChipDemo88Class,
+                    ARTINCHIP_DEMO88_MACHINE)
 
 #define DEMO88_PSRAM_SIZE (8 * MiB)
 #define DEMO88_TOUCH_RESET 10
 #define DEMO88_TOUCH_IRQ 11
 #define DEMO88_NAND_ROM "artinchip-demo88-rom.bin"
+#define DEMO88_NOR_ROM "artinchip-demo88-nor-rom.bin"
+
+typedef struct ArtInChipDemo88BootConfig {
+    const char *machine_desc;
+    const char *property;
+    const char *property_desc;
+    const char *rom;
+} ArtInChipDemo88BootConfig;
+
+static const ArtInChipDemo88BootConfig demo88_nand_boot = {
+    .machine_desc = "ArtInChip D13x Demo88 NAND (experimental)",
+    .property = "boot-nand",
+    .property_desc = "Boot from SPI NAND on QSPI0 CS0",
+    .rom = DEMO88_NAND_ROM,
+};
+
+static const ArtInChipDemo88BootConfig demo88_nor_boot = {
+    .machine_desc = "ArtInChip D13x Demo88 NOR (experimental)",
+    .property = "boot-nor",
+    .property_desc = "Boot from SPI NOR on QSPI0 CS0",
+    .rom = DEMO88_NOR_ROM,
+};
+
+struct ArtInChipDemo88Class {
+    MachineClass parent_class;
+    const ArtInChipDemo88BootConfig *boot;
+};
 
 struct ArtInChipDemo88State {
     MachineState parent_obj;
     ArtInChipD13xState soc;
-    bool boot_nand;
+    bool boot_flash;
 };
 
 static void artinchip_demo88_init(MachineState *machine)
 {
     ArtInChipDemo88State *board = ARTINCHIP_DEMO88_MACHINE(machine);
+    ArtInChipDemo88Class *bc = ARTINCHIP_DEMO88_MACHINE_GET_CLASS(board);
     const char *firmware = machine->firmware;
     I2CSlave *touch;
 
@@ -40,14 +69,14 @@ static void artinchip_demo88_init(MachineState *machine)
     if (g_strcmp0(firmware, "none") == 0) {
         firmware = NULL;
     }
-    if (board->boot_nand) {
+    if (board->boot_flash) {
         if (firmware || machine->kernel_filename || machine->dtb ||
             machine->initrd_filename || machine->kernel_cmdline[0]) {
-            error_report("boot-nand cannot be combined with direct boot "
-                         "options");
+            error_report("%s cannot be combined with direct boot options",
+                         bc->boot->property);
             exit(EXIT_FAILURE);
         }
-        firmware = DEMO88_NAND_ROM;
+        firmware = bc->boot->rom;
     }
     if (machine->kernel_filename) {
         error_report("Use -bios for Demo88 boot ROM or the generic loader "
@@ -87,15 +116,15 @@ static void artinchip_demo88_init(MachineState *machine)
     }
 }
 
-static bool artinchip_demo88_get_boot_nand(Object *obj, Error **errp)
+static bool artinchip_demo88_get_boot_flash(Object *obj, Error **errp)
 {
-    return ARTINCHIP_DEMO88_MACHINE(obj)->boot_nand;
+    return ARTINCHIP_DEMO88_MACHINE(obj)->boot_flash;
 }
 
-static void artinchip_demo88_set_boot_nand(Object *obj, bool enable,
-                                         Error **errp)
+static void artinchip_demo88_set_boot_flash(Object *obj, bool enable,
+                                          Error **errp)
 {
-    ARTINCHIP_DEMO88_MACHINE(obj)->boot_nand = enable;
+    ARTINCHIP_DEMO88_MACHINE(obj)->boot_flash = enable;
 }
 
 static void artinchip_demo88_class_init(ObjectClass *klass, const void *data)
@@ -106,7 +135,6 @@ static void artinchip_demo88_class_init(ObjectClass *klass, const void *data)
         NULL,
     };
 
-    mc->desc = "ArtInChip D13x Demo88 NAND (experimental)";
     mc->init = artinchip_demo88_init;
     mc->max_cpus = 1;
     mc->default_cpu_type = TYPE_RISCV_CPU_THEAD_E907FD;
@@ -116,19 +144,44 @@ static void artinchip_demo88_class_init(ObjectClass *klass, const void *data)
     mc->no_floppy = true;
     mc->no_cdrom = true;
     mc->no_parallel = true;
-    object_class_property_add_bool(klass, "boot-nand",
-                                   artinchip_demo88_get_boot_nand,
-                                   artinchip_demo88_set_boot_nand);
-    object_class_property_set_description(klass, "boot-nand",
-                                          "Boot from SPI NAND on QSPI0 CS0");
+}
+
+static void artinchip_demo88_flash_class_init(ObjectClass *klass,
+                                             const void *data)
+{
+    MachineClass *mc = MACHINE_CLASS(klass);
+    ArtInChipDemo88Class *bc = ARTINCHIP_DEMO88_MACHINE_CLASS(klass);
+    const ArtInChipDemo88BootConfig *boot = data;
+
+    mc->desc = boot->machine_desc;
+    bc->boot = boot;
+    object_class_property_add_bool(klass, boot->property,
+                                   artinchip_demo88_get_boot_flash,
+                                   artinchip_demo88_set_boot_flash);
+    object_class_property_set_description(klass, boot->property,
+                                          boot->property_desc);
 }
 
 static const TypeInfo artinchip_demo88_types[] = {
     {
         .name = TYPE_ARTINCHIP_DEMO88_MACHINE,
         .parent = TYPE_MACHINE,
+        .abstract = true,
+        .class_size = sizeof(ArtInChipDemo88Class),
         .instance_size = sizeof(ArtInChipDemo88State),
         .class_init = artinchip_demo88_class_init,
+    },
+    {
+        .name = MACHINE_TYPE_NAME("artinchip-demo88-nand"),
+        .parent = TYPE_ARTINCHIP_DEMO88_MACHINE,
+        .class_init = artinchip_demo88_flash_class_init,
+        .class_data = &demo88_nand_boot,
+    },
+    {
+        .name = MACHINE_TYPE_NAME("artinchip-demo88-nor"),
+        .parent = TYPE_ARTINCHIP_DEMO88_MACHINE,
+        .class_init = artinchip_demo88_flash_class_init,
+        .class_data = &demo88_nor_boot,
     },
 };
 
