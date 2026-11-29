@@ -125,6 +125,7 @@ typedef struct DisasContext {
     bool bcfi_enabled;
     /* Data endianness from MSTATUS UBE/SBE/MBE */
     MemOp mo_endianness;
+    MemOp mo_alignment;
 } DisasContext;
 
 static inline bool has_ext(DisasContext *ctx, uint32_t ext)
@@ -1336,6 +1337,13 @@ static void riscv_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     ctx->misa_ext = env->misa_ext;
     ctx->frm = -1;  /* unknown rounding mode */
     ctx->cfg_ptr = &(cpu->cfg);
+    ctx->mo_alignment = cpu->cfg.ext_zicclsm ? MO_UNALN : MO_ALIGN;
+    if (cpu->cfg.thead_mm) {
+        ctx->mo_alignment = MO_ALIGN;
+        if (FIELD_EX64(ext_tb_flags, EXT_TB_FLAGS, THEAD_MM)) {
+            ctx->mo_alignment |= MO_ALIGN_TLB_ONLY;
+        }
+    }
     ctx->vill = FIELD_EX32(tb_flags, TB_FLAGS, VILL);
     ctx->sew = FIELD_EX32(tb_flags, TB_FLAGS, SEW);
     ctx->lmul = sextract32(FIELD_EX32(tb_flags, TB_FLAGS, LMUL), 0, 3);

@@ -22,6 +22,7 @@
 #include "qemu/osdep.h"
 #include "cpu.h"
 #include "cpu_vendorid.h"
+#include "exec/cputlb.h"
 #include "target/riscv/tcg/csr.h"
 
 /* Extended M-mode control registers of T-Head */
@@ -44,8 +45,10 @@
 
 /* TH_MXSTATUS bits */
 #define TH_MXSTATUS_UCME        BIT(16)
+#define TH_XSTATUS_MM          BIT(15)
 #define TH_MXSTATUS_MAEE        BIT(21)
 #define TH_MXSTATUS_THEADISAEE  BIT(22)
+#define TH_XSTATUS_PM_SHIFT    30
 
 /* Extended S-mode control registers of T-Head */
 #define CSR_TH_SXSTATUS        0x5c0
@@ -92,11 +95,6 @@
 /* Extended U-mode control registers of T-Head */
 #define CSR_TH_FXCR            0x800
 
-/* TH_SXSTATUS bits */
-#define TH_SXSTATUS_UCME        BIT(16)
-#define TH_SXSTATUS_MAEE        BIT(21)
-#define TH_SXSTATUS_THEADISAEE  BIT(22)
-
 static RISCVException mmode(CPURISCVState *env, int csrno)
 {
     return RISCV_EXCP_NONE;
@@ -121,11 +119,34 @@ static bool test_thead_mvendorid(RISCVCPU *cpu)
     return cpu->cfg.mvendorid == THEAD_VENDOR_ID;
 }
 
-static RISCVException read_th_mxstatus(CPURISCVState *env, int csrno,
-                                       target_ulong *val)
+static RISCVException read_th_xstatus(CPURISCVState *env, int csrno,
+                                      target_ulong *val)
 {
-    /* We don't set MAEE here, because QEMU does not implement MAEE. */
+    const RISCVCPUConfig *cfg = riscv_cpu_cfg(env);
+
     *val = TH_MXSTATUS_UCME | TH_MXSTATUS_THEADISAEE;
+    if (env->thead_maee) {
+        *val |= TH_MXSTATUS_MAEE;
+    }
+    if (env->thead_mm) {
+        *val |= TH_XSTATUS_MM;
+    }
+    if (cfg->thead_mm) {
+        *val |= (target_ulong)env->priv << TH_XSTATUS_PM_SHIFT;
+    }
+    return RISCV_EXCP_NONE;
+}
+
+static RISCVException write_th_mxstatus(CPURISCVState *env, int csrno,
+                                        target_ulong val, uintptr_t ra)
+{
+    bool maee = riscv_cpu_cfg(env)->thead_maee && (val & TH_MXSTATUS_MAEE);
+
+    env->thead_mm = riscv_cpu_cfg(env)->thead_mm && (val & TH_XSTATUS_MM);
+    if (maee != env->thead_maee) {
+        env->thead_maee = maee;
+        tlb_flush(env_cpu(env));
+    }
     return RISCV_EXCP_NONE;
 }
 
@@ -136,11 +157,10 @@ static RISCVException read_unimp_th_csr(CPURISCVState *env, int csrno,
     return RISCV_EXCP_NONE;
 }
 
-static RISCVException read_th_sxstatus(CPURISCVState *env, int csrno,
-                                       target_ulong *val)
+static RISCVException write_th_sxstatus(CPURISCVState *env, int csrno,
+                                        target_ulong val, uintptr_t ra)
 {
-    /* We don't set MAEE here, because QEMU does not implement MAEE. */
-    *val = TH_SXSTATUS_UCME | TH_SXSTATUS_THEADISAEE;
+    env->thead_mm = riscv_cpu_cfg(env)->thead_mm && (val & TH_XSTATUS_MM);
     return RISCV_EXCP_NONE;
 }
 
@@ -148,7 +168,7 @@ const RISCVCSR th_csr_list[] = {
     {
         .csrno = CSR_TH_MXSTATUS,
         .insertion_test = test_thead_mvendorid,
-        .csr_ops = { "th.mxstatus", mmode, read_th_mxstatus }
+        .csr_ops = { "th.mxstatus", mmode, read_th_xstatus, write_th_mxstatus }
     },
     {
         .csrno = CSR_TH_MHCR,
@@ -228,7 +248,7 @@ const RISCVCSR th_csr_list[] = {
     {
         .csrno = CSR_TH_SXSTATUS,
         .insertion_test = test_thead_mvendorid,
-        .csr_ops = { "th.sxstatus", smode, read_th_sxstatus }
+        .csr_ops = { "th.sxstatus", smode, read_th_xstatus, write_th_sxstatus }
     },
     {
         .csrno = CSR_TH_SHCR,

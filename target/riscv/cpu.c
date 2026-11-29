@@ -1025,6 +1025,8 @@ static void riscv_cpu_reset_hold(Object *obj, ResetType type)
     env->pc = env->resetvec;
     env->bins = 0;
     env->two_stage_lookup = false;
+    env->thead_maee = cpu->cfg.thead_maee && cpu->cfg.thead_maee_reset;
+    env->thead_mm = cpu->cfg.thead_mm;
 
     env->menvcfg = (cpu->cfg.ext_svpbmt ? MENVCFG_PBMTE : 0) |
                    (!cpu->cfg.ext_svade && cpu->cfg.ext_svadu ?
@@ -1514,6 +1516,12 @@ static bool riscv_cpu_is_dynamic(Object *cpu_obj)
     return object_dynamic_cast(cpu_obj, TYPE_RISCV_DYNAMIC_CPU) != NULL;
 }
 
+#ifndef CONFIG_USER_ONLY
+static const Property riscv_thead_maee_reset_property =
+    DEFINE_PROP_BOOL("x-thead-maee-reset", RISCVCPU, cfg.thead_maee_reset,
+                     false);
+#endif
+
 static void riscv_cpu_init(Object *obj)
 {
     RISCVCPUClass *mcc = RISCV_CPU_GET_CLASS(obj);
@@ -1586,6 +1594,12 @@ static void riscv_cpu_init(Object *obj)
 
     env->misa_ext_mask = env->misa_ext = mcc->def->misa_ext;
     riscv_cpu_cfg_merge(&cpu->cfg, &mcc->def->cfg);
+
+#ifndef CONFIG_USER_ONLY
+    if (cpu->cfg.thead_maee) {
+        qdev_property_add_static(DEVICE(obj), &riscv_thead_maee_reset_property);
+    }
+#endif
 
     if (mcc->def->priv_spec != RISCV_PROFILE_ATTR_UNUSED) {
         cpu->env.priv_ver = mcc->def->priv_spec;
@@ -3621,7 +3635,7 @@ static const TypeInfo riscv_cpu_type_infos[] = {
         .misa_ext = RVG | RVC | RVS | RVU,
         .priv_spec = PRIV_VERSION_1_11_0,
 
-        .cfg.ext_zfa = true,
+        .cfg.ext_svade = true,
         .cfg.ext_zfh = true,
         .cfg.mmu = true,
         .cfg.ext_xtheadba = true,
@@ -3635,11 +3649,17 @@ static const TypeInfo riscv_cpu_type_infos[] = {
         .cfg.ext_xtheadmempair = true,
         .cfg.ext_xtheadsync = true,
         .cfg.pmp = true,
+#ifndef CONFIG_USER_ONLY
+        .cfg.pmp_granularity = 4096,
+#endif
 
         .cfg.mvendorid = THEAD_VENDOR_ID,
+        .cfg.thead_maee = true,
 
         .cfg.max_satp_mode = VM_1_10_SV39,
+        .cfg.satp_ppn_bits = 28,
 #if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
+        .cfg.thead_mm = true,
         .custom_csrs = th_csr_list,
 #endif
     ),

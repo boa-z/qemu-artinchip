@@ -779,6 +779,9 @@ typedef enum {
 
 /* Page table PPN mask */
 #define PTE_PPN_MASK        0x3FFFFFFFFFFC00ULL
+#define THEAD_MAEE_PTE_PPN_MASK  MAKE_64BIT_MASK(PTE_PPN_SHIFT, 28)
+#define THEAD_MAEE_PTE_SO        BIT_ULL(63)
+#define THEAD_MAEE_PA_MASK       MAKE_64BIT_MASK(0, 40)
 
 /* Leaf page shift amount */
 #define PGSHIFT             12
