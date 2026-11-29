@@ -1954,6 +1954,19 @@ endif
 vnc = not_found
 jpeg = not_found
 sasl = not_found
+ve_jpeg = not_found
+ve_avcodec = not_found
+ve_avutil = not_found
+if have_system
+  ve_jpeg = dependency('libjpeg', required: false, method: 'pkg-config')
+endif
+ve_avc = get_option('artinchip_ve_avc').require(have_system)
+if ve_avc.allowed()
+  ve_avcodec = dependency('libavcodec', version: '>=59', required: ve_avc,
+                          method: 'pkg-config')
+  ve_avutil = dependency('libavutil', version: '>=57', required: ve_avc,
+                         method: 'pkg-config')
+endif
 if get_option('vnc') \
              .disable_auto_if(not have_system) \
              .require(pixman.found(),
@@ -2275,6 +2288,9 @@ endif
 config_host_data = configuration_data()
 
 config_host_data.set('CONFIG_HMP', have_hmp)
+config_host_data.set('CONFIG_ARTINCHIP_VE_JPEG', ve_jpeg.found())
+config_host_data.set('CONFIG_ARTINCHIP_VE_AVC',
+                     ve_avcodec.found() and ve_avutil.found())
 config_host_data.set('CONFIG_HAVE_RUST', have_rust)
 audio_drivers_selected = []
 if have_system

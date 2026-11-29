@@ -30,6 +30,9 @@ config DIGITAL_VIDEO
 config ARTINCHIP_GE
     bool
 
+config ARTINCHIP_VE
+    bool
+
 config PL110
     bool
     select FRAMEBUFFER
