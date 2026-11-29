@@ -83,6 +83,9 @@ config LOONGSON_LIOINTC
 config RISCV_ACLINT
     bool
 
+config RISCV_CLIC
+    bool
+
 config RISCV_APLIC
     bool
     select MSI_NONBROKEN
