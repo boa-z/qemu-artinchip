@@ -21,6 +21,9 @@ config G364FB
 config JAZZ_LED
     bool
 
+config DIGITAL_VIDEO
+    bool
+
 config PL110
     bool
     select FRAMEBUFFER
