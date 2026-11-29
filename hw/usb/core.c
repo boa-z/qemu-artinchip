@@ -390,7 +390,9 @@ static void usb_process_one(USBPacket *p)
     nak = (p->status == USB_RET_NAK);
     p->status = USB_RET_SUCCESS;
 
-    if (p->ep->nr == 0) {
+    if (USB_DEVICE_GET_CLASS(dev)->handle_token) {
+        USB_DEVICE_GET_CLASS(dev)->handle_token(dev, p);
+    } else if (p->ep->nr == 0) {
         /* control pipe */
         if (p->parameter) {
             do_parameter(dev, p);

@@ -301,6 +301,8 @@ struct USBDeviceClass {
      */
     void (*handle_reset)(USBDevice *dev);
 
+    void (*handle_token)(USBDevice *dev, USBPacket *p);
+
     /*
      * Process control request.
      * Called from handle_packet().
