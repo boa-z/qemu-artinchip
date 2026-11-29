@@ -140,6 +140,9 @@ config ARTINCHIP_CAN
     bool
     select CAN_BUS
 
+config ARTINCHIP_GMAC
+    bool
+
 config CAN_SJA1000
     bool
     default y if PCI_DEVICES

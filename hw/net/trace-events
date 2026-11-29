@@ -477,6 +477,10 @@ npcm7xx_emc_rx_done(uint32_t crxdsa) "RX done, CRXDSA=0x%x"
 npcm7xx_emc_reg_read(int emc_num, uint32_t result, const char *name, int regno) "emc%d: 0x%x = reg[%s/%d]"
 npcm7xx_emc_reg_write(int emc_num, const char *name, int regno, uint32_t value) "emc%d: reg[%s/%d] = 0x%x"
 
+# artinchip_gmac.c
+artinchip_gmac_mdio(bool write, unsigned phy, unsigned reg, uint16_t value) "write %d phy %u reg %u value 0x%04" PRIx16
+artinchip_gmac_packet(bool tx, uint32_t desc, unsigned len) "tx %d desc 0x%08" PRIx32 " len %u"
+
 # npcm_gmac.c
 npcm_gmac_reg_read(const char *name, uint64_t offset, uint32_t value) "%s: offset: 0x%04" PRIx64 " value: 0x%04" PRIx32
 npcm_gmac_reg_write(const char *name, uint64_t offset, uint32_t value) "%s: offset: 0x%04" PRIx64 " value: 0x%04" PRIx32
