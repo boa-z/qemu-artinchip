@@ -13,6 +13,7 @@ system_ss.add(when: 'CONFIG_USB', if_true: files(
 stub_ss.add(files('bus-stub.c'))
 
 # usb host adapters
+system_ss.add(when: 'CONFIG_ARTINCHIP_USB_HOST', if_true: files('artinchip_usb.c'))
 system_ss.add(when: 'CONFIG_USB_UHCI', if_true: files('hcd-uhci.c'))
 system_ss.add(when: 'CONFIG_USB_OHCI', if_true: files('hcd-ohci.c'))
 system_ss.add(when: 'CONFIG_USB_OHCI_PCI', if_true: files('hcd-ohci-pci.c'))
