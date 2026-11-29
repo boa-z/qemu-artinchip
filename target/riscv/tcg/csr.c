@@ -18,8 +18,13 @@
  */
 
 #include "qemu/osdep.h"
+#ifndef CONFIG_USER_ONLY
+#include CONFIG_DEVICES
+#endif
 #include "qemu/log.h"
+#include "qemu/main-loop.h"
 #include "qemu/timer.h"
+#include "hw/intc/riscv_clic.h"
 #include "cpu.h"
 #include "target/riscv/tcg/csr.h"
 #include "tcg/tcg-cpu.h"
@@ -3096,11 +3101,76 @@ static RISCVException write_mtvec(CPURISCVState *env, int csrno,
     /* bits [1:0] encode mode; 0 = direct, 1 = vectored, 2 >= reserved */
     if ((val & 3) < 2) {
         env->mtvec = val;
+    } else if ((val & 3) == CLIC_MTVEC_MODE && env_archcpu(env)->clic) {
+        env->mtvec = val & ~0x3c;
     } else {
         qemu_log_mask(LOG_UNIMP, "CSR_MTVEC: reserved mode not supported\n");
     }
     return RISCV_EXCP_NONE;
 }
+
+static RISCVException clic(CPURISCVState *env, int csrno)
+{
+    return env_archcpu(env)->clic ? RISCV_EXCP_NONE : RISCV_EXCP_ILLEGAL_INST;
+}
+
+static RISCVException read_mtvt(CPURISCVState *env, int csrno,
+                               target_ulong *val)
+{
+    *val = env->mtvt;
+    return RISCV_EXCP_NONE;
+}
+
+static RISCVException write_mtvt(CPURISCVState *env, int csrno,
+                                target_ulong val, uintptr_t ra)
+{
+    env->mtvt = val & ~0x3f;
+    return RISCV_EXCP_NONE;
+}
+
+static RISCVException read_mintstatus(CPURISCVState *env, int csrno,
+                                     target_ulong *val)
+{
+    *val = (uint32_t)env->clic_level << 24;
+    return RISCV_EXCP_NONE;
+}
+
+#ifdef CONFIG_RISCV_CLIC
+static RISCVException rmw_mnxti(CPURISCVState *env, int csrno,
+                                target_ulong *result, target_ulong value,
+                                target_ulong write_mask)
+{
+    RISCVCLICState *controller = env_archcpu(env)->clic;
+    uint8_t previous_level = get_field(env->mcause, CLIC_MCAUSE_MPIL);
+    uint8_t level;
+    int irq;
+
+    if (result) {
+        *result = 0;
+    }
+    if ((env->mtvec & 3) != CLIC_MTVEC_MODE) {
+        return RISCV_EXCP_NONE;
+    }
+
+    BQL_LOCK_GUARD();
+    env->mstatus = (env->mstatus & ~(write_mask & MSTATUS_MIE)) |
+                   (value & write_mask & MSTATUS_MIE);
+    irq = riscv_clic_next_irq(controller, previous_level, &level);
+    if (irq < 0) {
+        return RISCV_EXCP_NONE;
+    }
+    if (write_mask) {
+        env->clic_level = level;
+        env->mcause = set_field(env->mcause, CLIC_MCAUSE_EXCCODE, irq) |
+                      ((target_ulong)1 << (riscv_cpu_mxl_bits(env) - 1));
+        riscv_clic_ack_irq(controller, irq);
+    }
+    if (result) {
+        *result = env->mtvt + irq * (riscv_cpu_mxl_bits(env) / 8);
+    }
+    return RISCV_EXCP_NONE;
+}
+#endif
 
 static RISCVException read_mcountinhibit(CPURISCVState *env, int csrno,
                                          target_ulong *val)
@@ -3233,6 +3303,12 @@ static RISCVException read_mcause(CPURISCVState *env, int csrno,
                                   target_ulong *val)
 {
     *val = env->mcause;
+    if (env_archcpu(env)->clic && (env->mtvec & 3) == CLIC_MTVEC_MODE) {
+        *val = set_field(*val, CLIC_MCAUSE_MPIE,
+                         get_field(env->mstatus, MSTATUS_MPIE));
+        *val = set_field(*val, CLIC_MCAUSE_MPP,
+                         get_field(env->mstatus, MSTATUS_MPP));
+    }
     return RISCV_EXCP_NONE;
 }
 
@@ -3240,6 +3316,10 @@ static RISCVException write_mcause(CPURISCVState *env, int csrno,
                                    target_ulong val, uintptr_t ra)
 {
     env->mcause = val;
+    if (env_archcpu(env)->clic && (env->mtvec & 3) == CLIC_MTVEC_MODE) {
+        env->mstatus = set_field(env->mstatus, MSTATUS_MPIE,
+                                 get_field(val, CLIC_MCAUSE_MPIE));
+    }
     return RISCV_EXCP_NONE;
 }
 
@@ -6218,6 +6298,7 @@ riscv_csr_operations csr_ops[CSR_TABLE_SIZE] = {
     [CSR_MEDELEG]     = { "medeleg",    smode,   read_medeleg, write_medeleg },
     [CSR_MIE]         = { "mie",        any,   NULL, NULL,   rmw_mie       },
     [CSR_MTVEC]       = { "mtvec",      any,   read_mtvec,   write_mtvec   },
+    [CSR_CLIC_MTVT]   = { "mtvt",       clic,  read_mtvt,    write_mtvt    },
     [CSR_MCOUNTEREN]  = { "mcounteren", umode, read_mcounteren,
                           write_mcounteren                                 },
 
@@ -6235,6 +6316,10 @@ riscv_csr_operations csr_ops[CSR_TABLE_SIZE] = {
     [CSR_MCAUSE]   = { "mcause",   any,  read_mcause,   write_mcause   },
     [CSR_MTVAL]    = { "mtval",    any,  read_mtval,    write_mtval    },
     [CSR_MIP]      = { "mip",      any,  NULL,    NULL, rmw_mip        },
+#ifdef CONFIG_RISCV_CLIC
+    [CSR_CLIC_MNXTI] = { "mnxti", clic, .op = rmw_mnxti },
+#endif
+    [CSR_CLIC_MINTSTATUS] = { "mintstatus", clic, read_mintstatus },
 
     /* Machine-Level Window to Indirectly Accessed Registers (AIA) */
     [CSR_MISELECT] = { "miselect", csrind_or_aia_any,   NULL, NULL,

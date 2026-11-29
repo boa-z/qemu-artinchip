@@ -968,6 +968,10 @@ static bool riscv_cpu_has_work(CPUState *cs)
 {
     RISCVCPU *cpu = RISCV_CPU(cs);
     CPURISCVState *env = &cpu->env;
+
+    if (cpu->clic && (env->mtvec & 3) == CLIC_MTVEC_MODE) {
+        return qatomic_read(&cs->interrupt_request) & CPU_INTERRUPT_CLIC;
+    }
     /*
      * Definition of the WFI instruction requires it to ignore the privilege
      * mode and delegation registers, but respect individual enables
@@ -1021,6 +1025,14 @@ static void riscv_cpu_reset_hold(Object *obj, ResetType type)
     env->mstatus = set_field(env->mstatus, MSTATUS_SBE, cpu->cfg.big_endian);
     env->mstatus = set_field(env->mstatus, MSTATUS_UBE, cpu->cfg.big_endian);
     env->mcause = 0;
+    if (cpu->clic) {
+        env->mtvec = 0;
+        env->mtvt = 0;
+        env->clic_level = 0;
+        if (cpu->cfg.thead_isr) {
+            env->mscratch = 0;
+        }
+    }
     env->miclaim = MIP_SGEIP;
     env->pc = env->resetvec;
     env->bins = 0;
@@ -1029,6 +1041,7 @@ static void riscv_cpu_reset_hold(Object *obj, ResetType type)
     env->thead_mm = cpu->cfg.thead_mm;
     env->thead_isa_disabled = false;
     env->thead_ucme_disabled = false;
+    env->thead_mexstatus = 0;
 
     env->menvcfg = (cpu->cfg.ext_svpbmt ? MENVCFG_PBMTE : 0) |
                    (!cpu->cfg.ext_svade && cpu->cfg.ext_svadu ?
@@ -1441,6 +1454,17 @@ void riscv_add_satp_mode_properties(Object *obj)
     }
 }
 
+static void riscv_cpu_set_clic_irq(void *opaque, int irq, int level)
+{
+    CPUState *cs = CPU(opaque);
+
+    if (level) {
+        cpu_interrupt(cs, CPU_INTERRUPT_CLIC);
+    } else {
+        cpu_reset_interrupt(cs, CPU_INTERRUPT_CLIC);
+    }
+}
+
 static void riscv_cpu_set_irq(void *opaque, int irq, int level)
 {
     RISCVCPU *cpu = RISCV_CPU(opaque);
@@ -1535,6 +1559,7 @@ static void riscv_cpu_init(Object *obj)
 #ifndef CONFIG_USER_ONLY
     qdev_init_gpio_in(DEVICE(obj), riscv_cpu_set_irq,
                       IRQ_LOCAL_MAX + IRQ_LOCAL_GUEST_MAX);
+    qdev_init_gpio_in_named(DEVICE(obj), riscv_cpu_set_clic_irq, "clic", 1);
     if (mcc->def->num_triggers) {
         env->num_triggers = mcc->def->num_triggers;
     }
@@ -3575,6 +3600,33 @@ static const TypeInfo riscv_cpu_type_infos[] = {
     DEFINE_RISCV_CPU(TYPE_RISCV_CPU_SIFIVE_U34, TYPE_RISCV_CPU_SIFIVE_U,
         .misa_mxl_max = MXL_RV32,
     ),
+
+#if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
+    DEFINE_RISCV_CPU(TYPE_RISCV_CPU_THEAD_E907FD, TYPE_RISCV_VENDOR_CPU,
+        .misa_mxl_max = MXL_RV32,
+        .misa_ext = RVI | RVM | RVA | RVF | RVD | RVC,
+        .priv_spec = PRIV_VERSION_1_11_0,
+        .cfg.max_satp_mode = VM_1_10_MBARE,
+        .cfg.ext_zicsr = true,
+        .cfg.ext_zifencei = true,
+        .cfg.pmp = true,
+
+        .cfg.ext_xtheadba = true,
+        .cfg.ext_xtheadbb = true,
+        .cfg.ext_xtheadbs = true,
+        .cfg.ext_xtheadcmo = true,
+        .cfg.ext_xtheadcondmov = true,
+        .cfg.ext_xtheadfmv = true,
+        .cfg.ext_xtheadmac = true,
+        .cfg.ext_xtheadmemidx = true,
+        .cfg.ext_xtheadsync = true,
+
+        .cfg.mvendorid = THEAD_VENDOR_ID,
+        .cfg.marchid = 0x88140e00,
+        .cfg.thead_isr = true,
+        .custom_csrs = th_csr_list,
+    ),
+#endif
 
     DEFINE_RISCV_CPU(TYPE_RISCV_CPU_RV32I, TYPE_RISCV_BARE_CPU,
         .misa_mxl_max = MXL_RV32,

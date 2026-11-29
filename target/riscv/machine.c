@@ -631,6 +631,43 @@ static const VMStateDescription vmstate_thead_c906_xstatus = {
     }
 };
 
+static bool clic_needed(void *opaque)
+{
+    RISCVCPU *cpu = opaque;
+
+    return cpu->clic != NULL;
+}
+
+static bool thead_isr_needed(void *opaque)
+{
+    RISCVCPU *cpu = opaque;
+
+    return cpu->cfg.thead_isr;
+}
+
+static const VMStateDescription vmstate_thead_isr = {
+    .name = "cpu/thead_isr",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = thead_isr_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(env.thead_mexstatus, RISCVCPU),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static const VMStateDescription vmstate_cpu_clic = {
+    .name = "cpu/clic",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = clic_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT64(env.mtvt, RISCVCPU),
+        VMSTATE_UINT8(env.clic_level, RISCVCPU),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 const VMStateDescription vmstate_riscv_cpu = {
     .name = "cpu",
     .version_id = 12,
@@ -716,6 +753,8 @@ const VMStateDescription vmstate_riscv_cpu = {
         &vmstate_thead_maee,
         &vmstate_thead_mm,
         &vmstate_thead_c906_xstatus,
+        &vmstate_cpu_clic,
+        &vmstate_thead_isr,
         NULL
     }
 };

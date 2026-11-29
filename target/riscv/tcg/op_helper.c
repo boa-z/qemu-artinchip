@@ -423,13 +423,11 @@ static target_ulong ssdbltrp_mxret(CPURISCVState *env, target_ulong mstatus,
     return mstatus;
 }
 
-target_ulong HELPER(mret)(CPURISCVState *env)
+static target_ulong riscv_mret(CPURISCVState *env, uintptr_t ra)
 {
     target_ulong retpc = env->mepc & get_xepc_mask(env);
     uint64_t mstatus = env->mstatus;
     privilege_mode_t prev_priv = get_field(mstatus, MSTATUS_MPP);
-    uintptr_t ra = GETPC();
-
     check_ret_from_m_mode(env, retpc, prev_priv, ra);
 
     bool prev_virt = !!(get_field(env->mstatus, MSTATUS_MPV) &&
@@ -451,6 +449,17 @@ target_ulong HELPER(mret)(CPURISCVState *env)
     }
     env->mstatus = mstatus;
 
+    if (env_archcpu(env)->clic && (env->mtvec & 3) == CLIC_MTVEC_MODE) {
+        env->clic_level = get_field(env->mcause, CLIC_MCAUSE_MPIL);
+        if (!env->clic_level && (env->mcause & BIT(31)) &&
+            (env->thead_mexstatus & THEAD_MEXSTATUS_SPSWAPEN)) {
+            target_ulong scratch = env->mscratch;
+
+            env->mscratch = env->gpr[2];
+            env->gpr[2] = scratch;
+        }
+    }
+
     if (riscv_has_ext(env, RVH) && prev_virt) {
         riscv_cpu_swap_hypervisor_regs(env);
     }
@@ -471,6 +480,58 @@ target_ulong HELPER(mret)(CPURISCVState *env)
     }
 
     return retpc;
+}
+
+target_ulong HELPER(mret)(CPURISCVState *env)
+{
+    return riscv_mret(env, GETPC());
+}
+
+static const uint8_t thead_isr_gprs[] = {
+    1, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31,
+};
+
+void HELPER(thead_ipush)(CPURISCVState *env)
+{
+    uintptr_t ra = GETPC();
+    uint32_t sp = env->gpr[2];
+    target_ulong cause = env->mcause;
+
+    if (env_archcpu(env)->clic && (env->mtvec & 3) == CLIC_MTVEC_MODE) {
+        cause = set_field(cause, CLIC_MCAUSE_MPIE,
+                          get_field(env->mstatus, MSTATUS_MPIE));
+        cause = set_field(cause, CLIC_MCAUSE_MPP,
+                          get_field(env->mstatus, MSTATUS_MPP));
+    }
+    cpu_stl_le_data_ra(env, sp -= 4, cause, ra);
+    cpu_stl_le_data_ra(env, sp -= 4, env->mepc, ra);
+    for (size_t reg = 0; reg < ARRAY_SIZE(thead_isr_gprs); reg++) {
+        cpu_stl_le_data_ra(env, sp -= 4, env->gpr[thead_isr_gprs[reg]], ra);
+    }
+    env->gpr[2] = sp;
+    env->mstatus |= MSTATUS_MIE;
+}
+
+target_ulong HELPER(thead_ipop)(CPURISCVState *env)
+{
+    uintptr_t ra = GETPC();
+    uint32_t frame[2 + ARRAY_SIZE(thead_isr_gprs)];
+    uint32_t sp = env->gpr[2] + sizeof(frame);
+
+    for (size_t word = 0; word < ARRAY_SIZE(frame); word++) {
+        frame[word] = cpu_ldl_le_data_ra(env, sp - 4 * (word + 1), ra);
+    }
+    env->mcause = frame[0];
+    env->mepc = frame[1];
+    if (env_archcpu(env)->clic && (env->mtvec & 3) == CLIC_MTVEC_MODE) {
+        env->mstatus = set_field(env->mstatus, MSTATUS_MPIE,
+                                 get_field(env->mcause, CLIC_MCAUSE_MPIE));
+    }
+    for (size_t reg = 0; reg < ARRAY_SIZE(thead_isr_gprs); reg++) {
+        env->gpr[thead_isr_gprs[reg]] = (int32_t)frame[reg + 2];
+    }
+    env->gpr[2] = sp;
+    return riscv_mret(env, ra);
 }
 
 target_ulong HELPER(dret)(CPURISCVState *env)
