@@ -1,3 +1,8 @@
+# artinchip_qspi.c
+
+artinchip_qspi_start(const char *bus, uint32_t total, uint32_t tx, uint32_t mode) "%s total=%u tx=%u mode=0x%x"
+artinchip_qspi_done(const char *bus) "%s"
+
 # aspeed_smc.c
 
 aspeed_smc_flash_set_segment(int cs, uint64_t reg, uint64_t start, uint64_t end) "CS%d segreg=0x%"PRIx64" [ 0x%"PRIx64" - 0x%"PRIx64" ]"
