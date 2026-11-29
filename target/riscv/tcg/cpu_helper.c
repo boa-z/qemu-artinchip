@@ -18,6 +18,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "exec/tlb-flags.h"
 #include "qemu/log.h"
 #include "qemu/main-loop.h"
 #include "qemu/atomic.h"
@@ -1069,6 +1070,12 @@ static bool check_svukte_addr(CPURISCVState *env, vaddr addr)
     return !high_bit;
 }
 
+typedef enum {
+    THEAD_MAEE_USE_PLATFORM,
+    THEAD_MAEE_SO_CLEAR,
+    THEAD_MAEE_SO_SET,
+} THeadMAEEOrder;
+
 /*
  * get_physical_address - get the physical address for this virtual address
  *
@@ -1090,13 +1097,15 @@ static bool check_svukte_addr(CPURISCVState *env, vaddr addr)
  *               Second stage is used for hypervisor guest translation
  * @two_stage: Are we going to perform two stage translation
  * @is_debug: Is this access from a debugger or the monitor?
+ * @maee_order: Optional result for the memory order selected by a MAEE PTE.
  */
 static int get_physical_address(CPURISCVState *env, hwaddr *physical,
                                 int *ret_prot, vaddr addr,
                                 hwaddr *fault_pte_addr,
                                 int access_type, int mmu_idx,
                                 bool first_stage, bool two_stage,
-                                bool is_debug, bool is_probe)
+                                bool is_debug, bool is_probe,
+                                THeadMAEEOrder *maee_order)
 {
     /*
      * NOTE: the env->pc value visible here will not be
@@ -1217,6 +1226,12 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
     bool svadu = riscv_cpu_cfg(env)->ext_svadu;
     bool adue = svadu ? env->menvcfg & MENVCFG_ADUE : !svade;
     bool svrsw60t59b = riscv_cpu_cfg(env)->ext_svrsw60t59b;
+    bool thead_maee = first_stage && !two_stage && env->thead_maee &&
+                      vm == VM_1_10_SV39;
+
+    if (thead_maee) {
+        base &= THEAD_MAEE_PA_MASK;
+    }
 
     if (first_stage && two_stage && env->virt_enabled) {
         pbmte = pbmte && (env->henvcfg & HENVCFG_PBMTE);
@@ -1254,7 +1269,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
             int vbase_ret = get_physical_address(env, &vbase, &vbase_prot,
                                                  base, NULL, MMU_DATA_LOAD,
                                                  MMUIdx_U, false, true,
-                                                 is_debug, false);
+                                                 is_debug, false, NULL);
 
             if (vbase_ret != TRANSLATE_SUCCESS) {
                 if (fault_pte_addr) {
@@ -1306,6 +1321,8 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
 
         if (riscv_cpu_sxl(env) == MXL_RV32) {
             ppn = pte >> PTE_PPN_SHIFT;
+        } else if (thead_maee) {
+            ppn = (pte & THEAD_MAEE_PTE_PPN_MASK) >> PTE_PPN_SHIFT;
         } else {
             if (pte & PTE_RESERVED(svrsw60t59b)) {
                 qemu_log_mask(LOG_GUEST_ERROR, "%s: reserved bits set in PTE: "
@@ -1363,7 +1380,8 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
             goto leaf;
         }
 
-        if (pte & (PTE_D | PTE_A | PTE_U | PTE_ATTR)) {
+        if ((pte & (PTE_D | PTE_A | PTE_U)) ||
+            (!thead_maee && (pte & PTE_ATTR))) {
             /* D, A, and U bits are reserved in non-leaf/inner PTEs */
             qemu_log_mask(LOG_GUEST_ERROR, "%s: D, A, or U bits set in non-leaf PTE: "
                           "addr: 0x%" HWADDR_PRIx " pte: 0x" TARGET_FMT_lx "\n",
@@ -1385,7 +1403,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
                       __func__, pte_addr, pte);
         return TRANSLATE_FAIL;
     }
-    if (!pbmte && (pte & PTE_PBMT)) {
+    if (!thead_maee && !pbmte && (pte & PTE_PBMT)) {
         /* Reserved without Svpbmt. */
         qemu_log_mask(LOG_GUEST_ERROR, "%s: PBMT bits set in PTE, "
                       "and Svpbmt extension is disabled: "
@@ -1403,7 +1421,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
      *
      * Raise a fault if 62-61 (i.e. PTE_PBMT) are set.
      */
-    if ((pte & PTE_PBMT) == PTE_PBMT) {
+    if (!thead_maee && (pte & PTE_PBMT) == PTE_PBMT) {
         qemu_log_mask(LOG_GUEST_ERROR, "%s: PBMT bits 62 and 61 are "
                       "reserved but are set in leaf PTE: "
                       "addr: 0x%" HWADDR_PRIx " pte: 0x" TARGET_FMT_lx "\n",
@@ -1498,7 +1516,14 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
         return sstack_page ? TRANSLATE_PMP_FAIL : TRANSLATE_FAIL;
     }
 
-    if (riscv_cpu_cfg(env)->ext_svnapot && (pte & PTE_N)) {
+    if (thead_maee && (pte & THEAD_MAEE_PTE_SO)) {
+        if (access_type == MMU_INST_FETCH) {
+            return TRANSLATE_PMA_FAIL;
+        }
+        prot &= ~PAGE_EXEC;
+    }
+
+    if (!thead_maee && riscv_cpu_cfg(env)->ext_svnapot && (pte & PTE_N)) {
         napot_bits = ctzl(ppn) + 1;
         if ((i != (levels - 1)) || (napot_bits != 4)) {
             return TRANSLATE_FAIL;
@@ -1539,7 +1564,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
             int gpa_ret = get_physical_address(env, &gpa_paddr, &gpa_prot,
                                                pte_gpa, NULL, MMU_DATA_STORE,
                                                MMUIdx_U, false, true,
-                                               is_debug, false);
+                                               is_debug, false, NULL);
             if (gpa_ret != TRANSLATE_SUCCESS) {
                 if (fault_pte_addr) {
                     *fault_pte_addr = pte_gpa >> 2;
@@ -1611,6 +1636,10 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
         prot &= ~PAGE_WRITE;
     }
     *ret_prot = prot;
+    if (maee_order && thead_maee) {
+        *maee_order = (pte & THEAD_MAEE_PTE_SO) ?
+                      THEAD_MAEE_SO_SET : THEAD_MAEE_SO_CLEAR;
+    }
 
     return TRANSLATE_SUCCESS;
 }
@@ -1669,13 +1698,13 @@ bool riscv_cpu_translate_for_debug(CPUState *cs, vaddr addr,
     int mmu_idx = riscv_env_mmu_index(&cpu->env, false);
 
     if (get_physical_address(env, &phys_addr, &prot, addr, NULL, 0, mmu_idx,
-                             true, env->virt_enabled, true, false)) {
+                             true, env->virt_enabled, true, false, NULL)) {
         return false;
     }
 
     if (env->virt_enabled) {
         if (get_physical_address(env, &phys_addr, &prot, phys_addr, NULL,
-                                 0, MMUIdx_U, false, true, true, false)) {
+                                 0, MMUIdx_U, false, true, true, false, NULL)) {
             return false;
         }
     }
@@ -1766,9 +1795,10 @@ static void pmu_tlb_fill_incr_ctr(RISCVCPU *cpu, MMUAccessType access_type)
     riscv_pmu_incr_ctr(cpu, pmu_event_type);
 }
 
-bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
-                        MMUAccessType access_type, int mmu_idx,
-                        bool probe, uintptr_t retaddr)
+bool riscv_cpu_tlb_fill_align(CPUState *cs, CPUTLBEntryFull *out, vaddr address,
+                              MMUAccessType access_type, int mmu_idx,
+                              MemOp memop, int size, bool probe,
+                              uintptr_t retaddr)
 {
     RISCVCPU *cpu = RISCV_CPU(cs);
     CPURISCVState *env = &cpu->env;
@@ -1779,10 +1809,19 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
     bool first_stage_error = true;
     bool two_stage_lookup = mmuidx_2stage(mmu_idx);
     bool two_stage_indirect_error = false;
+    THeadMAEEOrder maee_order = THEAD_MAEE_USE_PLATFORM;
     int ret = TRANSLATE_FAIL;
     privilege_mode_t mode = mmuidx_priv(mmu_idx);
     /* default TLB page size */
     hwaddr tlb_size = TARGET_PAGE_SIZE;
+
+    if (address & ((1u << memop_alignment_bits(memop)) - 1)) {
+        if (probe) {
+            return false;
+        }
+        riscv_cpu_do_unaligned_access(cs, address, access_type, mmu_idx,
+                                      retaddr);
+    }
 
     env->guest_phys_fault_addr = 0;
 
@@ -1794,7 +1833,7 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
         /* Two stage lookup */
         ret = get_physical_address(env, &pa, &prot, address,
                                    &env->guest_phys_fault_addr, access_type,
-                                   mmu_idx, true, true, false, probe);
+                                   mmu_idx, true, true, false, probe, NULL);
         /*
          * A G-stage exception may be triggered during two state lookup.
          * And the env->guest_phys_fault_addr has already been set in
@@ -1816,7 +1855,7 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
 
             ret = get_physical_address(env, &pa, &prot2, im_address, NULL,
                                        access_type, MMUIdx_U, false, true,
-                                       false, probe);
+                                       false, probe, NULL);
 
             qemu_log_mask(CPU_LOG_MMU,
                           "%s 2nd-stage address=%" VADDR_PRIx
@@ -1854,7 +1893,7 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
         /* Single stage lookup */
         ret = get_physical_address(env, &pa, &prot, address, NULL,
                                    access_type, mmu_idx, true, false, false,
-                                   probe);
+                                   probe, &maee_order);
 
         qemu_log_mask(CPU_LOG_MMU,
                       "%s address=%" VADDR_PRIx " ret %d physical "
@@ -1880,8 +1919,37 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
     }
 
     if (ret == TRANSLATE_SUCCESS) {
-        tlb_set_page(cs, address & ~(tlb_size - 1), pa & ~(tlb_size - 1),
-                     prot, mmu_idx, tlb_size);
+        CPUTLBEntryFull full = {
+            .phys_addr = pa & ~(tlb_size - 1),
+            .attrs = MEMTXATTRS_UNSPECIFIED,
+            .prot = prot,
+            .lg_page_size = ctz64(tlb_size),
+        };
+
+        bool strong_order = maee_order == THEAD_MAEE_SO_SET;
+
+        if (cpu->cfg.thead_mm && maee_order == THEAD_MAEE_USE_PLATFORM) {
+            hwaddr offset, length = 1;
+            MemoryRegion *mr = address_space_translate(cs->as, pa, &offset,
+                                                       &length, false,
+                                                       full.attrs);
+
+            strong_order = !memory_region_is_ram(mr) &&
+                           !memory_region_is_romd(mr);
+        }
+        if (cpu->cfg.thead_mm && strong_order) {
+            unsigned align = memop_tlb_alignment_bits(memop, true);
+
+            if (address & ((1u << align) - 1)) {
+                if (probe) {
+                    return false;
+                }
+                riscv_cpu_do_unaligned_access(cs, address, access_type, mmu_idx,
+                                              retaddr);
+            }
+            full.tlb_fill_flags = TLB_CHECK_ALIGNED;
+        }
+        *out = full;
         return true;
     } else if (probe) {
         return false;

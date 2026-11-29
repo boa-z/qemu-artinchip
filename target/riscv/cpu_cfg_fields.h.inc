@@ -165,6 +165,9 @@ BOOL_FIELD(ext_xsfvqmaccdod)
 BOOL_FIELD(ext_xsfvqmaccqoq)
 
 BOOL_FIELD(big_endian)
+BOOL_FIELD(thead_maee)
+BOOL_FIELD(thead_maee_reset)
+BOOL_FIELD(thead_mm)
 BOOL_FIELD(mmu)
 BOOL_FIELD(pmp)
 BOOL_FIELD(debug)
@@ -186,6 +189,7 @@ TYPED_FIELD(uint8_t,  pmp_regions, 0)
 TYPED_FIELD(uint32_t, pmp_granularity, 0)
 
 TYPED_FIELD(int8_t, max_satp_mode, -1)
+TYPED_FIELD(uint8_t, satp_ppn_bits, 0)
 
 #undef BOOL_FIELD
 #undef TYPED_FIELD

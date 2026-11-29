@@ -4656,10 +4656,17 @@ static RISCVException read_satp(CPURISCVState *env, int csrno,
 static RISCVException write_satp(CPURISCVState *env, int csrno,
                                  target_ulong val, uintptr_t ra)
 {
-    if (!riscv_cpu_cfg(env)->mmu) {
+    const RISCVCPUConfig *cfg = riscv_cpu_cfg(env);
+
+    if (!cfg->mmu) {
         return RISCV_EXCP_NONE;
     }
 
+    if (cfg->satp_ppn_bits) {
+        uint64_t ppn_mask = MAKE_64BIT_MASK(0, cfg->satp_ppn_bits);
+
+        val &= ~SATP64_PPN | ppn_mask;
+    }
     env->satp = legalize_xatp(env, env->satp, val);
     return RISCV_EXCP_NONE;
 }

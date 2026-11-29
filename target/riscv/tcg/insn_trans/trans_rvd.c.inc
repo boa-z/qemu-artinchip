@@ -61,9 +61,7 @@ static bool trans_fld(DisasContext *ctx, arg_fld *a)
         memop |= MO_ATOM_IFALIGN;
     }
     memop |= ctx->mo_endianness;
-    if (!ctx->cfg_ptr->ext_zicclsm) {
-        memop |= MO_ALIGN;
-    }
+    memop |= ctx->mo_alignment;
 
     decode_save_opc(ctx, 0);
     addr = get_address(ctx, a->rs1, a->imm);
@@ -89,9 +87,7 @@ static bool trans_fsd(DisasContext *ctx, arg_fsd *a)
         memop |= MO_ATOM_IFALIGN;
     }
     memop |= ctx->mo_endianness;
-    if (!ctx->cfg_ptr->ext_zicclsm) {
-        memop |= MO_ALIGN;
-    }
+    memop |= ctx->mo_alignment;
 
     decode_save_opc(ctx, 0);
     addr = get_address(ctx, a->rs1, a->imm);

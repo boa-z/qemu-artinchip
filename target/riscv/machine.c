@@ -572,6 +572,42 @@ static const VMStateDescription vmstate_mseccfg = {
     }
 };
 
+static bool thead_maee_needed(void *opaque)
+{
+    RISCVCPU *cpu = opaque;
+
+    return cpu->cfg.thead_maee;
+}
+
+static const VMStateDescription vmstate_thead_maee = {
+    .name = "cpu/thead-maee",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = thead_maee_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(env.thead_maee, RISCVCPU),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
+static bool thead_mm_needed(void *opaque)
+{
+    RISCVCPU *cpu = opaque;
+
+    return cpu->cfg.thead_mm;
+}
+
+static const VMStateDescription vmstate_thead_mm = {
+    .name = "cpu/thead-mm",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = thead_mm_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(env.thead_mm, RISCVCPU),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 const VMStateDescription vmstate_riscv_cpu = {
     .name = "cpu",
     .version_id = 12,
@@ -656,6 +692,8 @@ const VMStateDescription vmstate_riscv_cpu = {
         &vmstate_sstc,
         &vmstate_mseccfg,
         &vmstate_sdext,
+        &vmstate_thead_maee,
+        &vmstate_thead_mm,
         NULL
     }
 };
