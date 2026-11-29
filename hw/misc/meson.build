@@ -1,4 +1,7 @@
 system_ss.add(when: 'CONFIG_APPLESMC', if_true: files('applesmc.c'))
+system_ss.add(when: 'CONFIG_ARTINCHIP_CMU', if_true: files('artinchip_cmu.c'))
+system_ss.add(when: 'CONFIG_ARTINCHIP_WRI', if_true: files('artinchip_wri.c'))
+system_ss.add(when: 'CONFIG_ARTINCHIP_SYSCFG', if_true: files('artinchip_syscfg.c'))
 
 system_ss.add(when: 'CONFIG_EDU', if_true: files('edu.c'))
 system_ss.add(when: 'CONFIG_FW_CFG_DMA', if_true: files('vmcoreinfo.c'))

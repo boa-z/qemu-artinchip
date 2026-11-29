@@ -1,0 +1,792 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "qemu/log.h"
+#include "hw/core/clock.h"
+#include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
+#include "hw/core/sysbus.h"
+#include "hw/misc/artinchip_cmu.h"
+#include "hw/ssi/artinchip_qspi.h"
+#include "migration/vmstate.h"
+
+#define CMU_PLL_FRA2    0x028
+#define CMU_PLL_FRA2_CFG 0x068
+#define CMU_PLL_FRA2_SDM 0x088
+#define CMU_DISP        0x220
+#define CMU_DMA         0x410
+#define CMU_CE          0x418
+#define CMU_USBD        0x41c
+#define CMU_USBH0       0x420
+#define CMU_USBH1       0x424
+#define CMU_USB_PHY0    0x430
+#define CMU_USB_PHY1    0x434
+#define CMU_GMAC0       0x440
+#define CMU_GMAC1       0x444
+#define CMU_QSPI0       0x460
+#define CMU_QSPI3       0x46c
+#define CMU_SDMC0       0x470
+#define CMU_SDMC2       0x478
+#define CMU_SYSCFG      0x800
+#define CMU_PSADC       0x818
+#define CMU_CODEC       0x830
+#define CMU_GPIO        0x83c
+#define CMU_UART0       0x840
+#define CMU_UART7       0x85c
+#define CMU_LVDS        0x884
+#define CMU_DVP         0x890
+#define CMU_DE          0x8c0
+#define CMU_GE          0x8c4
+#define CMU_VE          0x8c8
+#define CMU_SID         0x904
+#define CMU_RTC         0x908
+#define CMU_GTC         0x90c
+#define CMU_CAN0        0x980
+#define CMU_CAN1        0x984
+#define CMU_ADCIM       0x9a0
+#define CMU_TSEN        0x9ac
+#define CMU_VERSION     0xffc
+#define CMU_SIZE        0x1000
+#define CMU_BUS_ENABLE  BIT(12)
+#define CMU_MOD_ENABLE  BIT(8)
+#define CMU_RESET_N     BIT(13)
+#define CMU_BUS_MASK    (CMU_BUS_ENABLE | CMU_RESET_N)
+#define CMU_ADCIM_MASK  (CMU_BUS_MASK | CMU_MOD_ENABLE)
+#define CMU_SID_MASK    (CMU_BUS_ENABLE | CMU_MOD_ENABLE)
+#define CMU_MOD_MASK    (CMU_MOD_ENABLE | CMU_RESET_N)
+#define CMU_UART_MASK   (CMU_BUS_MASK | CMU_MOD_ENABLE | MAKE_64BIT_MASK(0, 5))
+#define CMU_QSPI_MASK   (CMU_BUS_MASK | CMU_MOD_ENABLE | MAKE_64BIT_MASK(0, 5))
+#define CMU_GMAC_MASK   (CMU_BUS_MASK | CMU_MOD_ENABLE | MAKE_64BIT_MASK(0, 5))
+#define CMU_DE_MASK     (CMU_BUS_MASK | CMU_MOD_ENABLE | MAKE_64BIT_MASK(0, 5))
+#define CMU_PLL_ENABLE  BIT(16)
+#define CMU_PLL_LOCK    BIT(17)
+#define CMU_PLL_OUT     BIT(20)
+
+OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipCMUState, ARTINCHIP_CMU)
+
+struct ArtInChipCMUState {
+    SysBusDevice parent_obj;
+    MemoryRegion iomem;
+    Clock *dma_clock;
+    Clock *ce_clock;
+    Clock *usbd_clock;
+    Clock *dvp_clock;
+    Clock *usb_host_clock[2];
+    Clock *usb_phy_clock[2];
+    Clock *gmac_clock[2];
+    Clock *gtc_clock;
+    Clock *syscfg_clock;
+    Clock *adcim_bus_clock;
+    Clock *adcim_clock;
+    Clock *tsen_clock;
+    Clock *psadc_bus_clock;
+    Clock *psadc_clock;
+    Clock *sid_bus_clock;
+    Clock *sid_module_clock;
+    Clock *de_bus_clock;
+    Clock *de_pixel_clock;
+    Clock *lvds_clock;
+    Clock *ge_clock;
+    Clock *ve_clock;
+    Clock *codec_bus_clock;
+    Clock *codec_module_clock;
+    Clock *can_clock[2];
+    Clock *sdmc_clock[3];
+    Clock *qspi_clock[ARTINCHIP_D21X_QSPI_COUNT];
+    qemu_irq gtc_reset;
+    qemu_irq rtc_bus_enable;
+    qemu_irq syscfg_reset;
+    qemu_irq dma_reset;
+    qemu_irq ce_reset;
+    qemu_irq usbd_reset;
+    qemu_irq dvp_reset;
+    qemu_irq usb_host_reset[2];
+    qemu_irq usb_phy_reset[2];
+    qemu_irq gmac_reset[2];
+    qemu_irq adcim_reset;
+    qemu_irq tsen_reset;
+    qemu_irq psadc_reset;
+    qemu_irq de_reset;
+    qemu_irq lvds_reset;
+    qemu_irq ge_reset;
+    qemu_irq ve_reset;
+    qemu_irq codec_reset;
+    qemu_irq can_reset[2];
+    qemu_irq sdmc_reset[3];
+    qemu_irq qspi_bus_enable[ARTINCHIP_D21X_QSPI_COUNT];
+    qemu_irq qspi_reset[ARTINCHIP_D21X_QSPI_COUNT];
+    uint32_t gpio;
+    uint32_t uart[8];
+    uint32_t gtc;
+    uint32_t rtc;
+    uint32_t syscfg;
+    uint32_t dma;
+    uint32_t ce;
+    uint32_t usbd;
+    uint32_t dvp;
+    uint32_t adcim;
+    uint32_t tsen;
+    uint32_t psadc;
+    uint32_t usb_host[2];
+    uint32_t usb_phy[2];
+    uint32_t gmac[2];
+    uint32_t sid;
+    uint32_t de;
+    uint32_t lvds;
+    uint32_t ge;
+    uint32_t ve;
+    uint32_t codec;
+    uint32_t can[2];
+    uint32_t sdmc[3];
+    uint32_t disp;
+    uint32_t pll_fra2;
+    uint32_t pll_fra2_cfg;
+    uint32_t pll_fra2_sdm;
+    uint32_t qspi[ARTINCHIP_D21X_QSPI_COUNT];
+};
+
+static void artinchip_cmu_update_qspi(ArtInChipCMUState *s, unsigned index)
+{
+    uint32_t value = s->qspi[index];
+
+    qemu_set_irq(s->qspi_bus_enable[index],
+                 (value & CMU_BUS_MASK) == CMU_BUS_MASK);
+    clock_update_hz(s->qspi_clock[index],
+                    (value & CMU_MOD_MASK) == CMU_MOD_MASK ? 24000000 : 0);
+}
+
+static void artinchip_cmu_update_sid(ArtInChipCMUState *s)
+{
+    clock_update_hz(s->sid_bus_clock, s->sid & CMU_BUS_ENABLE ? 24000000 : 0);
+    clock_update_hz(s->sid_module_clock,
+                    s->sid & CMU_MOD_ENABLE ? 24000000 : 0);
+}
+
+static void artinchip_cmu_update_display(ArtInChipCMUState *s)
+{
+    uint32_t pll = s->pll_fra2;
+    uint32_t div = s->disp;
+    uint64_t rate = 24000000;
+    unsigned mode = extract32(div, 12, 2);
+
+    clock_update_hz(s->de_bus_clock,
+                    (s->de & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
+    if (pll & CMU_PLL_OUT) {
+        unsigned integer = extract32(pll, 8, 8) + 1;
+        unsigned prediv = extract32(pll, 0, 1) + 1;
+        unsigned postdiv = extract32(pll, 4, 2) + 1;
+
+        rate = pll & CMU_PLL_ENABLE ? rate * integer / (prediv * postdiv) : 0;
+    }
+    rate >>= extract32(div, 0, 3);
+    switch (mode) {
+    case 0:
+        rate >>= extract32(div, 10, 2);
+        rate /= extract32(div, 4, 5) + 1;
+        break;
+    case 1:
+    case 2:
+        rate = rate * 2 / (5 + 2 * mode);
+        break;
+    default:
+        rate = 0;
+        break;
+    }
+    clock_update_hz(s->de_pixel_clock,
+                    (s->de & CMU_MOD_MASK) == CMU_MOD_MASK ? rate : 0);
+    clock_update_hz(s->lvds_clock,
+                    (s->lvds & (CMU_BUS_MASK | CMU_MOD_ENABLE)) ==
+                    (CMU_BUS_MASK | CMU_MOD_ENABLE) ? rate : 0);
+}
+
+static void artinchip_cmu_update_codec(ArtInChipCMUState *s)
+{
+    uint32_t value = s->codec;
+
+    clock_update_hz(s->codec_bus_clock,
+                    (value & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
+    clock_update_hz(s->codec_module_clock,
+                    (value & CMU_MOD_MASK) == CMU_MOD_MASK ? 24576000 : 0);
+}
+
+static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
+{
+    ArtInChipCMUState *s = opaque;
+
+    switch (offset) {
+    case CMU_PLL_FRA2:
+        return s->pll_fra2 | (s->pll_fra2 & CMU_PLL_ENABLE ? CMU_PLL_LOCK : 0);
+    case CMU_PLL_FRA2_CFG:
+        return s->pll_fra2_cfg;
+    case CMU_PLL_FRA2_SDM:
+        return s->pll_fra2_sdm;
+    case CMU_DISP:
+        return s->disp;
+    case CMU_DVP:
+        return s->dvp;
+    case CMU_USBD:
+        return s->usbd;
+    case CMU_DE:
+        return s->de;
+    case CMU_LVDS:
+        return s->lvds;
+    case CMU_GE:
+        return s->ge;
+    case CMU_VE:
+        return s->ve;
+    case CMU_DMA:
+        return s->dma;
+    case CMU_CE:
+        return s->ce;
+    case CMU_USBH0 ... CMU_USBH1:
+        return s->usb_host[(offset - CMU_USBH0) / 4];
+    case CMU_USB_PHY0 ... CMU_USB_PHY1:
+        return s->usb_phy[(offset - CMU_USB_PHY0) / 4];
+    case CMU_GMAC0 ... CMU_GMAC1:
+        return s->gmac[(offset - CMU_GMAC0) / 4];
+    case CMU_QSPI0 ... CMU_QSPI3:
+        return s->qspi[(offset - CMU_QSPI0) / 4];
+    case CMU_SDMC0 ... CMU_SDMC2:
+        return s->sdmc[(offset - CMU_SDMC0) / 4];
+    case CMU_SYSCFG:
+        return s->syscfg;
+    case CMU_CODEC:
+        return s->codec;
+    case CMU_GPIO:
+        return s->gpio;
+    case CMU_UART0 ... CMU_UART7:
+        return s->uart[(offset - CMU_UART0) / 4];
+    case CMU_RTC:
+        return s->rtc;
+    case CMU_SID:
+        return s->sid;
+    case CMU_GTC:
+        return s->gtc;
+    case CMU_CAN0 ... CMU_CAN1:
+        return s->can[(offset - CMU_CAN0) / 4];
+    case CMU_ADCIM:
+        return s->adcim;
+    case CMU_TSEN:
+        return s->tsen;
+    case CMU_PSADC:
+        return s->psadc;
+    case CMU_VERSION:
+        return 0x100;
+    default:
+        qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
+                      __func__, offset);
+        return 0;
+    }
+}
+
+static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
+                                unsigned size)
+{
+    ArtInChipCMUState *s = opaque;
+    uint32_t old;
+
+    switch (offset) {
+    case CMU_PLL_FRA2:
+        s->pll_fra2 = value & ~CMU_PLL_LOCK;
+        artinchip_cmu_update_display(s);
+        break;
+    case CMU_PLL_FRA2_CFG:
+        s->pll_fra2_cfg = value;
+        break;
+    case CMU_PLL_FRA2_SDM:
+        s->pll_fra2_sdm = value;
+        break;
+    case CMU_DISP:
+        s->disp = value & 0x3df7;
+        artinchip_cmu_update_display(s);
+        break;
+    case CMU_DVP:
+        old = s->dvp;
+        s->dvp = value & CMU_DE_MASK;
+        clock_update_hz(s->dvp_clock,
+                        (s->dvp & CMU_ADCIM_MASK) == CMU_ADCIM_MASK ?
+                        24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->dvp & CMU_RESET_N)) {
+            qemu_irq_pulse(s->dvp_reset);
+        }
+        break;
+    case CMU_USBD:
+        old = s->usbd;
+        s->usbd = value & CMU_BUS_MASK;
+        clock_update_hz(s->usbd_clock, s->usbd == CMU_BUS_MASK ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->usbd & CMU_RESET_N)) {
+            qemu_irq_pulse(s->usbd_reset);
+        }
+        break;
+    case CMU_DE:
+        old = s->de;
+        s->de = value & CMU_DE_MASK;
+        artinchip_cmu_update_display(s);
+        if ((old & CMU_RESET_N) && !(s->de & CMU_RESET_N)) {
+            qemu_irq_pulse(s->de_reset);
+        }
+        break;
+    case CMU_LVDS:
+        old = s->lvds;
+        s->lvds = value & (CMU_BUS_MASK | CMU_MOD_ENABLE);
+        artinchip_cmu_update_display(s);
+        if ((old & CMU_RESET_N) && !(s->lvds & CMU_RESET_N)) {
+            qemu_irq_pulse(s->lvds_reset);
+        }
+        break;
+    case CMU_GE:
+        old = s->ge;
+        s->ge = value & CMU_DE_MASK;
+        clock_update_hz(s->ge_clock,
+                        (s->ge & (CMU_BUS_MASK | CMU_MOD_ENABLE)) ==
+                        (CMU_BUS_MASK | CMU_MOD_ENABLE) ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->ge & CMU_RESET_N)) {
+            qemu_irq_pulse(s->ge_reset);
+        }
+        break;
+    case CMU_VE:
+        old = s->ve;
+        s->ve = value & CMU_DE_MASK;
+        clock_update_hz(s->ve_clock,
+                        (s->ve & (CMU_BUS_MASK | CMU_MOD_ENABLE)) ==
+                        (CMU_BUS_MASK | CMU_MOD_ENABLE) ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->ve & CMU_RESET_N)) {
+            qemu_irq_pulse(s->ve_reset);
+        }
+        break;
+    case CMU_DMA:
+        old = s->dma;
+        s->dma = value & CMU_BUS_MASK;
+        clock_update_hz(s->dma_clock, s->dma == CMU_BUS_MASK ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->dma & CMU_RESET_N)) {
+            qemu_irq_pulse(s->dma_reset);
+        }
+        break;
+    case CMU_CE:
+        old = s->ce;
+        s->ce = value & (CMU_BUS_MASK | CMU_MOD_ENABLE | 7);
+        clock_update_hz(s->ce_clock,
+                        (s->ce & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->ce & CMU_RESET_N)) {
+            qemu_irq_pulse(s->ce_reset);
+        }
+        break;
+    case CMU_GMAC0 ... CMU_GMAC1: {
+        unsigned index = (offset - CMU_GMAC0) / 4;
+
+        old = s->gmac[index];
+        s->gmac[index] = value & CMU_GMAC_MASK;
+        clock_update_hz(s->gmac_clock[index],
+                        (value & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+            qemu_irq_pulse(s->gmac_reset[index]);
+        }
+        break;
+    }
+    case CMU_QSPI0 ... CMU_QSPI3: {
+        unsigned index = (offset - CMU_QSPI0) / 4;
+
+        old = s->qspi[index];
+        s->qspi[index] = value & CMU_QSPI_MASK;
+        artinchip_cmu_update_qspi(s, index);
+        if ((old & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+            qemu_irq_pulse(s->qspi_reset[index]);
+        }
+        break;
+    }
+    case CMU_USBH0 ... CMU_USBH1: {
+        unsigned index = (offset - CMU_USBH0) / 4;
+
+        old = s->usb_host[index];
+        s->usb_host[index] = value & CMU_BUS_MASK;
+        clock_update_hz(s->usb_host_clock[index],
+                        s->usb_host[index] == CMU_BUS_MASK ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->usb_host[index] & CMU_RESET_N)) {
+            qemu_irq_pulse(s->usb_host_reset[index]);
+        }
+        break;
+    }
+    case CMU_USB_PHY0 ... CMU_USB_PHY1: {
+        unsigned index = (offset - CMU_USB_PHY0) / 4;
+
+        old = s->usb_phy[index];
+        s->usb_phy[index] = value & CMU_MOD_MASK;
+        clock_update_hz(s->usb_phy_clock[index],
+                        s->usb_phy[index] == CMU_MOD_MASK ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->usb_phy[index] & CMU_RESET_N)) {
+            qemu_irq_pulse(s->usb_phy_reset[index]);
+        }
+        break;
+    }
+    case CMU_SDMC0 ... CMU_SDMC2: {
+        unsigned index = (offset - CMU_SDMC0) / 4;
+
+        old = s->sdmc[index];
+        s->sdmc[index] = value & CMU_QSPI_MASK;
+        clock_update_hz(s->sdmc_clock[index],
+                        (s->sdmc[index] & CMU_BUS_MASK) == CMU_BUS_MASK ?
+                        24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->sdmc[index] & CMU_RESET_N)) {
+            qemu_irq_pulse(s->sdmc_reset[index]);
+        }
+        break;
+    }
+    case CMU_SYSCFG:
+        old = s->syscfg;
+        s->syscfg = value & CMU_BUS_MASK;
+        clock_update_hz(s->syscfg_clock,
+                        s->syscfg == CMU_BUS_MASK ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->syscfg & CMU_RESET_N)) {
+            qemu_irq_pulse(s->syscfg_reset);
+        }
+        break;
+    case CMU_CODEC:
+        old = s->codec;
+        s->codec = value & CMU_UART_MASK;
+        artinchip_cmu_update_codec(s);
+        if ((old & CMU_RESET_N) && !(s->codec & CMU_RESET_N)) {
+            qemu_irq_pulse(s->codec_reset);
+        }
+        break;
+    case CMU_GPIO:
+        s->gpio = value & CMU_BUS_MASK;
+        break;
+    case CMU_UART0 ... CMU_UART7:
+        s->uart[(offset - CMU_UART0) / 4] = value & CMU_UART_MASK;
+        break;
+    case CMU_RTC:
+        s->rtc = value & CMU_BUS_ENABLE;
+        qemu_set_irq(s->rtc_bus_enable, s->rtc != 0);
+        break;
+    case CMU_SID:
+        s->sid = value & CMU_SID_MASK;
+        artinchip_cmu_update_sid(s);
+        break;
+    case CMU_GTC:
+        old = s->gtc;
+        s->gtc = value & CMU_BUS_MASK;
+        clock_update_hz(s->gtc_clock, (s->gtc == CMU_BUS_MASK) ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->gtc & CMU_RESET_N)) {
+            qemu_irq_pulse(s->gtc_reset);
+        }
+        break;
+    case CMU_CAN0 ... CMU_CAN1: {
+        unsigned index = (offset - CMU_CAN0) / 4;
+
+        old = s->can[index];
+        s->can[index] = value & CMU_BUS_MASK;
+        clock_update_hz(s->can_clock[index],
+                        s->can[index] == CMU_BUS_MASK ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->can[index] & CMU_RESET_N)) {
+            qemu_irq_pulse(s->can_reset[index]);
+        }
+        break;
+    }
+    case CMU_ADCIM:
+        old = s->adcim;
+        s->adcim = value & CMU_ADCIM_MASK;
+        clock_update_hz(s->adcim_bus_clock,
+                        (s->adcim & CMU_BUS_MASK) == CMU_BUS_MASK ?
+                        24000000 : 0);
+        clock_update_hz(s->adcim_clock,
+                        (s->adcim & CMU_MOD_MASK) == CMU_MOD_MASK ?
+                        24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->adcim & CMU_RESET_N)) {
+            qemu_irq_pulse(s->adcim_reset);
+        }
+        break;
+    case CMU_TSEN:
+        old = s->tsen;
+        s->tsen = value & CMU_BUS_MASK;
+        clock_update_hz(s->tsen_clock,
+                        s->tsen == CMU_BUS_MASK ? 24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->tsen & CMU_RESET_N)) {
+            qemu_irq_pulse(s->tsen_reset);
+        }
+        break;
+    case CMU_PSADC:
+        old = s->psadc;
+        s->psadc = value & CMU_ADCIM_MASK;
+        clock_update_hz(s->psadc_bus_clock,
+                        (s->psadc & CMU_BUS_MASK) == CMU_BUS_MASK ?
+                        24000000 : 0);
+        clock_update_hz(s->psadc_clock,
+                        (s->psadc & CMU_MOD_MASK) == CMU_MOD_MASK ?
+                        24000000 : 0);
+        if ((old & CMU_RESET_N) && !(s->psadc & CMU_RESET_N)) {
+            qemu_irq_pulse(s->psadc_reset);
+        }
+        break;
+    default:
+        qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
+                      __func__, offset);
+        break;
+    }
+}
+
+static const MemoryRegionOps artinchip_cmu_ops = {
+    .read = artinchip_cmu_read,
+    .write = artinchip_cmu_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 4,
+    .valid.max_access_size = 4,
+    .impl.min_access_size = 4,
+    .impl.max_access_size = 4,
+};
+
+static void artinchip_cmu_init(Object *obj)
+{
+    ArtInChipCMUState *s = ARTINCHIP_CMU(obj);
+
+    s->dma_clock = qdev_init_clock_out(DEVICE(s), "dma-clock");
+    s->ce_clock = qdev_init_clock_out(DEVICE(s), "ce-clock");
+    s->dvp_clock = qdev_init_clock_out(DEVICE(s), "dvp-clock");
+    s->usbd_clock = qdev_init_clock_out(DEVICE(s), "usbd-clock");
+    qdev_init_gpio_out_named(DEVICE(s), &s->dvp_reset, "dvp-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->usbd_reset, "usbd-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->ce_reset, "ce-reset", 1);
+    for (unsigned index = 0; index < ARRAY_SIZE(s->usb_host_clock); index++) {
+        g_autofree char *host = g_strdup_printf("usbh%u-clock", index);
+        g_autofree char *phy = g_strdup_printf("usbphy%u-clock", index);
+
+        s->usb_host_clock[index] = qdev_init_clock_out(DEVICE(s), host);
+        s->usb_phy_clock[index] = qdev_init_clock_out(DEVICE(s), phy);
+    }
+    qdev_init_gpio_out_named(DEVICE(s), s->usb_host_reset, "usb-host-reset", 2);
+    qdev_init_gpio_out_named(DEVICE(s), s->usb_phy_reset, "usb-phy-reset", 2);
+    s->gtc_clock = qdev_init_clock_out(DEVICE(s), "gtc-clock");
+    s->syscfg_clock = qdev_init_clock_out(DEVICE(s), "syscfg-clock");
+    s->adcim_bus_clock = qdev_init_clock_out(DEVICE(s), "adcim-bus-clock");
+    s->adcim_clock = qdev_init_clock_out(DEVICE(s), "adcim-clock");
+    s->tsen_clock = qdev_init_clock_out(DEVICE(s), "tsen-clock");
+    s->psadc_bus_clock = qdev_init_clock_out(DEVICE(s), "psadc-bus-clock");
+    s->psadc_clock = qdev_init_clock_out(DEVICE(s), "psadc-clock");
+    s->sid_bus_clock = qdev_init_clock_out(DEVICE(s), "sid-bus-clock");
+    s->sid_module_clock = qdev_init_clock_out(DEVICE(s), "sid-module-clock");
+    s->de_bus_clock = qdev_init_clock_out(DEVICE(s), "de-bus-clock");
+    s->de_pixel_clock = qdev_init_clock_out(DEVICE(s), "de-pixel-clock");
+    s->lvds_clock = qdev_init_clock_out(DEVICE(s), "lvds-clock");
+    s->ge_clock = qdev_init_clock_out(DEVICE(s), "ge-clock");
+    s->ve_clock = qdev_init_clock_out(DEVICE(s), "ve-clock");
+    qdev_init_gpio_out_named(DEVICE(s), &s->ge_reset, "ge-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->ve_reset, "ve-reset", 1);
+    s->codec_bus_clock = qdev_init_clock_out(DEVICE(s), "codec-bus-clock");
+    s->codec_module_clock = qdev_init_clock_out(DEVICE(s),
+                                               "codec-module-clock");
+    qdev_init_gpio_out_named(DEVICE(s), &s->codec_reset, "codec-reset", 1);
+    for (unsigned index = 0; index < ARRAY_SIZE(s->gmac_clock); index++) {
+        g_autofree char *name = g_strdup_printf("gmac%u-clock", index);
+
+        s->gmac_clock[index] = qdev_init_clock_out(DEVICE(s), name);
+    }
+    qdev_init_gpio_out_named(DEVICE(s), s->gmac_reset, "gmac-reset",
+                            ARRAY_SIZE(s->gmac_reset));
+    for (unsigned index = 0; index < ARRAY_SIZE(s->can_clock); index++) {
+        g_autofree char *name = g_strdup_printf("can%u-clock", index);
+
+        s->can_clock[index] = qdev_init_clock_out(DEVICE(s), name);
+    }
+    qdev_init_gpio_out_named(DEVICE(s), s->can_reset, "can-reset",
+                            ARRAY_SIZE(s->can_reset));
+    for (unsigned index = 0; index < ARRAY_SIZE(s->sdmc_clock); index++) {
+        g_autofree char *name = g_strdup_printf("sdmc%u-clock", index);
+
+        s->sdmc_clock[index] = qdev_init_clock_out(DEVICE(s), name);
+    }
+    qdev_init_gpio_out_named(DEVICE(s), s->sdmc_reset, "sdmc-reset",
+                            ARRAY_SIZE(s->sdmc_reset));
+    qdev_init_gpio_out_named(DEVICE(s), &s->de_reset, "de-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->lvds_reset, "lvds-reset", 1);
+    for (unsigned index = 0; index < ARTINCHIP_D21X_QSPI_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("qspi%u-clock", index);
+
+        s->qspi_clock[index] = qdev_init_clock_out(DEVICE(s), name);
+    }
+    qdev_init_gpio_out_named(DEVICE(s), s->qspi_bus_enable,
+                            "qspi-bus-enable", ARTINCHIP_D21X_QSPI_COUNT);
+    qdev_init_gpio_out_named(DEVICE(s), s->qspi_reset, "qspi-reset",
+                            ARTINCHIP_D21X_QSPI_COUNT);
+    qdev_init_gpio_out_named(DEVICE(s), &s->gtc_reset, "gtc-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->rtc_bus_enable,
+                            "rtc-bus-enable", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->syscfg_reset, "syscfg-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->dma_reset, "dma-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->adcim_reset, "adcim-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->tsen_reset, "tsen-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->psadc_reset, "psadc-reset", 1);
+    memory_region_init_io(&s->iomem, obj, &artinchip_cmu_ops, s,
+                          TYPE_ARTINCHIP_CMU, CMU_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->iomem);
+}
+
+static void artinchip_cmu_reset(Object *obj, ResetType type)
+{
+    ArtInChipCMUState *s = ARTINCHIP_CMU(obj);
+
+    s->gpio = 0;
+    s->syscfg = 0;
+    s->dma = 0;
+    s->ce = 0;
+    s->adcim = 0;
+    s->tsen = 0;
+    s->psadc = 0;
+    s->sid = CMU_MOD_ENABLE;
+    s->de = 0;
+    s->lvds = 0;
+    s->ge = 0;
+    s->ve = 0;
+    clock_update_hz(s->ge_clock, 0);
+    clock_update_hz(s->ve_clock, 0);
+    s->codec = 0;
+    artinchip_cmu_update_codec(s);
+    s->disp = 0;
+    s->pll_fra2 = 0;
+    s->pll_fra2_cfg = 0;
+    s->pll_fra2_sdm = 0;
+    artinchip_cmu_update_display(s);
+    artinchip_cmu_update_sid(s);
+    memset(s->uart, 0, sizeof(s->uart));
+    s->gtc = 0;
+    clock_update_hz(s->gtc_clock, 0);
+    clock_update_hz(s->syscfg_clock, 0);
+    clock_update_hz(s->dma_clock, 0);
+    clock_update_hz(s->ce_clock, 0);
+    s->dvp = 0;
+    s->usbd = 0;
+    clock_update_hz(s->dvp_clock, 0);
+    clock_update_hz(s->usbd_clock, 0);
+    for (unsigned index = 0; index < ARRAY_SIZE(s->gmac_clock); index++) {
+        s->gmac[index] = 0;
+        clock_update_hz(s->gmac_clock[index], 0);
+    }
+    for (unsigned index = 0; index < ARRAY_SIZE(s->usb_host_clock); index++) {
+        s->usb_host[index] = 0;
+        s->usb_phy[index] = 0;
+        clock_update_hz(s->usb_host_clock[index], 0);
+        clock_update_hz(s->usb_phy_clock[index], 0);
+    }
+    clock_update_hz(s->adcim_bus_clock, 0);
+    clock_update_hz(s->adcim_clock, 0);
+    clock_update_hz(s->tsen_clock, 0);
+    clock_update_hz(s->psadc_bus_clock, 0);
+    clock_update_hz(s->psadc_clock, 0);
+    for (unsigned index = 0; index < ARTINCHIP_D21X_QSPI_COUNT; index++) {
+        s->qspi[index] = 0;
+        artinchip_cmu_update_qspi(s, index);
+    }
+    for (unsigned index = 0; index < ARRAY_SIZE(s->can_clock); index++) {
+        s->can[index] = 0;
+        clock_update_hz(s->can_clock[index], 0);
+    }
+    for (unsigned index = 0; index < ARRAY_SIZE(s->sdmc_clock); index++) {
+        s->sdmc[index] = 0;
+        clock_update_hz(s->sdmc_clock[index], 0);
+    }
+    s->rtc = CMU_BUS_ENABLE;
+    qemu_irq_raise(s->rtc_bus_enable);
+}
+
+static int artinchip_cmu_post_load(void *opaque, int version_id)
+{
+    ArtInChipCMUState *s = opaque;
+
+    qemu_set_irq(s->rtc_bus_enable, s->rtc != 0);
+    for (unsigned index = 0; index < ARTINCHIP_D21X_QSPI_COUNT; index++) {
+        clock_set_hz(s->qspi_clock[index],
+                     (s->qspi[index] & CMU_MOD_MASK) == CMU_MOD_MASK ?
+                     24000000 : 0);
+    }
+    return 0;
+}
+
+static const VMStateDescription vmstate_artinchip_cmu = {
+    .name = TYPE_ARTINCHIP_CMU,
+    .version_id = 19,
+    .minimum_version_id = 1,
+    .post_load = artinchip_cmu_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(gpio, ArtInChipCMUState),
+        VMSTATE_UINT32_ARRAY(uart, ArtInChipCMUState, 8),
+        VMSTATE_UINT32(gtc, ArtInChipCMUState),
+        VMSTATE_CLOCK(gtc_clock, ArtInChipCMUState),
+        VMSTATE_UINT32_V(rtc, ArtInChipCMUState, 2),
+        VMSTATE_UINT32_V(syscfg, ArtInChipCMUState, 3),
+        VMSTATE_CLOCK_V(syscfg_clock, ArtInChipCMUState, 3),
+        VMSTATE_UINT32_ARRAY_V(qspi, ArtInChipCMUState,
+                              ARTINCHIP_D21X_QSPI_COUNT, 4),
+        VMSTATE_UINT32_V(adcim, ArtInChipCMUState, 5),
+        VMSTATE_CLOCK_V(adcim_bus_clock, ArtInChipCMUState, 5),
+        VMSTATE_CLOCK_V(adcim_clock, ArtInChipCMUState, 5),
+        VMSTATE_UINT32_V(dma, ArtInChipCMUState, 6),
+        VMSTATE_CLOCK_V(dma_clock, ArtInChipCMUState, 6),
+        VMSTATE_UINT32_V(sid, ArtInChipCMUState, 7),
+        VMSTATE_CLOCK_V(sid_bus_clock, ArtInChipCMUState, 7),
+        VMSTATE_CLOCK_V(sid_module_clock, ArtInChipCMUState, 7),
+        VMSTATE_UINT32_V(de, ArtInChipCMUState, 8),
+        VMSTATE_UINT32_V(lvds, ArtInChipCMUState, 8),
+        VMSTATE_UINT32_V(disp, ArtInChipCMUState, 8),
+        VMSTATE_UINT32_V(pll_fra2, ArtInChipCMUState, 8),
+        VMSTATE_UINT32_V(pll_fra2_cfg, ArtInChipCMUState, 8),
+        VMSTATE_UINT32_V(pll_fra2_sdm, ArtInChipCMUState, 8),
+        VMSTATE_CLOCK_V(de_bus_clock, ArtInChipCMUState, 8),
+        VMSTATE_CLOCK_V(de_pixel_clock, ArtInChipCMUState, 8),
+        VMSTATE_CLOCK_V(lvds_clock, ArtInChipCMUState, 8),
+        VMSTATE_UINT32_V(codec, ArtInChipCMUState, 9),
+        VMSTATE_CLOCK_V(codec_bus_clock, ArtInChipCMUState, 9),
+        VMSTATE_CLOCK_V(codec_module_clock, ArtInChipCMUState, 9),
+        VMSTATE_UINT32_V(ge, ArtInChipCMUState, 10),
+        VMSTATE_CLOCK_V(ge_clock, ArtInChipCMUState, 10),
+        VMSTATE_UINT32_V(ve, ArtInChipCMUState, 11),
+        VMSTATE_CLOCK_V(ve_clock, ArtInChipCMUState, 11),
+        VMSTATE_UINT32_ARRAY_V(can, ArtInChipCMUState, 2, 12),
+        VMSTATE_CLOCK_V(can_clock[0], ArtInChipCMUState, 12),
+        VMSTATE_CLOCK_V(can_clock[1], ArtInChipCMUState, 12),
+        VMSTATE_UINT32_ARRAY_V(sdmc, ArtInChipCMUState, 3, 13),
+        VMSTATE_CLOCK_V(sdmc_clock[0], ArtInChipCMUState, 13),
+        VMSTATE_CLOCK_V(sdmc_clock[1], ArtInChipCMUState, 13),
+        VMSTATE_CLOCK_V(sdmc_clock[2], ArtInChipCMUState, 13),
+        VMSTATE_UINT32_V(tsen, ArtInChipCMUState, 14),
+        VMSTATE_CLOCK_V(tsen_clock, ArtInChipCMUState, 14),
+        VMSTATE_UINT32_ARRAY_V(usb_host, ArtInChipCMUState, 2, 15),
+        VMSTATE_UINT32_ARRAY_V(usb_phy, ArtInChipCMUState, 2, 15),
+        VMSTATE_CLOCK_V(usb_host_clock[0], ArtInChipCMUState, 15),
+        VMSTATE_CLOCK_V(usb_host_clock[1], ArtInChipCMUState, 15),
+        VMSTATE_CLOCK_V(usb_phy_clock[0], ArtInChipCMUState, 15),
+        VMSTATE_CLOCK_V(usb_phy_clock[1], ArtInChipCMUState, 15),
+        VMSTATE_UINT32_ARRAY_V(gmac, ArtInChipCMUState, 2, 16),
+        VMSTATE_CLOCK_V(gmac_clock[0], ArtInChipCMUState, 16),
+        VMSTATE_CLOCK_V(gmac_clock[1], ArtInChipCMUState, 16),
+        VMSTATE_UINT32_V(ce, ArtInChipCMUState, 17),
+        VMSTATE_CLOCK_V(ce_clock, ArtInChipCMUState, 17),
+        VMSTATE_UINT32_V(psadc, ArtInChipCMUState, 18),
+        VMSTATE_CLOCK_V(psadc_bus_clock, ArtInChipCMUState, 18),
+        VMSTATE_CLOCK_V(psadc_clock, ArtInChipCMUState, 18),
+        VMSTATE_UINT32_V(dvp, ArtInChipCMUState, 19),
+        VMSTATE_UINT32_V(usbd, ArtInChipCMUState, 19),
+        VMSTATE_CLOCK_V(dvp_clock, ArtInChipCMUState, 19),
+        VMSTATE_CLOCK_V(usbd_clock, ArtInChipCMUState, 19),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static void artinchip_cmu_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+    ResettableClass *rc = RESETTABLE_CLASS(klass);
+
+    dc->vmsd = &vmstate_artinchip_cmu;
+    dc->user_creatable = false;
+    rc->phases.hold = artinchip_cmu_reset;
+}
+
+static const TypeInfo artinchip_cmu_types[] = {
+    {
+        .name = TYPE_ARTINCHIP_CMU,
+        .parent = TYPE_SYS_BUS_DEVICE,
+        .instance_size = sizeof(ArtInChipCMUState),
+        .instance_init = artinchip_cmu_init,
+        .class_init = artinchip_cmu_class_init,
+    },
+};
+
+DEFINE_TYPES(artinchip_cmu_types)
