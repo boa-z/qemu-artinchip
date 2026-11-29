@@ -83,8 +83,9 @@ Preparing a physical NAND image
 -------------------------------
 
 The packaged SDK ``.img`` is an AIC.FW upgrade container. The importer
-is provided by the separate ``artinchip-flash`` project. The compatibility
-command locates a sibling ``artinchip-flash`` checkout or uses
+is provided by the `artinchip-flash Demo88 branch
+<https://github.com/boa-z/artinchip-flash/tree/feat/demo88-image-import>`__.
+The compatibility command locates a sibling ``artinchip-flash`` checkout or uses
 ``ARTINCHIP_FLASH_DIR``. Import the complete Demo88 2 KiB/128 KiB image
 from the QEMU source directory::
 
@@ -309,6 +310,21 @@ distinct tones of 437 Hz and 1207 Hz on the host source. The 16 kHz
 recording preserved these frequencies in the left and right channels
 respectively.
 
+USB mass storage in tinySPL
+---------------------------
+
+Attach a FAT-formatted disk to USB host 0::
+
+  -drive if=none,format=raw,id=usb,file=usb.raw \
+  -device usb-storage,bus=usb-bus.0,port=1,drive=usb
+
+Send Ctrl+C at the tinySPL banner, then run ``aicupg fat udisk 0``.
+With a test disk containing no upgrade files, both stock SPL variants
+enumerated the high-speed device, registered ``/dev/sda`` and read
+sectors through SCSI before reporting ``Open bootcfg.txt failed``.
+This exercises USB Mass Storage reads in the bootloader. The stock NOR
+RT-Thread configuration disables its runtime USB host driver.
+
 Support status
 --------------
 
@@ -355,9 +371,10 @@ Support status
        and relocated SPL pages. The vendor ROM and PBP are not modeled.
    * - USB host
      - EHCI/OHCI host 0 at ``0x10210000``, wired to CLIC sources 35 and 36.
-       The stock SPL initializes both controllers; clock, reset and OHCI
-       interrupt routing are tested. USB transfers are unverified. Host 1
-       and USB device mode are not modeled.
+       The NAND and NOR SPLs both read a USB Mass Storage disk. Clock,
+       reset, OHCI interrupt routing and delivery of a pending EHCI port
+       change interrupt are tested. Host 1 and USB device mode are not
+       modeled.
    * - Display and Graphics Engines, LVDS
      - Shared DE and GE register paths and functional LVDS output. The
        reference RT-Thread firmware initializes the framebuffer and GE
