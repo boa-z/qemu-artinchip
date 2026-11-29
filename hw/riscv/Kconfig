@@ -13,6 +13,46 @@ config RISCV_DEVICE_COMMON
 
 # RISC-V machines in alphabetical order
 
+config ARTINCHIP_D213
+    bool
+    default y
+    depends on RISCV64 && TCG
+    imply AT24C
+    select ARTINCHIP_ADCIM
+    select ARTINCHIP_TSEN
+    select ARTINCHIP_PSADC
+    select ARTINCHIP_CAN
+    select ARTINCHIP_CE
+    select ARTINCHIP_CMU
+    select ARTINCHIP_CODEC
+    select ARTINCHIP_DE
+    select ARTINCHIP_DVP
+    select ARTINCHIP_DMA
+    select ARTINCHIP_GE
+    select ARTINCHIP_GMAC
+    select ARTINCHIP_GPIO
+    select ARTINCHIP_GTC
+    select ARTINCHIP_I2C
+    select ARTINCHIP_QSPI
+    select ARTINCHIP_RTC
+    select ARTINCHIP_SDMC
+    select ARTINCHIP_SID
+    select ARTINCHIP_SYSCFG
+    select ARTINCHIP_USB_HOST
+    select ARTINCHIP_UDC
+    select ARTINCHIP_UART
+    select ARTINCHIP_VE
+    select ARTINCHIP_WDT
+    select ARTINCHIP_WRI
+    select GT911
+    select DEVICE_TREE
+    select RISCV_ACLINT
+    select SIFIVE_PLIC
+    select SPLIT_IRQ
+    select SSI_M25P80
+    select SSI_W25N01GV
+    select TP2825
+
 config MICROCHIP_PFSOC
     bool
     default y
