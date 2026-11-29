@@ -1156,6 +1156,9 @@ static void test_udc(void)
     qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE + 4, BIT(UDC_IRQ - 32));
     qtest_writel(qts, UDC_BASE + 0x004, BIT(11) | BIT(9));
     qtest_writel(qts, UDC_BASE + 0x014, BIT(19) | BIT(18) | BIT(13) | BIT(12));
+    qtest_writel(qts, UDC_BASE + 0x320, guest);
+    qtest_writel(qts, UDC_BASE + 0x2c0, 0x60080008);
+    qtest_writel(qts, UDC_BASE + 0x240, BIT(31) | BIT(26));
     qtest_writel(qts, UDC_BASE + 0x204, 0);
     g_assert_cmphex(qtest_readl(qts, host + 0x54) & 1, ==, 1);
     qtest_writel(qts, host + 0x54, 0x1100);
@@ -1171,9 +1174,6 @@ static void test_udc(void)
     qtest_writel(qts, UDC_BASE + 0x210, 0xd);
     qtest_writel(qts, UDC_BASE + 0x20c, 0x5);
     qtest_writel(qts, UDC_BASE + 0x218, 0x30003);
-    qtest_writel(qts, UDC_BASE + 0x320, guest);
-    qtest_writel(qts, UDC_BASE + 0x2c0, 0x60080008);
-    qtest_writel(qts, UDC_BASE + 0x240, BIT(31) | BIT(26));
     qtest_writel(qts, setup, 0x00050500);
     qtest_writel(qts, setup + 4, 0);
     udc_host_token(qts, qh, 0, 0, 2, 8, setup);
