@@ -39,6 +39,10 @@ config ARTINCHIP_USB_HOST
     select USB_EHCI_SYSBUS
     select USB_OHCI_SYSBUS
 
+config ARTINCHIP_UDC
+    bool
+    select USB
+
 config USB_XHCI
     bool
     select USB
