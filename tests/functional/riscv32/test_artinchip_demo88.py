@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+import shutil
+import struct
+import subprocess
+from pathlib import Path
+
+from qemu_test import QemuSystemTest, wait_for_console_pattern
+
+
+class ArtInChipDemo88(QemuSystemTest):
+    timeout = 15
+
+    def test_nand_boot_missing_image(self):
+        self.set_machine('artinchip-demo88-nand')
+        self.require_accelerator('tcg')
+        self.vm.set_console()
+        self.vm.add_args('-accel', 'tcg', '-machine', 'boot-nand=on')
+        self.vm.launch()
+        wait_for_console_pattern(self,
+                                 'Demo88 boot ROM: invalid NAND page table')
+
+    def _build_firmware(self, nand_boot=False):
+        gcc = shutil.which('riscv64-unknown-elf-gcc')
+        if not gcc:
+            self.skipTest('RISC-V bare-metal toolchain is unavailable')
+
+        source = self.data_file('riscv32', 'artinchip_demo88.S')
+        firmware = self.scratch_file('demo88.elf')
+        link_address = '0x40000100' if nand_boot else '0x40000000'
+        link_options = f'-Wl,-n,-Ttext={link_address},--build-id=none'
+        defines = ['-DNAND_BOOT'] if nand_boot else []
+        subprocess.run([gcc, '-march=rv32imafdc_zicsr', '-mabi=ilp32d',
+                        '-nostdlib', link_options, *defines,
+                        '-o', firmware, source], check=True)
+        return firmware
+
+    @staticmethod
+    def _checksum(data):
+        total = sum(word for (word,) in struct.iter_unpack('<I', data))
+        return ~total & 0xffffffff
+
+    def _nand_image(self, payload, table_page=0, corrupt_tail=False):
+        page_size = 2048
+        header_size = 256
+        load_address = 0x40000000
+        payload += bytes(-len(payload) % 4)
+        private_offset = header_size + len(payload)
+        spl = bytearray(header_size) + payload + struct.pack('<I', 0x88)
+        struct.pack_into('<4s8I', spl, 0, b'AIC ', 0, 0x10001, len(spl), 0,
+                         len(payload), load_address,
+                         load_address + header_size, 0)
+        struct.pack_into('<II', spl, 0x40, private_offset, 4)
+        struct.pack_into('<I', spl, 4, self._checksum(spl))
+
+        pbp = bytearray(header_size)
+        struct.pack_into('<4sIII', pbp, 0, b'AIC ', 0, 0x10001, len(pbp))
+        struct.pack_into('<I', pbp, 0x50, 2 * header_size)
+        struct.pack_into('<I', pbp, 4, self._checksum(pbp))
+        image = pbp + bytes(header_size) + spl
+        self.assertLessEqual(len(image), page_size)
+
+        table = bytearray(b'\xff' * page_size)
+        struct.pack_into('<4sIHBBB', table, 0, b'AICP', 2, page_size,
+                         64, 1, 1)
+        struct.pack_into('<I', table, 20, table_page)
+        struct.pack_into('<I', table, 36, 0)
+        tail_checksum = self._checksum(image) ^ int(corrupt_tail)
+        struct.pack_into('<IIIII', table, 40, table_page + 1, 0xffffffff,
+                         0xffffffff, 0xffffffff, tail_checksum)
+        struct.pack_into('<I', table, 36, self._checksum(table))
+
+        spare = b'\xff' * 64
+        nand = self.scratch_file('demo88-nand.raw')
+        with open(nand, 'wb') as backend:
+            if table_page:
+                backend.seek(page_size)
+                backend.write(b'\x00\xff')
+                backend.seek(table_page * (page_size + len(spare)))
+                spare = b'\xac' + spare[1:]
+            backend.write(table + spare)
+            backend.write(image.ljust(page_size + len(spare), b'\xff'))
+            backend.truncate(65536 * (page_size + len(spare)))
+        return nand
+
+    def _launch_nand(self, nand):
+        self.set_machine('artinchip-demo88-nand')
+        self.require_accelerator('tcg')
+        self.vm.set_console()
+        self.vm.add_args('-accel', 'tcg', '-machine', 'boot-nand=on',
+                         '-drive', f'if=none,id=nand,format=raw,file={nand}',
+                         '-device', 'w25n01gv,bus=qspi0,drive=nand')
+        self.vm.launch()
+
+    def _boot_nand_fixture(self, table_page):
+        objcopy = shutil.which('riscv64-unknown-elf-objcopy')
+        if not objcopy:
+            self.skipTest('RISC-V bare-metal toolchain is unavailable')
+
+        firmware = self._build_firmware(nand_boot=True)
+        binary = self.scratch_file('demo88-spl.bin')
+        subprocess.run([objcopy, '-O', 'binary', firmware, binary], check=True)
+        payload = Path(binary).read_bytes()
+        self._launch_nand(self._nand_image(payload, table_page))
+        wait_for_console_pattern(self, 'Demo88 CLIC PASS',
+                                 failure_message='Demo88 CLIC FAIL')
+
+    def test_nand_boot_reset(self):
+        self._boot_nand_fixture(table_page=0)
+        self.vm.cmd('system_reset')
+        wait_for_console_pattern(self, 'Demo88 CLIC PASS',
+                                 failure_message='Demo88 CLIC FAIL')
+
+    def test_nand_boot_bad_first_block(self):
+        self._boot_nand_fixture(table_page=64)
+
+    def test_nand_boot_bad_tail(self):
+        self._launch_nand(self._nand_image(bytes(4), corrupt_tail=True))
+        wait_for_console_pattern(self,
+                                 'Demo88 boot ROM: invalid NAND image tail')
+
+    def test_nested_interrupts(self):
+        self.set_machine('artinchip-demo88-nand')
+        self.require_accelerator('tcg')
+        firmware = self._build_firmware()
+        self.vm.set_console()
+        self.vm.add_args('-accel', 'tcg', '-device',
+                         f'loader,file={firmware},cpu-num=0')
+        self.vm.launch()
+        wait_for_console_pattern(self, 'Demo88 CLIC PASS',
+                                 failure_message='Demo88 CLIC FAIL')
+
+
+if __name__ == '__main__':
+    QemuSystemTest.main()
