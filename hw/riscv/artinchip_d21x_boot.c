@@ -1,0 +1,211 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "qemu/bswap.h"
+#include "qapi/error.h"
+#include "hw/block/w25n01gv.h"
+#include "hw/intc/riscv_aclint.h"
+#include "hw/riscv/artinchip_d21x.h"
+#include "system/address-spaces.h"
+
+#define NAND_DATA_SIZE W25N01GV_DATA_BYTES
+#define AICP_HEADER_SIZE 20
+#define AICP_ENTRY_SIZE 20
+#define AICP_ENTRY_COUNT 101
+#define AICP_MAX_PAGES (2 * AICP_ENTRY_COUNT)
+
+#define AIC_HEADER_SIZE 256
+#define AIC_VERSION 0x08
+#define AIC_IMAGE_LENGTH 0x0c
+#define AIC_LOADER_LENGTH 0x14
+#define AIC_LOAD_ADDRESS 0x18
+#define AIC_ENTRY_ADDRESS 0x1c
+#define AIC_SIGN_ALGORITHM 0x20
+#define AIC_ENCRYPTION 0x24
+#define AIC_PRIVATE_OFFSET 0x40
+#define AIC_PRIVATE_LENGTH 0x44
+#define AIC_EXTENSION_OFFSET 0x50
+#define AIC_V1_HEADER_VERSION 0x00010001
+
+#define AIC_BOOT_SPINAND 5
+#define AIC_BOOT_SPI0 (4 << 4)
+#define D21X_MTIMECMP (D21X_CLINT_BASE + RISCV_ACLINT_SWI_SIZE + \
+                      RISCV_ACLINT_DEFAULT_MTIMECMP)
+
+static uint32_t artinchip_boot_checksum(const uint8_t *bytes, size_t length)
+{
+    uint32_t sum = 0;
+
+    while (length >= 4) {
+        sum += ldl_le_p(bytes);
+        bytes += 4;
+        length -= 4;
+    }
+    for (size_t index = 0; index < length; index++) {
+        sum += (uint32_t)bytes[index] << (8 * index);
+    }
+    return ~sum;
+}
+
+static bool artinchip_boot_page(DeviceState *nand, uint32_t row,
+                                uint8_t *buffer)
+{
+    uint8_t raw_page[W25N01GV_PAGE_BYTES];
+    uint32_t block_start = QEMU_ALIGN_DOWN(row, W25N01GV_PAGES_PER_BLOCK);
+
+    if (!w25n01gv_read_media_page(nand, block_start, raw_page) ||
+        raw_page[NAND_DATA_SIZE] != 0xff) {
+        return false;
+    }
+    if (row != block_start && !w25n01gv_read_media_page(nand, row, raw_page)) {
+        return false;
+    }
+    memcpy(buffer, raw_page, NAND_DATA_SIZE);
+    return true;
+}
+
+static uint32_t artinchip_boot_image_length(const uint8_t *image, size_t size)
+{
+    uint32_t length;
+
+    if (size < AIC_HEADER_SIZE || memcmp(image, "AIC ", 4) ||
+        ldl_le_p(image + AIC_VERSION) != AIC_V1_HEADER_VERSION ||
+        ldl_le_p(image + AIC_SIGN_ALGORITHM) ||
+        ldl_le_p(image + AIC_ENCRYPTION)) {
+        return 0;
+    }
+
+    length = ldl_le_p(image + AIC_IMAGE_LENGTH);
+    return length >= AIC_HEADER_SIZE && length <= size ? length : 0;
+}
+
+static bool artinchip_d21x_load_spl(const uint8_t *image, size_t image_len,
+                                    uint64_t ram_size, Error **errp)
+{
+    uint32_t load = ldl_le_p(image + AIC_LOAD_ADDRESS);
+    uint32_t entry = ldl_le_p(image + AIC_ENTRY_ADDRESS);
+    uint32_t loader = ldl_le_p(image + AIC_LOADER_LENGTH);
+    uint32_t private = ldl_le_p(image + AIC_PRIVATE_OFFSET);
+    uint32_t private_len = ldl_le_p(image + AIC_PRIVATE_LENGTH);
+    uint32_t trampoline[] = {
+        cpu_to_le32(D21X_MTIMECMP | 0x000002b7),
+        cpu_to_le32(0xfff00313),
+        cpu_to_le32(0x0062b023),
+        cpu_to_le32(0x00000297),
+        cpu_to_le32(0x00000513 | ((AIC_BOOT_SPINAND | AIC_BOOT_SPI0) << 20)),
+        cpu_to_le32(0x0182a583),
+        cpu_to_le32(0x0142a283),
+        cpu_to_le32(0x00028067),
+        cpu_to_le32(entry),
+        cpu_to_le32(private_len ? load + private : 0),
+    };
+
+    if (load < D21X_DRAM_BASE ||
+        (uint64_t)load + image_len > D21X_DRAM_BASE + ram_size ||
+        loader > image_len - AIC_HEADER_SIZE || (entry & 1) ||
+        entry < (uint64_t)load + AIC_HEADER_SIZE ||
+        entry >= (uint64_t)load + AIC_HEADER_SIZE + loader ||
+        (private_len && (private < AIC_HEADER_SIZE || private > image_len ||
+                         private_len > image_len - private))) {
+        error_setg(errp, "invalid SPL load, entry or private data range");
+        return false;
+    }
+
+    if (address_space_write_rom(&address_space_memory, load,
+                                MEMTXATTRS_UNSPECIFIED, image,
+                                image_len) != MEMTX_OK ||
+        address_space_write_rom(&address_space_memory, D21X_BROM_BASE,
+                                MEMTXATTRS_UNSPECIFIED, trampoline,
+                                sizeof(trampoline)) != MEMTX_OK) {
+        error_setg(errp, "could not install SPL or its reset vector");
+        return false;
+    }
+    return true;
+}
+
+bool artinchip_d21x_nand_boot(SSIBus *bus, uint64_t ram_size, Error **errp)
+{
+    DeviceState *nand = ssi_get_cs(bus, 0);
+    uint8_t table[NAND_DATA_SIZE];
+    g_autofree uint8_t *image = NULL;
+    uint32_t checksums[AICP_MAX_PAGES - 1];
+    uint32_t pages, first_length, spl_offset, spl_length, total;
+    size_t available;
+
+    if (!nand || !object_dynamic_cast(OBJECT(nand), TYPE_W25N01GV)) {
+        error_setg(errp, "SPI NAND boot requires w25n01gv on qspi0, CS0");
+        return false;
+    }
+    if (!artinchip_boot_page(nand, 0, table) || memcmp(table, "AICP", 4) ||
+        lduw_le_p(table + 8) != NAND_DATA_SIZE ||
+        artinchip_boot_checksum(table, sizeof(table)) != 0) {
+        error_setg(errp, "invalid AICP NAND page table");
+        return false;
+    }
+    pages = ldl_le_p(table + 4);
+    if (pages < 2 || pages > AICP_MAX_PAGES) {
+        error_setg(errp, "invalid AICP page count %u", pages);
+        return false;
+    }
+
+    available = (pages - 1) * NAND_DATA_SIZE;
+    image = g_malloc(available);
+    for (uint32_t index = 1; index < pages; index++) {
+        const uint8_t *entry = table + AICP_HEADER_SIZE +
+                              (index % AICP_ENTRY_COUNT) * AICP_ENTRY_SIZE;
+        bool second_bank = index >= AICP_ENTRY_COUNT;
+        uint32_t row = ldl_le_p(entry + (second_bank ? 4 : 0));
+
+        checksums[index - 1] = ldl_le_p(entry + (second_bank ? 8 : 16));
+        if (row == 0 || !artinchip_boot_page(nand, row,
+                                             image + (index - 1) *
+                                             NAND_DATA_SIZE)) {
+            error_setg(errp, "could not read AICP page %u (NAND row %u)",
+                       index, row);
+            return false;
+        }
+    }
+
+    first_length = artinchip_boot_image_length(image, available);
+    if (!first_length || artinchip_boot_checksum(image, first_length) != 0) {
+        error_setg(errp, "invalid unsigned AIC boot image");
+        return false;
+    }
+
+    spl_offset = ldl_le_p(image + AIC_EXTENSION_OFFSET);
+    if (spl_offset) {
+        if (spl_offset < first_length || spl_offset >= available ||
+            ldl_le_p(image + AIC_LOADER_LENGTH)) {
+            error_setg(errp, "invalid AIC extended SPL offset");
+            return false;
+        }
+        spl_length = artinchip_boot_image_length(image + spl_offset,
+                                                  available - spl_offset);
+        if (!spl_length ||
+            artinchip_boot_checksum(image + spl_offset, spl_length) != 0) {
+            error_setg(errp, "invalid unsigned AIC extended SPL image");
+            return false;
+        }
+    } else {
+        spl_length = first_length;
+    }
+
+    total = spl_offset + spl_length;
+    if (DIV_ROUND_UP(total, NAND_DATA_SIZE) != pages - 1) {
+        error_setg(errp, "AICP page count does not match AIC boot image");
+        return false;
+    }
+    for (uint32_t offset = 0; offset < total; offset += NAND_DATA_SIZE) {
+        size_t used = MIN(NAND_DATA_SIZE, total - offset);
+
+        if (artinchip_boot_checksum(image + offset, used) !=
+            checksums[offset / NAND_DATA_SIZE]) {
+            error_setg(errp, "AICP page %u checksum mismatch",
+                       offset / NAND_DATA_SIZE + 1);
+            return false;
+        }
+    }
+
+    return artinchip_d21x_load_spl(image + spl_offset, spl_length, ram_size,
+                                   errp);
+}
