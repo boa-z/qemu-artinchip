@@ -53,6 +53,33 @@ config ARTINCHIP_D213
     select SSI_W25N01GV
     select TP2825
 
+config ARTINCHIP_D13X_DEMO88
+    bool
+    default y
+    depends on RISCV32 && TCG
+    select ARTINCHIP_CMU
+    select ARTINCHIP_CODEC
+    select ARTINCHIP_DE
+    select ARTINCHIP_DMA
+    select ARTINCHIP_GE
+    select ARTINCHIP_GPIO
+    select ARTINCHIP_GTC
+    select ARTINCHIP_I2C
+    select ARTINCHIP_QSPI
+    select ARTINCHIP_RTC
+    select ARTINCHIP_SDMC
+    select ARTINCHIP_SID
+    select ARTINCHIP_SYSCFG
+    select ARTINCHIP_USB_HOST
+    select ARTINCHIP_VE
+    select ARTINCHIP_WDT
+    select ARTINCHIP_WRI
+    select GT911
+    select DW8250
+    select RISCV_CLIC
+    select RISCV_ACLINT
+    select SSI_W25N01GV
+
 config MICROCHIP_PFSOC
     bool
     default y

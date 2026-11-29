@@ -1,0 +1,408 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "qemu/units.h"
+#include "qapi/error.h"
+#include "hw/audio/artinchip_codec.h"
+#include "hw/char/dw8250.h"
+#include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
+#include "hw/core/qdev-properties-system.h"
+#include "hw/display/artinchip_de.h"
+#include "hw/display/artinchip_ge.h"
+#include "hw/display/artinchip_ve.h"
+#include "hw/dma/artinchip_dma.h"
+#include "hw/gpio/artinchip_gpio.h"
+#include "hw/i2c/artinchip_i2c.h"
+#include "hw/intc/riscv_aclint.h"
+#include "hw/intc/riscv_clic.h"
+#include "hw/misc/artinchip_cmu.h"
+#include "hw/misc/artinchip_syscfg.h"
+#include "hw/misc/artinchip_wri.h"
+#include "hw/nvram/artinchip_sid.h"
+#include "hw/riscv/artinchip_d13x.h"
+#include "hw/rtc/artinchip_rtc.h"
+#include "hw/sd/artinchip_sdmc.h"
+#include "hw/ssi/artinchip_qspi.h"
+#include "hw/timer/artinchip_gtc.h"
+#include "hw/usb/artinchip_usb.h"
+#include "hw/watchdog/artinchip_wdt.h"
+#include "system/address-spaces.h"
+
+#define D13X_BROM_BASE 0x30000000
+#define D13X_BROM_SIZE (256 * KiB)
+#define D13X_SRAM_BASE 0x30040000
+#define D13X_SRAM_SIZE (1 * MiB)
+#define D13X_CLIC_BASE 0x20800000
+#define D13X_CLIC_SOURCES 96
+#define D13X_CORET_BASE 0x20004000
+#define D13X_CORET_MTIME 0x7ff8
+#define D13X_CORET_FREQ 4000000
+#define D13X_UART0_BASE 0x18710000
+#define D13X_UART0_IRQ 76
+#define D13X_UART_CLK 24000000
+#define D13X_CMU_BASE 0x18020000
+#define D13X_SYSCFG_BASE 0x18000000
+#define D13X_CODEC_BASE 0x18610000
+#define D13X_CODEC_DMA 14
+#define D13X_DMA_BASE 0x10000000
+#define D13X_DMA_IRQ 32
+#define D13X_USB_HOST_BASE 0x10210000
+#define D13X_EHCI_IRQ 35
+#define D13X_OHCI_IRQ 36
+#define D13X_QSPI0_BASE 0x10400000
+#define D13X_QSPI0_IRQ 44
+#define D13X_QSPI0_DMA 10
+#define D13X_SDMC_BASE 0x10440000
+#define D13X_SDMC_STRIDE 0x10000
+#define D13X_SDMC_IRQ 46
+#define D13X_SDMC_COUNT 2
+#define D13X_GPIO_BASE 0x18700000
+#define D13X_GPIO_IRQ 68
+#define D13X_GPIO_IRQ_BANKS 5
+#define D13X_LVDS_BASE 0x18810000
+#define D13X_DE_BASE 0x18a00000
+#define D13X_DE_IRQ 59
+#define D13X_GE_BASE 0x18b00000
+#define D13X_GE_IRQ 60
+#define D13X_VE_BASE 0x18c00000
+#define D13X_VE_IRQ 61
+#define D13X_SID_BASE 0x19010000
+#define D13X_GTC_BASE 0x19050000
+#define D13X_WRI_BASE 0x1900f000
+#define D13X_WDT_BASE 0x19000000
+#define D13X_WDT_IRQ 64
+#define D13X_RTC_BASE 0x19030000
+#define D13X_RTC_IRQ 50
+#define D13X_I2C_BASE 0x19220000
+#define D13X_I2C_STRIDE 0x1000
+#define D13X_I2C_IRQ 84
+
+static void artinchip_d13x_init(Object *obj)
+{
+    ArtInChipD13xState *soc = ARTINCHIP_D13X_SOC(obj);
+
+    object_initialize_child(obj, "cpus", &soc->cpus, TYPE_RISCV_HART_ARRAY);
+    qdev_prop_set_uint32(DEVICE(&soc->cpus), "num-harts", 1);
+    qdev_prop_set_string(DEVICE(&soc->cpus), "cpu-type",
+                         TYPE_RISCV_CPU_THEAD_E907FD);
+    qdev_prop_set_uint64(DEVICE(&soc->cpus), "resetvec", D13X_BROM_BASE);
+}
+
+static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
+{
+    ArtInChipD13xState *soc = ARTINCHIP_D13X_SOC(dev);
+    MemoryRegion *sysmem = get_system_memory();
+    DeviceState *clic, *coret, *uart;
+    DeviceState *cmu, *gtc, *gpio, *sid;
+    DeviceState *dma, *qspi, *usb;
+    DeviceState *display, *lvds, *ge, *ve;
+    DeviceState *codec;
+    DeviceState *syscfg;
+    DeviceState *rtc, *wdt, *wri;
+    RISCVCPU *cpu;
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(&soc->cpus), errp)) {
+        return;
+    }
+    cpu = &soc->cpus.harts[0];
+
+    memory_region_init_rom(&soc->brom, OBJECT(soc), "artinchip-d13x.brom",
+                           D13X_BROM_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, D13X_BROM_BASE, &soc->brom);
+    memory_region_init_ram(&soc->sram, OBJECT(soc), "artinchip-d13x.sram",
+                           D13X_SRAM_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, D13X_SRAM_BASE, &soc->sram);
+
+    clic = qdev_new(TYPE_RISCV_CLIC);
+    object_property_add_child(OBJECT(soc), "clic", OBJECT(clic));
+    qdev_prop_set_uint16(clic, "num-sources", D13X_CLIC_SOURCES);
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(clic), errp)) {
+        return;
+    }
+    cpu->clic = RISCV_CLIC(clic);
+    sysbus_mmio_map(SYS_BUS_DEVICE(clic), 0, D13X_CLIC_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(clic), 0,
+                       qdev_get_gpio_in_named(DEVICE(cpu), "clic", 0));
+
+    coret = riscv_aclint_mtimer_create(sysmem, D13X_CORET_BASE, 32 * KiB,
+                                      0, 1, 0, D13X_CORET_MTIME,
+                                      D13X_CORET_FREQ, true);
+    qdev_connect_gpio_out(coret, 0, qdev_get_gpio_in(clic, IRQ_M_TIMER));
+
+    cmu = qdev_new(TYPE_ARTINCHIP_CMU);
+    object_property_add_child(OBJECT(soc), "cmu", OBJECT(cmu));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(cmu), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(cmu), 0, D13X_CMU_BASE);
+
+    display = qdev_new(TYPE_ARTINCHIP_DE);
+    object_property_add_child(OBJECT(soc), "de", OBJECT(display));
+    qdev_connect_clock_in(display, "bus-clock",
+                          qdev_get_clock_out(cmu, "de-bus-clock"));
+    qdev_connect_clock_in(display, "pixel-clock",
+                          qdev_get_clock_out(cmu, "de-pixel-clock"));
+    qdev_connect_gpio_out_named(cmu, "de-reset", 0,
+                                qdev_get_gpio_in_named(display, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(display), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(display), 0, D13X_DE_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(display), 0,
+                       qdev_get_gpio_in(clic, D13X_DE_IRQ));
+
+    lvds = qdev_new(TYPE_ARTINCHIP_LVDS);
+    object_property_add_child(OBJECT(soc), "lvds", OBJECT(lvds));
+    qdev_connect_clock_in(lvds, "clock", qdev_get_clock_out(cmu, "lvds-clock"));
+    qdev_connect_gpio_out_named(cmu, "lvds-reset", 0,
+                                qdev_get_gpio_in_named(lvds, "reset", 0));
+    qdev_connect_gpio_out_named(lvds, "output", 0,
+                      qdev_get_gpio_in_named(display, "output-enable", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(lvds), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(lvds), 0, D13X_LVDS_BASE);
+
+    ge = qdev_new(TYPE_ARTINCHIP_GE);
+    object_property_add_child(OBJECT(soc), "ge", OBJECT(ge));
+    qdev_connect_clock_in(ge, "clock", qdev_get_clock_out(cmu, "ge-clock"));
+    qdev_connect_gpio_out_named(cmu, "ge-reset", 0,
+                                qdev_get_gpio_in_named(ge, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(ge), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(ge), 0, D13X_GE_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(ge), 0,
+                       qdev_get_gpio_in(clic, D13X_GE_IRQ));
+
+    ve = qdev_new(TYPE_ARTINCHIP_VE);
+    object_property_add_child(OBJECT(soc), "ve", OBJECT(ve));
+    qdev_prop_set_bit(ve, "v30", true);
+    qdev_connect_clock_in(ve, "clock", qdev_get_clock_out(cmu, "ve-clock"));
+    qdev_connect_gpio_out_named(cmu, "ve-reset", 0,
+                                qdev_get_gpio_in_named(ve, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(ve), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(ve), 0, D13X_VE_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(ve), 0,
+                       qdev_get_gpio_in(clic, D13X_VE_IRQ));
+
+    syscfg = qdev_new(TYPE_ARTINCHIP_SYSCFG);
+    object_property_add_child(OBJECT(soc), "syscfg", OBJECT(syscfg));
+    qdev_prop_set_bit(syscfg, "v11", true);
+    qdev_connect_clock_in(syscfg, "clock", qdev_get_clock_out(cmu,
+                                                             "syscfg-clock"));
+    qdev_connect_gpio_out_named(cmu, "syscfg-reset", 0,
+                                qdev_get_gpio_in_named(syscfg, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(syscfg), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(syscfg), 0, D13X_SYSCFG_BASE);
+
+    dma = qdev_new(TYPE_ARTINCHIP_DMA);
+    object_property_add_child(OBJECT(soc), "dma", OBJECT(dma));
+    qdev_connect_clock_in(dma, "clock", qdev_get_clock_out(cmu, "dma-clock"));
+    qdev_connect_gpio_out_named(cmu, "dma-reset", 0,
+                               qdev_get_gpio_in_named(dma, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(dma), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(dma), 0, D13X_DMA_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(dma), 0,
+                       qdev_get_gpio_in(clic, D13X_DMA_IRQ));
+
+    usb = qdev_new(TYPE_ARTINCHIP_USB_HOST);
+    object_property_add_child(OBJECT(soc), "usbh0", OBJECT(usb));
+    qdev_connect_clock_in(usb, "host-clock",
+                          qdev_get_clock_out(cmu, "usbh0-clock"));
+    qdev_connect_clock_in(usb, "phy-clock",
+                          qdev_get_clock_out(cmu, "usbphy0-clock"));
+    qdev_connect_gpio_out_named(cmu, "usb-host-reset", 0,
+                                qdev_get_gpio_in_named(usb, "reset", 0));
+    qdev_connect_gpio_out_named(cmu, "usb-phy-reset", 0,
+                                qdev_get_gpio_in_named(usb, "reset", 1));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(usb), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(usb), 0, D13X_USB_HOST_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(usb), 0,
+                       qdev_get_gpio_in(clic, D13X_EHCI_IRQ));
+    sysbus_connect_irq(SYS_BUS_DEVICE(usb), 1,
+                       qdev_get_gpio_in(clic, D13X_OHCI_IRQ));
+
+    codec = qdev_new(TYPE_ARTINCHIP_CODEC);
+    object_property_add_child(OBJECT(soc), "codec", OBJECT(codec));
+    qdev_prop_set_bit(codec, "v11", true);
+    qdev_connect_clock_in(codec, "bus-clock",
+                          qdev_get_clock_out(cmu, "codec-bus-clock"));
+    qdev_connect_clock_in(codec, "module-clock",
+                          qdev_get_clock_out(cmu, "codec-module-clock"));
+    qdev_connect_gpio_out_named(cmu, "codec-reset", 0,
+                                qdev_get_gpio_in_named(codec, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(codec), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(codec), 0, D13X_CODEC_BASE);
+    artinchip_dma_set_port(dma, D13X_CODEC_DMA,
+                          D13X_CODEC_BASE + ARTINCHIP_CODEC_DMIC_DATA,
+                          D13X_CODEC_BASE + ARTINCHIP_CODEC_TX_DATA);
+    qdev_connect_gpio_out_named(codec, "dma-request", ARTINCHIP_CODEC_TX_DRQ,
+        qdev_get_gpio_in_named(dma, "tx-request", D13X_CODEC_DMA));
+    qdev_connect_gpio_out_named(codec, "dma-request", ARTINCHIP_CODEC_DMIC_DRQ,
+        qdev_get_gpio_in_named(dma, "rx-request", D13X_CODEC_DMA));
+
+    qspi = qdev_new(TYPE_ARTINCHIP_QSPI);
+    object_property_add_child(OBJECT(soc), "qspi0", OBJECT(qspi));
+    qdev_prop_set_string(qspi, "bus-name", "qspi0");
+    qdev_connect_clock_in(qspi, "clock",
+                          qdev_get_clock_out(cmu, "qspi0-clock"));
+    qdev_connect_gpio_out_named(cmu, "qspi-bus-enable", 0,
+                               qdev_get_gpio_in_named(qspi, "bus-enable", 0));
+    qdev_connect_gpio_out_named(cmu, "qspi-reset", 0,
+                               qdev_get_gpio_in_named(qspi, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(qspi), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(qspi), 0, D13X_QSPI0_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(qspi), 0,
+                       qdev_get_gpio_in(clic, D13X_QSPI0_IRQ));
+    artinchip_dma_set_port(dma, D13X_QSPI0_DMA,
+                          D13X_QSPI0_BASE + ARTINCHIP_QSPI_RXD,
+                          D13X_QSPI0_BASE + ARTINCHIP_QSPI_TXD);
+    qdev_connect_gpio_out_named(qspi, "rx-request", 0,
+                                qdev_get_gpio_in_named(dma, "rx-request",
+                                                       D13X_QSPI0_DMA));
+    qdev_connect_gpio_out_named(qspi, "tx-request", 0,
+                                qdev_get_gpio_in_named(dma, "tx-request",
+                                                       D13X_QSPI0_DMA));
+
+    for (unsigned index = 0; index < D13X_SDMC_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("sdmc%u", index);
+        g_autofree char *clock = g_strdup_printf("%s-clock", name);
+        DeviceState *sdmc = qdev_new(TYPE_ARTINCHIP_SDMC);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(sdmc);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(sdmc));
+        qdev_prop_set_string(sdmc, "bus-name", name);
+        qdev_connect_clock_in(sdmc, "clock", qdev_get_clock_out(cmu, clock));
+        qdev_connect_gpio_out_named(cmu, "sdmc-reset", index,
+                                    qdev_get_gpio_in_named(sdmc, "reset", 0));
+        if (!sysbus_realize_and_unref(busdev, errp)) {
+            return;
+        }
+        sysbus_mmio_map(busdev, 0, D13X_SDMC_BASE + index * D13X_SDMC_STRIDE);
+        sysbus_connect_irq(busdev, 0,
+                           qdev_get_gpio_in(clic, D13X_SDMC_IRQ + index));
+    }
+
+    gtc = qdev_new(TYPE_ARTINCHIP_GTC);
+    object_property_add_child(OBJECT(soc), "gtc", OBJECT(gtc));
+    qdev_connect_clock_in(gtc, "clock", qdev_get_clock_out(cmu, "gtc-clock"));
+    qdev_connect_gpio_out_named(cmu, "gtc-reset", 0,
+                                qdev_get_gpio_in_named(gtc, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(gtc), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(gtc), 0, D13X_GTC_BASE);
+
+    gpio = qdev_new(TYPE_ARTINCHIP_GPIO);
+    object_property_add_child(OBJECT(soc), "gpio", OBJECT(gpio));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(gpio), errp)) {
+        return;
+    }
+    soc->gpio = gpio;
+    sysbus_mmio_map(SYS_BUS_DEVICE(gpio), 0, D13X_GPIO_BASE);
+    for (unsigned bank = 0; bank < D13X_GPIO_IRQ_BANKS; bank++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(gpio), bank,
+                           qdev_get_gpio_in(clic, D13X_GPIO_IRQ + bank));
+    }
+
+    sid = qdev_new(TYPE_ARTINCHIP_SID);
+    object_property_add_child(OBJECT(soc), "sid", OBJECT(sid));
+    qdev_connect_clock_in(sid, "bus-clock",
+                          qdev_get_clock_out(cmu, "sid-bus-clock"));
+    qdev_connect_clock_in(sid, "module-clock",
+                          qdev_get_clock_out(cmu, "sid-module-clock"));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(sid), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(sid), 0, D13X_SID_BASE);
+
+    wri = qdev_new(TYPE_ARTINCHIP_WRI);
+    object_property_add_child(OBJECT(soc), "wri", OBJECT(wri));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(wri), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(wri), 0, D13X_WRI_BASE);
+
+    wdt = qdev_new(TYPE_ARTINCHIP_WDT);
+    object_property_add_child(OBJECT(soc), "wdt", OBJECT(wdt));
+    qdev_connect_gpio_out_named(wdt, "timeout", 0,
+                                qdev_get_gpio_in_named(wri, "watchdog", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(wdt), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(wdt), 0, D13X_WDT_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(wdt), 0,
+                       qdev_get_gpio_in(clic, D13X_WDT_IRQ));
+
+    rtc = qdev_new(TYPE_ARTINCHIP_RTC);
+    object_property_add_child(OBJECT(soc), "rtc", OBJECT(rtc));
+    qdev_connect_gpio_out_named(cmu, "rtc-bus-enable", 0,
+                                qdev_get_gpio_in_named(rtc, "bus-enable", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(rtc), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(rtc), 0, D13X_RTC_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(rtc), 0,
+                       qdev_get_gpio_in(clic, D13X_RTC_IRQ));
+
+    for (unsigned index = 0; index < D13X_I2C_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("i2c%u", index);
+        DeviceState *i2c = qdev_new(TYPE_ARTINCHIP_I2C);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(i2c);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(i2c));
+        qdev_prop_set_string(i2c, "bus-name", name);
+        if (!sysbus_realize_and_unref(busdev, errp)) {
+            return;
+        }
+        sysbus_mmio_map(busdev, 0, D13X_I2C_BASE + index * D13X_I2C_STRIDE);
+        sysbus_connect_irq(busdev, 0,
+                           qdev_get_gpio_in(clic, D13X_I2C_IRQ + index));
+        soc->i2c[index] = I2C_BUS(qdev_get_child_bus(i2c, name));
+    }
+
+    uart = qdev_new(TYPE_DW8250);
+    object_property_add_child(OBJECT(soc), "uart0", OBJECT(uart));
+    qdev_prop_set_chr(uart, "chardev", soc->uart0);
+    qdev_prop_set_uint32(uart, "baudbase", D13X_UART_CLK / 16);
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(uart), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(uart), 0, D13X_UART0_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(uart), 0,
+                       qdev_get_gpio_in(clic, D13X_UART0_IRQ));
+}
+
+static void artinchip_d13x_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+
+    dc->realize = artinchip_d13x_realize;
+    dc->user_creatable = false;
+}
+
+static const TypeInfo artinchip_d13x_types[] = {
+    {
+        .name = TYPE_ARTINCHIP_D13X_SOC,
+        .parent = TYPE_SYS_BUS_DEVICE,
+        .instance_size = sizeof(ArtInChipD13xState),
+        .instance_init = artinchip_d13x_init,
+        .class_init = artinchip_d13x_class_init,
+    },
+};
+
+DEFINE_TYPES(artinchip_d13x_types)
