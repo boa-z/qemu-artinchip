@@ -15,6 +15,7 @@ system_ss.add(when: 'CONFIG_ARTINCHIP_DE', if_true: files(
   'artinchip_de.c',
   'artinchip_lvds.c',
 ))
+system_ss.add(when: 'CONFIG_ARTINCHIP_GE', if_true: files('artinchip_ge.c'))
 system_ss.add(when: 'CONFIG_DIGITAL_VIDEO', if_true: files('digital-video.c'))
 system_ss.add(when: 'CONFIG_PL110', if_true: files('pl110.c'))
 system_ss.add(when: 'CONFIG_IMX6UL_LCDIF', if_true: files('imx6ul_lcdif.c'))
