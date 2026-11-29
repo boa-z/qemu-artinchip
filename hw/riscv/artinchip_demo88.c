@@ -1,0 +1,135 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "qemu/datadir.h"
+#include "qemu/error-report.h"
+#include "qemu/units.h"
+#include "qapi/error.h"
+#include "hw/core/boards.h"
+#include "hw/core/loader.h"
+#include "hw/core/qdev-properties.h"
+#include "hw/input/gt911.h"
+#include "hw/riscv/artinchip_d13x.h"
+#include "system/address-spaces.h"
+#include "system/system.h"
+
+#define TYPE_ARTINCHIP_DEMO88_MACHINE MACHINE_TYPE_NAME("artinchip-demo88-nand")
+OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipDemo88State, ARTINCHIP_DEMO88_MACHINE)
+
+#define DEMO88_PSRAM_SIZE (8 * MiB)
+#define DEMO88_TOUCH_RESET 10
+#define DEMO88_TOUCH_IRQ 11
+#define DEMO88_NAND_ROM "artinchip-demo88-rom.bin"
+
+struct ArtInChipDemo88State {
+    MachineState parent_obj;
+    ArtInChipD13xState soc;
+    bool boot_nand;
+};
+
+static void artinchip_demo88_init(MachineState *machine)
+{
+    ArtInChipDemo88State *board = ARTINCHIP_DEMO88_MACHINE(machine);
+    const char *firmware = machine->firmware;
+    I2CSlave *touch;
+
+    if (machine->ram_size != DEMO88_PSRAM_SIZE) {
+        error_report("Demo88 requires 8 MiB of PSRAM");
+        exit(EXIT_FAILURE);
+    }
+    if (g_strcmp0(firmware, "none") == 0) {
+        firmware = NULL;
+    }
+    if (board->boot_nand) {
+        if (firmware || machine->kernel_filename || machine->dtb ||
+            machine->initrd_filename || machine->kernel_cmdline[0]) {
+            error_report("boot-nand cannot be combined with direct boot "
+                         "options");
+            exit(EXIT_FAILURE);
+        }
+        firmware = DEMO88_NAND_ROM;
+    }
+    if (machine->kernel_filename) {
+        error_report("Use -bios for Demo88 boot ROM or the generic loader "
+                     "for direct boot");
+        exit(EXIT_FAILURE);
+    }
+
+    object_initialize_child(OBJECT(board), "soc", &board->soc,
+                            TYPE_ARTINCHIP_D13X_SOC);
+    board->soc.uart0 = serial_hd(0);
+    sysbus_realize(SYS_BUS_DEVICE(&board->soc), &error_fatal);
+    touch = i2c_slave_new(TYPE_GT911, 0x5d);
+    object_property_add_child(OBJECT(board), "touchscreen", OBJECT(touch));
+    qdev_prop_set_uint16(DEVICE(touch), "width", 1024);
+    qdev_prop_set_uint16(DEVICE(touch), "height", 600);
+    qdev_prop_set_uint8(DEVICE(touch), "default-irq-mode", 1);
+    qdev_connect_gpio_out_named(board->soc.gpio, "pin-drive",
+                                DEMO88_TOUCH_RESET,
+                                qdev_get_gpio_in_named(DEVICE(touch),
+                                                       "reset-drive", 0));
+    qdev_connect_gpio_out_named(DEVICE(touch), "irq", 0,
+                                qdev_get_gpio_in_named(board->soc.gpio,
+                                                       "pin-in",
+                                                       DEMO88_TOUCH_IRQ));
+    i2c_slave_realize_and_unref(touch, board->soc.i2c[2], &error_fatal);
+    memory_region_add_subregion(get_system_memory(), D13X_PSRAM_BASE,
+                                machine->ram);
+
+    if (firmware) {
+        g_autofree char *filename = qemu_find_file(QEMU_FILE_TYPE_BIOS,
+                                                   firmware);
+
+        if (!filename || load_image_mr(filename, &board->soc.brom) <= 0) {
+            error_report("Could not load Demo88 boot ROM '%s'", firmware);
+            exit(EXIT_FAILURE);
+        }
+    }
+}
+
+static bool artinchip_demo88_get_boot_nand(Object *obj, Error **errp)
+{
+    return ARTINCHIP_DEMO88_MACHINE(obj)->boot_nand;
+}
+
+static void artinchip_demo88_set_boot_nand(Object *obj, bool enable,
+                                         Error **errp)
+{
+    ARTINCHIP_DEMO88_MACHINE(obj)->boot_nand = enable;
+}
+
+static void artinchip_demo88_class_init(ObjectClass *klass, const void *data)
+{
+    MachineClass *mc = MACHINE_CLASS(klass);
+    static const char *const valid_cpu_types[] = {
+        TYPE_RISCV_CPU_THEAD_E907FD,
+        NULL,
+    };
+
+    mc->desc = "ArtInChip D13x Demo88 NAND (experimental)";
+    mc->init = artinchip_demo88_init;
+    mc->max_cpus = 1;
+    mc->default_cpu_type = TYPE_RISCV_CPU_THEAD_E907FD;
+    mc->valid_cpu_types = valid_cpu_types;
+    mc->default_ram_size = DEMO88_PSRAM_SIZE;
+    mc->default_ram_id = "artinchip-demo88.psram";
+    mc->no_floppy = true;
+    mc->no_cdrom = true;
+    mc->no_parallel = true;
+    object_class_property_add_bool(klass, "boot-nand",
+                                   artinchip_demo88_get_boot_nand,
+                                   artinchip_demo88_set_boot_nand);
+    object_class_property_set_description(klass, "boot-nand",
+                                          "Boot from SPI NAND on QSPI0 CS0");
+}
+
+static const TypeInfo artinchip_demo88_types[] = {
+    {
+        .name = TYPE_ARTINCHIP_DEMO88_MACHINE,
+        .parent = TYPE_MACHINE,
+        .instance_size = sizeof(ArtInChipDemo88State),
+        .class_init = artinchip_demo88_class_init,
+    },
+};
+
+DEFINE_TYPES(artinchip_demo88_types)
