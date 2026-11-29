@@ -1,0 +1,285 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define CMU_QSPI0 0x18020460
+#define UART0 0x18710000
+#define QSPI_CFG 0x10400004
+#define QSPI_TCFG 0x10400008
+#define QSPI_FSTS 0x1040001c
+#define QSPI_TBC 0x10400030
+#define QSPI_TWC 0x10400034
+#define QSPI_TXD 0x10400200
+#define QSPI_RXD 0x10400300
+#define QSPI_START (1U << 31)
+#define QSPI_AUTO_CS 0x104
+#define POLL_LIMIT 100000
+
+#define NAND_PAGE_BYTES 2048
+#define NAND_PAGES_PER_BLOCK 64
+#define NAND_PAGE_COUNT 65536
+#define TABLE_MAGIC 0x50434941
+#define BOOT_MAGIC 0x20434941
+#define BOOT_HEADER_BYTES 256
+#define BOOT_HEADER_VERSION 0x00010001
+#define PAGE_TABLE_ENTRIES 101
+#define PAGE_TABLE_ADDR 0x30040000
+#define IMAGE_BUFFER_ADDR 0x30040800
+#define PSRAM_BASE 0x40000000
+#define PSRAM_END 0x40800000
+#define BOOT_SPI0_NAND 0x45
+
+#define MMIO32(address) (*(volatile uint32_t *)(address))
+#define MMIO8(address) (*(volatile uint8_t *)(address))
+
+typedef struct NandPageEntry {
+    uint32_t first;
+    uint32_t second;
+    uint32_t second_checksum;
+    uint32_t reserved;
+    uint32_t first_checksum;
+} NandPageEntry;
+
+typedef struct NandPageTable {
+    uint32_t magic;
+    uint32_t page_count;
+    uint16_t page_bytes;
+    uint8_t pages_per_block;
+    uint8_t blocks;
+    uint8_t planes;
+    uint8_t reserved[7];
+    NandPageEntry entries[PAGE_TABLE_ENTRIES];
+    uint8_t trailer[8];
+} NandPageTable;
+
+_Static_assert(sizeof(NandPageTable) == NAND_PAGE_BYTES, "NAND page table layout");
+
+typedef struct ImageHeader {
+    uint32_t magic;
+    uint32_t checksum;
+    uint32_t version;
+    uint32_t image_len;
+    uint32_t fw_version;
+    uint32_t firmware_len;
+    uint32_t load_address;
+    uint32_t entry_point;
+    uint32_t signature;
+    uint32_t encryption;
+    uint32_t authentication[6];
+    uint32_t private_offset;
+    uint32_t private_len;
+    uint32_t pbp_offset;
+    uint32_t pbp_len;
+    uint32_t loader_offset;
+} ImageHeader;
+
+static void boot_print(const char *message)
+{
+    for (; *message; message++) {
+        MMIO32(UART0) = *message;
+    }
+}
+
+static bool spi_wait(uint32_t address, uint32_t mask, bool nonzero)
+{
+    for (unsigned retry = 0; retry < POLL_LIMIT; retry++) {
+        if (!!(MMIO32(address) & mask) == nonzero) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool spi_transfer(uint32_t command, unsigned send, uint8_t *data,
+                         unsigned receive)
+{
+    MMIO32(QSPI_TBC) = send + receive;
+    MMIO32(QSPI_TWC) = send;
+    MMIO32(QSPI_TCFG) = QSPI_START | QSPI_AUTO_CS;
+    for (unsigned index = 0; index < send; index++) {
+        MMIO8(QSPI_TXD) = command;
+        command >>= 8;
+    }
+    for (unsigned index = 0; index < receive; index++) {
+        if (!spi_wait(QSPI_FSTS, 0xff, true)) {
+            return false;
+        }
+        data[index] = MMIO8(QSPI_RXD);
+    }
+    return spi_wait(QSPI_TCFG, QSPI_START, false);
+}
+
+static bool nand_cache_page(uint32_t page)
+{
+    uint32_t command = 0x13 | (page & 0xff) << 24 | (page >> 8) << 16;
+
+    if (page >= NAND_PAGE_COUNT || !spi_transfer(command, 4, NULL, 0)) {
+        return false;
+    }
+    for (unsigned retry = 0; retry < POLL_LIMIT; retry++) {
+        uint8_t status;
+
+        if (!spi_transfer(0xc00f, 2, &status, 1)) {
+            return false;
+        }
+        if (!(status & 1)) {
+            return !(status & 0x20);
+        }
+    }
+    return false;
+}
+
+static bool nand_read_cache(uint16_t column, void *data, size_t size)
+{
+    uint32_t command = 0x03 | (column >> 8) << 8 | (column & 0xff) << 16;
+
+    return spi_transfer(command, 4, data, size);
+}
+
+static bool nand_read_page(uint32_t page, void *data)
+{
+    return nand_cache_page(page) && nand_read_cache(0, data, NAND_PAGE_BYTES);
+}
+
+static bool nand_read_table(NandPageTable *table)
+{
+    static const uint16_t blocks[] = {
+        0, 1, 2, 3, 202, 32, 312, 296, 142,
+        136, 392, 526, 452, 708, 810, 552, 906, 674,
+    };
+    size_t block_count = sizeof(blocks) / sizeof(blocks[0]);
+    uint8_t marker[2];
+
+    for (size_t index = 0; index < block_count; index++) {
+        uint32_t page = blocks[index] * NAND_PAGES_PER_BLOCK;
+
+        if (!nand_cache_page(page) ||
+            !nand_read_cache(NAND_PAGE_BYTES, marker, sizeof(marker))) {
+            return false;
+        }
+        if ((marker[0] == 0xff || marker[0] == 0xac) && marker[1] == 0xff) {
+            return nand_read_cache(0, table, NAND_PAGE_BYTES) &&
+                   table->entries[0].first == page;
+        }
+    }
+    return false;
+}
+
+static uint32_t checksum(const void *data, size_t length)
+{
+    const uint32_t *words = data;
+    uint32_t sum = 0;
+
+    for (size_t index = 0; index < length / sizeof(*words); index++) {
+        sum += words[index];
+    }
+    return sum;
+}
+
+static bool image_valid(const ImageHeader *image, size_t available)
+{
+    return available >= BOOT_HEADER_BYTES && image->magic == BOOT_MAGIC &&
+           image->version == BOOT_HEADER_VERSION &&
+           !image->signature && !image->encryption &&
+           image->image_len >= BOOT_HEADER_BYTES &&
+           image->image_len <= available && !(image->image_len & 3) &&
+           checksum(image, image->image_len) == UINT32_MAX;
+}
+
+static void load_spl(const uint8_t *buffer, size_t length,
+                     uint32_t last_checksum)
+{
+    const ImageHeader *pbp = (const ImageHeader *)buffer;
+    const ImageHeader *spl;
+    uint8_t *destination;
+    void (*entry)(uint32_t, void *);
+    size_t final_page = length - NAND_PAGE_BYTES;
+    size_t image_end;
+
+    if (!image_valid(pbp, length) || pbp->firmware_len ||
+        pbp->loader_offset < pbp->image_len || pbp->loader_offset > length ||
+        (pbp->loader_offset & 3)) {
+        boot_print("Demo88 boot ROM: invalid PBP header\r\n");
+        return;
+    }
+
+    spl = (const ImageHeader *)(buffer + pbp->loader_offset);
+    if (!image_valid(spl, length - pbp->loader_offset) ||
+        spl->load_address < PSRAM_BASE || spl->load_address >= PSRAM_END ||
+        spl->image_len > PSRAM_END - spl->load_address ||
+        !spl->firmware_len ||
+        spl->firmware_len > spl->image_len - BOOT_HEADER_BYTES ||
+        spl->entry_point < spl->load_address + BOOT_HEADER_BYTES ||
+        spl->entry_point >= spl->load_address + BOOT_HEADER_BYTES +
+                            spl->firmware_len ||
+        (spl->entry_point & 1) ||
+        spl->private_offset > spl->image_len ||
+        spl->private_len > spl->image_len - spl->private_offset ||
+        (spl->private_offset & 3)) {
+        boot_print("Demo88 boot ROM: invalid SPL image\r\n");
+        return;
+    }
+
+    image_end = pbp->loader_offset + spl->image_len;
+    if (image_end <= final_page ||
+        (checksum(buffer + final_page, NAND_PAGE_BYTES) + last_checksum !=
+             UINT32_MAX &&
+         checksum(buffer + final_page, image_end - final_page) +
+             last_checksum != UINT32_MAX)) {
+        boot_print("Demo88 boot ROM: invalid NAND image tail\r\n");
+        return;
+    }
+
+    destination = (uint8_t *)spl->load_address;
+    for (size_t offset = 0; offset < spl->image_len; offset++) {
+        destination[offset] = ((const uint8_t *)spl)[offset];
+    }
+    boot_print("Demo88 boot ROM: SPI NAND SPL\r\n");
+    asm volatile ("fence.i" ::: "memory");
+    entry = (void (*)(uint32_t, void *))spl->entry_point;
+    entry(BOOT_SPI0_NAND, spl->private_len ? destination + spl->private_offset
+                                         : NULL);
+}
+
+void demo88_boot(void)
+{
+    NandPageTable *table = (NandPageTable *)PAGE_TABLE_ADDR;
+    uint8_t *buffer = (uint8_t *)IMAGE_BUFFER_ADDR;
+    uint32_t last_checksum = 0;
+
+    MMIO32(CMU_QSPI0) = 0x3100;
+    MMIO32(QSPI_CFG) = 0x83;
+    if (!nand_read_table(table) ||
+        table->magic != TABLE_MAGIC ||
+        table->page_bytes != NAND_PAGE_BYTES ||
+        table->pages_per_block != NAND_PAGES_PER_BLOCK ||
+        table->planes != 1 || table->page_count < 2 ||
+        table->page_count > 2 * PAGE_TABLE_ENTRIES ||
+        checksum(table, NAND_PAGE_BYTES) != UINT32_MAX) {
+        boot_print("Demo88 boot ROM: invalid NAND page table\r\n");
+        return;
+    }
+
+    for (unsigned index = 1; index < table->page_count; index++) {
+        const NandPageEntry *item = &table->entries[index % PAGE_TABLE_ENTRIES];
+        bool second = index >= PAGE_TABLE_ENTRIES;
+        uint32_t page = second ? item->second : item->first;
+        uint32_t expected = second ? item->second_checksum :
+                                     item->first_checksum;
+        uint8_t *data = buffer + (index - 1) * NAND_PAGE_BYTES;
+
+        if (page == table->entries[0].first || !nand_read_page(page, data)) {
+            boot_print("Demo88 boot ROM: unreadable NAND image page\r\n");
+            return;
+        }
+        if (index + 1 == table->page_count) {
+            last_checksum = expected;
+        } else if (checksum(data, NAND_PAGE_BYTES) + expected != UINT32_MAX) {
+            boot_print("Demo88 boot ROM: invalid NAND image page\r\n");
+            return;
+        }
+    }
+    load_spl(buffer, (table->page_count - 1) * NAND_PAGE_BYTES, last_checksum);
+}
