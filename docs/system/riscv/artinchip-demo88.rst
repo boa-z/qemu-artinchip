@@ -293,7 +293,21 @@ the following QMP events press and release the dashboard icon at pixel
 
 Allow the guest to service the press before sending the release. A second
 ``screendump`` shows the rendered dashboard. This interaction was tested
-using the stock NAND image after its first FAT remap.
+using both stock flash images. The NAND image was tested after its first
+FAT remap.
+
+Digital microphone capture
+--------------------------
+
+With a FAT SD card attached, boot the stock RT-Thread image using a
+PulseAudio monitor source selected with
+``-audio driver=pa,in.name=SOURCE,in.voices=2,timer-period=1000``.
+After the card mounts, run ``arecord dmic0 /sdcard/QDMIC.WAV``. The
+SDK driver enables the DMIC output shift and uses a 32-bit DMA read for
+each pair of 16-bit stereo samples. The NOR image was tested with
+distinct tones of 437 Hz and 1207 Hz on the host source. The 16 kHz
+recording preserved these frequencies in the left and right channels
+respectively.
 
 Support status
 --------------
