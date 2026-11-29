@@ -27,6 +27,7 @@
 #include "qemu/error-report.h"
 #include "qemu/audio.h"
 #include "qom/object.h"
+#include "system/system.h"
 
 #include "audio_int.h"
 
@@ -42,7 +43,17 @@ typedef struct WAVVoiceOut {
     FILE *f;
     RateCtl rate;
     int total_samples;
+    Notifier exit_notifier;
 } WAVVoiceOut;
+
+static void wav_finalize_file(WAVVoiceOut *wav);
+
+static void wav_notify_exit(Notifier *notifier, void *data)
+{
+    WAVVoiceOut *wav = container_of(notifier, WAVVoiceOut, exit_notifier);
+
+    wav_finalize_file(wav);
+}
 
 static size_t wav_write_out(HWVoiceOut *hw, void *buf, size_t len)
 {
@@ -129,19 +140,22 @@ static int wav_init_out(HWVoiceOut *hw, struct audsettings *as)
 
     if (fwrite (hdr, sizeof (hdr), 1, wav->f) != 1) {
         error_report("wav: failed to write header: %s", strerror(errno));
+        fclose(wav->f);
+        wav->f = NULL;
         return -1;
     }
 
+    wav->exit_notifier.notify = wav_notify_exit;
+    qemu_add_exit_notifier(&wav->exit_notifier);
     audio_rate_start(&wav->rate);
     return 0;
 }
 
-static void wav_fini_out (HWVoiceOut *hw)
+static void wav_finalize_file(WAVVoiceOut *wav)
 {
-    WAVVoiceOut *wav = (WAVVoiceOut *) hw;
     uint8_t rlen[4];
     uint8_t dlen[4];
-    uint32_t datalen = wav->total_samples * hw->info.bytes_per_frame;
+    uint32_t datalen = wav->total_samples * wav->hw.info.bytes_per_frame;
     uint32_t rifflen = datalen + 36;
 
     if (!wav->f) {
@@ -173,6 +187,14 @@ static void wav_fini_out (HWVoiceOut *hw)
         error_report("wav: fclose failed: %s", strerror(errno));
     }
     wav->f = NULL;
+}
+
+static void wav_fini_out(HWVoiceOut *hw)
+{
+    WAVVoiceOut *wav = (WAVVoiceOut *)hw;
+
+    qemu_remove_exit_notifier(&wav->exit_notifier);
+    wav_finalize_file(wav);
 }
 
 static void wav_enable_out(HWVoiceOut *hw, bool enable)

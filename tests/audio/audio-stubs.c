@@ -10,6 +10,7 @@
 #include "ui/dbus-module.h"
 #include "system/replay.h"
 #include "system/runstate.h"
+#include "system/system.h"
 
 int using_spice;
 int using_dbus_display;
@@ -66,4 +67,12 @@ void qemu_del_vm_change_state_handler(VMChangeStateEntry *e)
 bool runstate_is_running(void)
 {
     return true;
+}
+
+void qemu_add_exit_notifier(Notifier *notify)
+{
+}
+
+void qemu_remove_exit_notifier(Notifier *notify)
+{
 }
