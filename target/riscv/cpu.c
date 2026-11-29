@@ -3605,9 +3605,9 @@ static const TypeInfo riscv_cpu_type_infos[] = {
     ),
 
 #if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
-    DEFINE_RISCV_CPU(TYPE_RISCV_CPU_THEAD_E907FD, TYPE_RISCV_VENDOR_CPU,
+    DEFINE_RISCV_CPU(TYPE_RISCV_CPU_THEAD_E907F, TYPE_RISCV_VENDOR_CPU,
         .misa_mxl_max = MXL_RV32,
-        .misa_ext = RVI | RVM | RVA | RVF | RVD | RVC,
+        .misa_ext = RVI | RVM | RVA | RVF | RVC,
         .priv_spec = PRIV_VERSION_1_11_0,
         .cfg.max_satp_mode = VM_1_10_MBARE,
         .cfg.ext_zicsr = true,
@@ -3627,8 +3627,11 @@ static const TypeInfo riscv_cpu_type_infos[] = {
         .cfg.mvendorid = THEAD_VENDOR_ID,
         .cfg.marchid = 0x88140e00,
         .cfg.thead_isr = true,
-        .cfg.packed_094 = true,
         .custom_csrs = th_csr_list,
+    ),
+    DEFINE_RISCV_CPU(TYPE_RISCV_CPU_THEAD_E907FD, TYPE_RISCV_CPU_THEAD_E907F,
+        .misa_ext = RVD,
+        .cfg.packed_094 = true,
     ),
 #endif
 

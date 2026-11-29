@@ -3,6 +3,7 @@
 tests_riscv32_system_quick = [
   'migration',
   'opensbi',
+  'thead_e907fd',
 ]
 
 tests_riscv32_system_thorough = [
