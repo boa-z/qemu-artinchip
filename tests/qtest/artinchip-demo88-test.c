@@ -25,10 +25,15 @@
 #define QSPI_RXD 0x10400300
 #define QSPI_DONE (1U << 12)
 #define CLIC_QSPI0_IP (0x20801000 + 44 * 4)
+#define CLIC_USB_EHCI_IP (0x20801000 + 35 * 4)
 #define CLIC_USB_OHCI_IP (0x20801000 + 36 * 4)
 #define CMU_USBH0 0x18020420
 #define CMU_USB_PHY0 0x18020430
 #define USB_HOST0_BASE 0x10210000
+#define EHCI_USBSTS (USB_HOST0_BASE + 0x14)
+#define EHCI_USBINTR (USB_HOST0_BASE + 0x18)
+#define EHCI_CONFIGFLAG (USB_HOST0_BASE + 0x50)
+#define EHCI_PORT_CHANGE (1 << 2)
 #define USB_PHY_MODE (USB_HOST0_BASE + 0x800)
 #define OHCI_BASE (USB_HOST0_BASE + 0x400)
 #define OHCI_CONTROL (OHCI_BASE + 0x04)
@@ -132,6 +137,31 @@ static void test_nand_route(void)
     g_assert_cmphex(qtest_readb(qts, CLIC_QSPI0_IP), ==, 0);
     qtest_quit(qts);
     unlink(path);
+}
+
+static void test_usb_ehci_pending_irq(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-demo88-nor "
+                                 "-drive if=none,id=usb,format=raw,file=null-co:// "
+                                 "-device usb-storage,bus=usb-bus.0,port=1,drive=usb");
+
+    qtest_writel(qts, CMU_USBH0, 0x3000);
+    qtest_writel(qts, CMU_USB_PHY0, 0x2100);
+    qtest_writel(qts, EHCI_CONFIGFLAG, 1);
+    g_assert_cmphex(qtest_readl(qts, EHCI_USBSTS) & EHCI_PORT_CHANGE,
+                    ==, EHCI_PORT_CHANGE);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB_EHCI_IP), ==, 0);
+
+    qtest_writel(qts, EHCI_USBINTR, EHCI_PORT_CHANGE);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB_EHCI_IP), ==, 1);
+    qtest_writel(qts, EHCI_USBINTR, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB_EHCI_IP), ==, 0);
+
+    qtest_writel(qts, EHCI_USBINTR, EHCI_PORT_CHANGE);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB_EHCI_IP), ==, 1);
+    qtest_writel(qts, EHCI_USBSTS, EHCI_PORT_CHANGE);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB_EHCI_IP), ==, 0);
+    qtest_quit(qts);
 }
 
 static void test_usb_host(void)
@@ -432,6 +462,8 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/syscfg-and-sram", test_syscfg_and_sram);
     qtest_add_func("/artinchip-demo88/nand-route", test_nand_route);
     qtest_add_func("/artinchip-demo88/usb-host", test_usb_host);
+    qtest_add_func("/artinchip-demo88/usb-ehci-pending-irq",
+                   test_usb_ehci_pending_irq);
     qtest_add_func("/artinchip-demo88/graphics-pipeline",
                    test_graphics_pipeline);
     qtest_add_func("/artinchip-demo88/sdmc-routes", test_sdmc_routes);
