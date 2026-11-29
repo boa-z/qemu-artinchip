@@ -2954,6 +2954,8 @@ static void test_video_avc_decode(void)
     const unsigned pred_chroma = DDR_BASE + 0x4000;
     const unsigned ref_luma = DDR_BASE + 0x5000;
     const unsigned ref_chroma = DDR_BASE + 0x6000;
+    const unsigned ring_size = 512;
+    const unsigned ring_tail = 259;
     const uint8_t cavlc_skip[] = { 0x50 };
     const uint8_t cabac_skip[] = { 0xa6, 0x80 };
     const uint8_t cavlc_second_ref[] = { 0xde };
@@ -3019,6 +3021,30 @@ static void test_video_avc_decode(void)
             }
         }
     }
+
+    memset(predicted, 0x5a, sizeof(predicted));
+    qtest_memwrite(qts, dest, predicted, sizeof(luma));
+    qtest_memwrite(qts, chroma, predicted, sizeof(uv));
+    qtest_memwrite(qts, DDR_BASE + ring_size - ring_tail, slice, ring_tail);
+    qtest_memwrite(qts, DDR_BASE, slice + ring_tail, sizeof(slice) - ring_tail);
+    qtest_writel(qts, VE_BASE + 0x138, DDR_BASE + ring_size - 1);
+    qtest_writel(qts, VE_BASE + 0x13c, (ring_size - ring_tail) * 8 + 3);
+    qtest_writel(qts, VE_BASE + 0x124, 0x80004038);
+    qtest_writel(qts, VE_BASE + 0x130, 0x80000003);
+    g_assert_cmphex(qtest_readl(qts, VE_BASE + 0x128), ==, BIT(16));
+    g_assert_cmpuint(qtest_readl(qts, VE_BASE + 0x12c), ==, 1);
+    qtest_memread(qts, dest, predicted, sizeof(luma));
+    g_assert_cmpmem(luma, sizeof(luma), predicted, sizeof(luma));
+    qtest_memread(qts, chroma, predicted, sizeof(uv));
+    g_assert_cmpmem(uv, sizeof(uv), predicted, sizeof(uv));
+    qtest_writel(qts, VE_BASE + 0x128, BIT(16));
+
+    qtest_writel(qts, VE_BASE + 0x140, (ring_size + 1) * 8 - 3);
+    qtest_writel(qts, VE_BASE + 0x124, 0x80004038);
+    qtest_writel(qts, VE_BASE + 0x130, 0x80000003);
+    g_assert_cmphex(qtest_readl(qts, VE_BASE + 0x128), ==, BIT(18));
+    g_assert_cmpuint(qtest_readl(qts, VE_BASE + 0x12c), ==, 1);
+    qtest_writel(qts, VE_BASE + 0x128, BIT(18));
 
     qtest_writel(qts, VE_PIC, BIT(16) | 20);
     qtest_writel(qts, VE_PIC + 4, (16 << 16) | 16);
