@@ -1,3 +1,4 @@
+system_ss.add(when: 'CONFIG_ARTINCHIP_GPIO', if_true: files('artinchip_gpio.c'))
 system_ss.add(when: 'CONFIG_GPIO_IMX', if_true: files('imx_gpio.c'))
 system_ss.add(when: 'CONFIG_GPIO_KEY', if_true: files('gpio_key.c'))
 system_ss.add(when: 'CONFIG_GPIO_MPC8XXX', if_true: files('mpc8xxx.c'))
