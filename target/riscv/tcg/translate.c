@@ -1224,10 +1224,12 @@ static uint32_t opcode_at(DisasContextBase *dcbase, target_ulong pc)
 #include "insn_trans/trans_svinval.c.inc"
 #include "insn_trans/trans_rvbf16.c.inc"
 #include "decode-xthead.c.inc"
+#include "decode-packed094.c.inc"
 #include "decode-xmips.c.inc"
 #include "decode-xlrbr.c.inc"
 #include "decode-xsf.c.inc"
 #include "insn_trans/trans_xthead.c.inc"
+#include "insn_trans/trans_packed094.c.inc"
 #include "insn_trans/trans_xventanacondops.c.inc"
 #include "insn_trans/trans_xmips.c.inc"
 #include "insn_trans/trans_xlrbr.c.inc"
@@ -1246,10 +1248,16 @@ static uint32_t opcode_at(DisasContextBase *dcbase, target_ulong pc)
 /* The specification allows for longer insns, but not supported by qemu. */
 #define MAX_INSN_LEN  4
 
+static bool has_packed094_p(const RISCVCPUConfig *cfg)
+{
+    return cfg->packed_094;
+}
+
 const RISCVDecoder decoder_table[] = {
     { always_true_p, decode_insn32 },
     { has_xmips_p, decode_xmips},
     { has_xthead_p, decode_xthead},
+    { has_packed094_p, decode_packed094 },
     { has_XVentanaCondOps_p, decode_XVentanaCodeOps},
     { has_xlrbr_p, decode_xlrbr},
     { has_xsf_p, decode_xsf },

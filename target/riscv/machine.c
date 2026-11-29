@@ -165,6 +165,24 @@ static bool pointermasking_needed(void *opaque)
     return false;
 }
 
+static bool packed094_needed(void *opaque)
+{
+    RISCVCPU *cpu = opaque;
+
+    return cpu->cfg.packed_094 && !vector_needed(opaque);
+}
+
+static const VMStateDescription vmstate_packed094 = {
+    .name = "cpu/packed094",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = packed094_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT8(env.vxsat, RISCVCPU),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_pointermasking = {
     .name = "cpu/pointer_masking",
     .version_id = 2,
@@ -732,6 +750,7 @@ const VMStateDescription vmstate_riscv_cpu = {
         &vmstate_pmp,
         &vmstate_hyper,
         &vmstate_vector,
+        &vmstate_packed094,
         &vmstate_pointermasking,
         &vmstate_rv128,
 #ifdef CONFIG_KVM

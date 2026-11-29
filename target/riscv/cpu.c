@@ -1042,6 +1042,9 @@ static void riscv_cpu_reset_hold(Object *obj, ResetType type)
     env->thead_isa_disabled = false;
     env->thead_ucme_disabled = false;
     env->thead_mexstatus = 0;
+    if (cpu->cfg.packed_094) {
+        env->vxsat = 0;
+    }
 
     env->menvcfg = (cpu->cfg.ext_svpbmt ? MENVCFG_PBMTE : 0) |
                    (!cpu->cfg.ext_svade && cpu->cfg.ext_svadu ?
@@ -3624,6 +3627,7 @@ static const TypeInfo riscv_cpu_type_infos[] = {
         .cfg.mvendorid = THEAD_VENDOR_ID,
         .cfg.marchid = 0x88140e00,
         .cfg.thead_isr = true,
+        .cfg.packed_094 = true,
         .custom_csrs = th_csr_list,
     ),
 #endif
