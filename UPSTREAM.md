@@ -1,0 +1,70 @@
+# QEMU upstream integration for ArtInChip
+
+This inventory covers the November 2026 review of `feat/artinchip-d21x`
+against QEMU mainline `9751c62358073580cbf330a4df22077a7c6a407c`.
+Additional sources checked include the QEMU mailing-list archive on Patchew,
+Alistair Francis's RISC-V `riscv-to-apply.next` at `4ac269ea5c18`, and Peter
+Maydell's `staging` at `627634031092`. In-flight status is relative to this
+snapshot. A compatible implementation can be selected when a subsequent
+revision covers the register interface and passes the board regressions.
+
+## Imported community patches
+
+| Patch | Revision and source | Dependency and status |
+| --- | --- | --- |
+| `hw/char/dw8250: implement the UART status register` | Chao Liu, RK3588 v2 01/20, [original mail](https://patchew.org/QEMU/cover.1795893747.git.w-yf22@mails.tsinghua.edu.cn/e5b4867a457e5e2adaf17ea82781b13fce5d3489.1795893747.git.w-yf22@mails.tsinghua.edu.cn/) | Based on the mainline DW8250 model from `f543fa5d5818`. Imported as `88ef2d5139`. |
+| `hw/char/dw8250: expose the baudbase property` | Chao Liu, RK3588 v2 02/20, [original mail](https://patchew.org/QEMU/cover.1795893747.git.w-yf22@mails.tsinghua.edu.cn/369a0eac27aee26b517c022307594994f6ace13d.1795893747.git.w-yf22@mails.tsinghua.edu.cn/) | Applied after 01/20 as `91d0763759`. The ArtInChip board sets the input rate through this alias. |
+
+Both patches come from the [RK3588 v2 archive](https://patchew.org/QEMU/cover.1795893747.git.w-yf22@mails.tsinghua.edu.cn/).
+They retain the original authorship, sign-offs, and message IDs. They replace
+the fork's independent USR and `baudbase` changes. The downstream TFL/RFL
+increment follows separately because the Luban-Lite UART HAL reads RFL.
+
+## Model comparison
+
+| Area | Mainline or public reference | Integration decision |
+| --- | --- | --- |
+| UART | Mainline `hw/char/dw8250.c` is used by CV1800B and TT Atlantis. K230 uses `serial_mm_init()` with a separate placeholder for the extension area at the baseline. | Use DW8250 and RK3588 USR/`baudbase`. Retain the ArtInChip DMA wrapper and FIFO-level registers. |
+| DMA | Mainline K230 GSDMA has a different descriptor and handshake interface. Staging also contains Xilinx AXI DMA work for that controller's registers. | Keep the ArtInChip descriptor/FIFO model. K230 QTests serve as regression checks for the existing platform. |
+| SPI NAND | Mainline parallel NAND and `m25p80` SPI NOR have different transactions. K230 DWC SSI work addresses a separate controller. | Keep W25N01GV page-cache, OOB, and persistence behavior separate from the ArtInChip QSPI controller. No compatible replacement was identified in this review. |
+| USB | Mainline EHCI/OHCI are already used for host mode. Mainline Aspeed UDC uses the generic control and data callbacks. | Retain the ArtInChip UDC. Its EP0 state machine consumes individual USB tokens, so raw token dispatch is selected by the device class. |
+| GT911 | Mainline virtio multitouch implements a different guest transport. | Keep the I2C register and GPIO interrupt model, with the existing single-contact coverage. |
+| RISC-V CPU | Mainline has the T-Head vendor CSR framework. The [C906 mxstatus v2 discussion](https://patchew.org/QEMU/20240204054228.651-1-zhiwei._5Fliu@linux.alibaba.com/) covers related CSR work. | Retain the C906 MAEE and misaligned access behavior that is absent from the baseline. Keep E907FD and its instruction subset in the CPU layer. |
+| CLIC | Public CLIC v0.9 RFC work uses a different revision from Demo88 CLIC v0.8. The T-Head `xuantie-qemu-9.0` branch at `0258f62b9436` remains a behavior reference for E907. | Retain the machine-mode model and E907-specific interrupt entry and stack behavior. Reassess reuse when a community model covers the required revision. |
+| Video input | Public capture work found in the archive concerns host display output. | Retain the digital frame source interface, DVP guest DMA/IRQ model, and TP2825 I2C bridge. |
+
+## Shared code retained
+
+The ArtInChip UART wrapper sets the larger FIFO depth, programmable THRE
+threshold, transmit halt, and FIFO notification. Existing 16550 instances
+retain their default FIFO depth and exact-threshold character admission. Only
+the FIFO observer used by ArtInChip enables admission of an extra byte at the
+trigger, which allows the DMA handshake to progress. The D213 QTests exercise
+the UART DMA path.
+
+The USB token hook keeps existing USB devices on core control-transfer handling
+unless their class selects raw tokens. WAV recording header finalization and the
+digital video source interface stay in separate commits from the SoC and board
+wiring. Fork-specific code remains experimental and is subject to the code
+provenance requirements in `docs/devel/code-provenance.rst` for any upstream
+contribution.
+
+## Validation of the integration
+
+- Built `riscv32-softmmu` and `riscv64-softmmu` together. The selected QTest
+  and functional suites cover D213, Demo88, RISC-V CSR, E907FD, OpenSBI, K230
+  DDR and GSDMA, Milk-V Duo, and the machine-none configurations. The D213
+  UART DMA case checks USR with receive data pending and transmit FIFO states
+  from empty to full.
+- The SDK burner image generated from the Luban `d211_demo128_nand` build
+  booted on D213 through SPL, OpenSBI, U-Boot, and Linux 5.10.44. The console
+  reported a read/write UBIFS root.
+- The D21x Luban-Lite 1.3.3 burner image booted through tinySPL to MSH. The
+  shell listed `/rodata` and `/data` and reported running RT-Thread tasks.
+- The Demo88 production image imported to NAND booted the stock SPL, FIT,
+  and Luban-Lite. The guest read and wrote the SDMC1 FAT volume. A QMP
+  reset ran the functional ROM again and the written file was still present.
+
+The tests ran under emulation. See `docs/system/riscv/artinchip-d213.rst`
+and `docs/system/riscv/artinchip-demo88.rst` for media preparation and board
+limitations.
