@@ -353,7 +353,9 @@ Support status
        ``0x40000000``, based on the SDK linker map. The reset ROM
        window accepts a raw image via ``-bios``. PSRAM is ready at reset.
    * - UART0
-     - DW8250 at ``0x18710000``. Output is exercised by the functional test.
+     - ArtInChip DW8250 at ``0x18710000``. Output is exercised by the
+       functional test. QTest verifies DMA port 16 in both directions
+       using UART loopback, request selection and DMA completion via CLIC.
    * - CMU, SYSCFG, SID, GPIO and GTC
      - Shared models with a SYSCFG v1.1 register table for Demo88.
        GTC gating, reset and counting are tested. CMU PLL registers,
