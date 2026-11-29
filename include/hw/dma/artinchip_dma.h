@@ -1,0 +1,11 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#ifndef HW_DMA_ARTINCHIP_DMA_H
+#define HW_DMA_ARTINCHIP_DMA_H
+
+#define TYPE_ARTINCHIP_DMA "artinchip-dma"
+
+void artinchip_dma_set_port(DeviceState *dev, unsigned port,
+                           hwaddr rx_addr, hwaddr tx_addr);
+
+#endif
