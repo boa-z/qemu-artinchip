@@ -230,3 +230,6 @@ apple_gfx_iosfc_raise_irq(uint32_t vector) "vector=0x%x"
 # artinchip_ge.c
 artinchip_ge_render(uint32_t src, uint32_t dst, uint32_t out, uint32_t blend, uint32_t in_size, uint32_t out_size) "src=0x%x dst=0x%x out=0x%x blend=0x%x in_size=0x%x out_size=0x%x"
 artinchip_ge_finish(bool queued, bool success) "queued=%d success=%d"
+
+# artinchip_ve.c
+artinchip_ve_avc_finish(unsigned macroblocks, unsigned slot, uint32_t layout, uint32_t size, uint32_t luma, uint32_t chroma) "macroblocks=%u slot=%u layout=0x%x size=0x%x luma=0x%x chroma=0x%x"
