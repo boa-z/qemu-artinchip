@@ -1,6 +1,10 @@
 config I2C
     bool
 
+config ARTINCHIP_I2C
+    bool
+    select I2C
+
 config AW86233
     bool
     select I2C
