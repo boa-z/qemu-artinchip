@@ -1,0 +1,412 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "qemu/bitops.h"
+#include "qemu/units.h"
+#include "libqtest.h"
+
+#define CMU_GTC 0x1802090c
+#define CMU_SYSCFG 0x18020800
+#define SYSCFG_USB_REXT 0x18000048
+#define SRAM_LAST_WORD 0x3013fffc
+#define WRI_FLAGS 0x1900f000
+#define WDT_CONTROL 0x19000000
+#define WDT_RESET_THRESHOLD 0x19000048
+#define GTC_CONTROL 0x19050000
+#define GTC_COUNT_LO 0x19050008
+#define CMU_QSPI0 0x18020460
+#define QSPI_CFG 0x10400004
+#define QSPI_TCFG 0x10400008
+#define QSPI_ICR 0x10400010
+#define QSPI_ISTS 0x10400014
+#define QSPI_TBC 0x10400030
+#define QSPI_TWC 0x10400034
+#define QSPI_TXD 0x10400200
+#define QSPI_RXD 0x10400300
+#define QSPI_DONE (1U << 12)
+#define CLIC_QSPI0_IP (0x20801000 + 44 * 4)
+#define CLIC_USB_OHCI_IP (0x20801000 + 36 * 4)
+#define CMU_USBH0 0x18020420
+#define CMU_USB_PHY0 0x18020430
+#define USB_HOST0_BASE 0x10210000
+#define USB_PHY_MODE (USB_HOST0_BASE + 0x800)
+#define OHCI_BASE (USB_HOST0_BASE + 0x400)
+#define OHCI_CONTROL (OHCI_BASE + 0x04)
+#define OHCI_INT_STATUS (OHCI_BASE + 0x0c)
+#define OHCI_INT_ENABLE (OHCI_BASE + 0x10)
+#define OHCI_HCCA (OHCI_BASE + 0x18)
+#define OHCI_INT_SOF (1U << 2)
+#define OHCI_INT_MASTER (1U << 31)
+#define CMU_DE 0x180208c0
+#define CMU_GE 0x180208c4
+#define CMU_LVDS 0x18020884
+#define DE_BASE 0x18a00000
+#define GE_BASE 0x18b00000
+#define LVDS_BASE 0x18810000
+#define PSRAM_BASE 0x40000000
+#define CLIC_DE_IP (0x20801000 + 59 * 4)
+#define CLIC_GE_IP (0x20801000 + 60 * 4)
+#define CMU_SDMC0 0x18020470
+#define SDMC0_BASE 0x10440000
+#define CLIC_SDMC0_IP (0x20801000 + 46 * 4)
+#define SDMC_CMD 0x00c
+#define SDMC_CONTROL 0x030
+#define SDMC_CLOCK 0x034
+#define SDMC_INT_ENABLE 0x03c
+#define SDMC_INT_RAW 0x044
+#define CMU_VE 0x180208c8
+#define VE_BASE 0x18c00000
+#define VE_JPEG_START (VE_BASE + 0x200)
+#define VE_JPEG_STATUS (VE_BASE + 0x204)
+#define VE_JPEG_IRQ_MASK (VE_BASE + 0x208)
+#define VE_JPEG_CONTROL (VE_BASE + 0x218)
+#define VE_JPEG_ERROR (1U << 1)
+#define CLIC_VE_IP (0x20801000 + 61 * 4)
+#define GPIOA_BASE 0x18700000
+#define CLIC_GPIOA_IP (0x20801000 + 68 * 4)
+#define I2C2_BASE 0x19222000
+#define I2C_DATA (I2C2_BASE + 0x10)
+#define I2C_READ BIT(8)
+#define I2C_STOP BIT(9)
+#define I2C_RESTART BIT(10)
+#define NAND_IMAGE_SIZE ((2048 + 64) * (128 * MiB / 2048))
+
+static void test_gtc_gate(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+
+    qtest_writel(qts, CMU_GTC, 0x3100);
+    qtest_writel(qts, GTC_CONTROL, 1);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmpuint(qtest_readl(qts, GTC_COUNT_LO), ==, 4000);
+    qtest_writel(qts, CMU_GTC, 0x2000);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmpuint(qtest_readl(qts, GTC_COUNT_LO), ==, 4000);
+    qtest_writel(qts, CMU_GTC, 0);
+    g_assert_cmpuint(qtest_readl(qts, GTC_COUNT_LO), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_syscfg_and_sram(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+
+    qtest_writel(qts, SRAM_LAST_WORD, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, SRAM_LAST_WORD), ==, 0x12345678);
+    qtest_writel(qts, CMU_SYSCFG, 0x3000);
+    qtest_writel(qts, SYSCFG_USB_REXT, 0xffffffff);
+    g_assert_cmphex(qtest_readl(qts, SYSCFG_USB_REXT), ==, 0x1ff);
+    qtest_writel(qts, CMU_SYSCFG, 0x1000);
+    qtest_writel(qts, CMU_SYSCFG, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, SYSCFG_USB_REXT), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_nand_route(void)
+{
+    g_autofree char *path = NULL;
+    int fd = g_file_open_tmp("qemu-demo88-nand-XXXXXX", &path, NULL);
+    QTestState *qts;
+
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(ftruncate(fd, NAND_IMAGE_SIZE), ==, 0);
+    close(fd);
+    qts = qtest_initf("-M artinchip-demo88-nand "
+                      "-drive if=none,format=raw,id=nand,file=%s "
+                      "-device w25n01gv,bus=qspi0,drive=nand", path);
+    qtest_writel(qts, CMU_QSPI0, 0x3100);
+    qtest_writel(qts, QSPI_CFG, 0x83);
+    qtest_writel(qts, QSPI_ICR, QSPI_DONE);
+    qtest_writel(qts, QSPI_TBC, 5);
+    qtest_writel(qts, QSPI_TWC, 2);
+    qtest_writel(qts, QSPI_TCFG, 0x80000104);
+    qtest_writew(qts, QSPI_TXD, 0x009f);
+    g_assert_cmphex(qtest_readw(qts, QSPI_RXD), ==, 0xaaef);
+    g_assert_cmphex(qtest_readb(qts, QSPI_RXD), ==, 0x21);
+    g_assert_cmphex(qtest_readb(qts, CLIC_QSPI0_IP), ==, 1);
+    qtest_writel(qts, QSPI_ISTS, QSPI_DONE);
+    g_assert_cmphex(qtest_readb(qts, CLIC_QSPI0_IP), ==, 0);
+    qtest_quit(qts);
+    unlink(path);
+}
+
+static void test_usb_host(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+
+    g_assert_cmphex(qtest_readb(qts, USB_HOST0_BASE), ==, 0);
+    qtest_writel(qts, CMU_USBH0, 0x3000);
+    qtest_writel(qts, CMU_USB_PHY0, 0x2100);
+    g_assert_cmphex(qtest_readb(qts, USB_HOST0_BASE), ==, 0x10);
+    g_assert_cmphex(qtest_readl(qts, OHCI_BASE), ==, 0x10);
+
+    qtest_writel(qts, USB_PHY_MODE, 0xe01);
+    g_assert_cmphex(qtest_readl(qts, USB_PHY_MODE), ==, 0xe01);
+    qtest_writel(qts, CMU_USB_PHY0, 0x100);
+    qtest_writel(qts, CMU_USB_PHY0, 0x2100);
+    g_assert_cmphex(qtest_readl(qts, USB_PHY_MODE), ==, 0);
+
+    qtest_writel(qts, OHCI_HCCA, 0x30040000);
+    qtest_writel(qts, OHCI_INT_ENABLE, OHCI_INT_MASTER | OHCI_INT_SOF);
+    qtest_writel(qts, OHCI_CONTROL, 0x80);
+    qtest_clock_step(qts, 1100000);
+    g_assert_cmphex(qtest_readl(qts, OHCI_INT_STATUS) & OHCI_INT_SOF,
+                    ==, OHCI_INT_SOF);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB_OHCI_IP), ==, 1);
+    qtest_writel(qts, OHCI_INT_STATUS, OHCI_INT_SOF);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB_OHCI_IP), ==, 0);
+
+    qtest_writel(qts, CMU_USBH0, 0x1000);
+    g_assert_cmphex(qtest_readl(qts, OHCI_BASE), ==, 0);
+    qtest_writel(qts, CMU_USBH0, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, OHCI_HCCA), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_graphics_pipeline(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+    uint32_t size = (1 << 16) | 2;
+
+    qtest_writel(qts, CMU_GE, 0x3100);
+    qtest_writel(qts, GE_BASE, 1);
+    qtest_writel(qts, GE_BASE + 0x010, 5);
+    qtest_writel(qts, GE_BASE + 0x01c, 0xffff0000);
+    qtest_writel(qts, GE_BASE + 0x100, 14 << 8);
+    qtest_writel(qts, GE_BASE + 0x104, size);
+    qtest_writel(qts, GE_BASE + 0x108, 4);
+    qtest_writel(qts, GE_BASE + 0x110, PSRAM_BASE);
+    qtest_writel(qts, GE_BASE + 0x008, 5);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, PSRAM_BASE), ==, 0xf800f800);
+    g_assert_cmphex(qtest_readb(qts, CLIC_GE_IP), ==, 1);
+    qtest_writel(qts, GE_BASE + 0x004, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_GE_IP), ==, 0);
+
+    qtest_writel(qts, CMU_DE, 0x3100);
+    qtest_writel(qts, CMU_LVDS, 0x3100);
+    qtest_writel(qts, LVDS_BASE, 1);
+    qtest_writel(qts, DE_BASE + 0x0a0, (14 << 8) | 1);
+    qtest_writel(qts, DE_BASE + 0x0a4, size);
+    qtest_writel(qts, DE_BASE + 0x0b0, 1);
+    qtest_writel(qts, DE_BASE + 0x0c0, size);
+    qtest_writel(qts, DE_BASE + 0x0c8, 4);
+    qtest_writel(qts, DE_BASE + 0x0cc, PSRAM_BASE);
+    qtest_writel(qts, DE_BASE + 0x104, size);
+    qtest_writel(qts, DE_BASE + 0x008, 1);
+    qtest_writel(qts, DE_BASE + 0x1e0, size);
+    qtest_writel(qts, DE_BASE + 0x1d4, 1);
+    qtest_writel(qts, DE_BASE + 0x1d0, 1);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE_BASE + 0x1d8), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_DE_IP), ==, 1);
+    qtest_writel(qts, DE_BASE + 0x1d8, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_DE_IP), ==, 0);
+
+#ifdef CONFIG_PIXMAN
+    static const char header[] = "P6\n2 1\n255\n";
+    static const uint8_t red_pixels[] = { 255, 0, 0, 255, 0, 0 };
+    g_autofree char *filename = NULL;
+    g_autofree char *image = NULL;
+    size_t len;
+    int fd = g_file_open_tmp("demo88-display-XXXXXX", &filename, NULL);
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    qtest_qmp_assert_success(qts, "{'execute':'screendump',"
+                            "'arguments': {'filename': %s}}", filename);
+    g_assert_true(g_file_get_contents(filename, &image, &len, NULL));
+    g_assert_cmpint(unlink(filename), ==, 0);
+    g_assert_cmpuint(len, >=, sizeof(header) - 1 + sizeof(red_pixels));
+    g_assert_cmpmem(image, sizeof(header) - 1, header, sizeof(header) - 1);
+    g_assert_cmpmem(image + sizeof(header) - 1, sizeof(red_pixels),
+                    red_pixels, sizeof(red_pixels));
+#endif
+
+    qtest_quit(qts);
+}
+
+static void test_sdmc_routes(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+
+    for (unsigned index = 0; index < 2; index++) {
+        uint32_t cmu = CMU_SDMC0 + index * 4;
+        uint32_t base = SDMC0_BASE + index * 0x10000;
+        uint32_t ip = CLIC_SDMC0_IP + index * 4;
+
+        qtest_writel(qts, cmu, 0x3100);
+        qtest_writel(qts, base + SDMC_CONTROL, 0x17);
+        g_assert_cmphex(qtest_readl(qts, base + SDMC_CONTROL), ==, 0x10);
+        qtest_writel(qts, base + SDMC_CLOCK, 1);
+        qtest_writel(qts, base + SDMC_INT_ENABLE, 0x100);
+        qtest_writel(qts, base + SDMC_CMD, 0x80000048);
+        g_assert_cmphex(qtest_readl(qts, base + SDMC_INT_RAW), ==, 0x104);
+        g_assert_cmphex(qtest_readb(qts, ip), ==, 1);
+        qtest_writel(qts, base + SDMC_INT_RAW, 0x104);
+        g_assert_cmphex(qtest_readb(qts, ip), ==, 0);
+
+        qtest_writel(qts, cmu, 0x1100);
+        qtest_writel(qts, cmu, 0x3100);
+        g_assert_cmphex(qtest_readl(qts, base + SDMC_CONTROL), ==, 0);
+    }
+    qtest_quit(qts);
+}
+
+static void test_ve_v30(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+
+    qtest_writel(qts, CMU_VE, 0x3100);
+    qtest_writel(qts, VE_BASE, 1);
+    qtest_writel(qts, VE_BASE + 0x008, 1);
+    qtest_writel(qts, VE_BASE + 0x00c, 1);
+    qtest_writel(qts, VE_BASE + 0x014, 1);
+    qtest_writel(qts, VE_JPEG_CONTROL, 0x60);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_CONTROL), ==, 0x20);
+    g_assert_cmphex(qtest_readl(qts, VE_BASE + 0x2010), ==, 0);
+    qtest_writel(qts, VE_JPEG_START, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, VE_JPEG_ERROR);
+    g_assert_cmphex(qtest_readb(qts, CLIC_VE_IP), ==, 0);
+    qtest_writel(qts, VE_JPEG_IRQ_MASK, VE_JPEG_ERROR);
+    g_assert_cmphex(qtest_readb(qts, CLIC_VE_IP), ==, 1);
+    qtest_writel(qts, VE_JPEG_STATUS, VE_JPEG_ERROR);
+    g_assert_cmphex(qtest_readb(qts, CLIC_VE_IP), ==, 0);
+    qtest_writel(qts, CMU_VE, 0x1100);
+    qtest_writel(qts, CMU_VE, 0x3100);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_CONTROL), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_ve_jpeg_rgb(void)
+{
+    const uint32_t output = PSRAM_BASE + 0x1000;
+    const unsigned stride = 48;
+    const uint8_t scan[] = { 0x0f, 0xff, 0xd9 };
+    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+
+    qtest_memwrite(qts, PSRAM_BASE, scan, sizeof(scan));
+    qtest_memset(qts, output, 0x5a, 8 * stride);
+    qtest_writel(qts, CMU_VE, 0x3100);
+    qtest_writel(qts, VE_BASE, 1);
+    qtest_writel(qts, VE_BASE + 0x008, 1);
+    qtest_writel(qts, VE_BASE + 0x00c, 1);
+    qtest_writel(qts, VE_BASE + 0x014, 1);
+    qtest_writel(qts, VE_BASE + 0x600, (4 << 17) | stride);
+    qtest_writel(qts, VE_BASE + 0x604, (8 << 16) | 8);
+    qtest_writel(qts, VE_BASE + 0x608, output);
+    qtest_writel(qts, VE_BASE + 0x214, (8 << 16) | 8);
+    qtest_writel(qts, VE_JPEG_CONTROL, 0x20);
+    qtest_writel(qts, VE_BASE + 0x21c, 0x11500);
+    qtest_writel(qts, VE_BASE + 0x224, 3);
+    for (unsigned index = 0; index < 64; index++) {
+        qtest_writel(qts, VE_BASE + 0x22c, 1);
+    }
+    for (unsigned bank = 0; bank < 3; bank++) {
+        qtest_writel(qts, VE_BASE + 0x230, (bank << 10) | 3);
+        for (unsigned table = 0; table <= 2; table += 2) {
+            qtest_writel(qts, VE_BASE + 0x234, (bank << 10) | (table * 16));
+            for (unsigned length = 0; length < 16; length++) {
+                unsigned value = bank == 2 ? (length > 1) :
+                                 (length > 1 || (bank && !length) ? 0xffff : 0);
+
+                qtest_writel(qts, VE_BASE + 0x238, value);
+            }
+        }
+    }
+    qtest_writel(qts, VE_BASE + 0x254, 0x7f05);
+    qtest_writel(qts, VE_BASE + 0x384, 1);
+    qtest_writel(qts, VE_BASE + 0x39c, PSRAM_BASE);
+    qtest_writel(qts, VE_JPEG_IRQ_MASK, 3);
+    qtest_writel(qts, VE_JPEG_START, 1);
+    qtest_clock_step(qts, 10000);
+#ifdef CONFIG_ARTINCHIP_VE_JPEG
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, 1);
+    for (unsigned row = 0; row < 8; row++) {
+        for (unsigned col = 0; col < stride / 4; col++) {
+            uint32_t pixel = qtest_readl(qts, output + row * stride + col * 4);
+
+            g_assert_cmphex(pixel, ==, col < 8 ? 0x8080807f : 0x5a5a5a5a);
+        }
+    }
+#else
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, VE_JPEG_ERROR);
+#endif
+    g_assert_cmphex(qtest_readb(qts, CLIC_VE_IP), ==, 1);
+    qtest_writel(qts, VE_JPEG_STATUS, 3);
+    g_assert_cmphex(qtest_readb(qts, CLIC_VE_IP), ==, 0);
+    qtest_writel(qts, VE_BASE + 0x600, (4 << 17) | 28);
+    qtest_writel(qts, VE_JPEG_START, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, VE_JPEG_ERROR);
+    qtest_quit(qts);
+}
+
+static void test_gt911_route(void)
+{
+    static const uint8_t id[] = { '9', '1', '1', 0 };
+    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+
+    qtest_writel(qts, I2C2_BASE, 0x53);
+    qtest_writel(qts, I2C2_BASE + 4, 0x5d);
+    qtest_writel(qts, I2C2_BASE + 0x48, 1);
+    qtest_writel(qts, I2C_DATA, 0x81);
+    qtest_writel(qts, I2C_DATA, 0x40);
+    for (unsigned index = 0; index < ARRAY_SIZE(id); index++) {
+        qtest_writel(qts, I2C_DATA, I2C_READ |
+                     (index == 0 ? I2C_RESTART : 0) |
+                     (index == ARRAY_SIZE(id) - 1 ? I2C_STOP : 0));
+        g_assert_cmphex(qtest_readb(qts, I2C_DATA), ==, id[index]);
+    }
+    qtest_writel(qts, GPIOA_BASE + 0x80 + 11 * 4, 0x10001);
+    qtest_writel(qts, GPIOA_BASE + 8, BIT(11));
+    qtest_qmp_assert_success(qts,
+        "{'execute':'input-send-event','arguments':{'events':["
+        "{'type':'abs','data':{'axis':'x','value':8192}},"
+        "{'type':'abs','data':{'axis':'y','value':16384}},"
+        "{'type':'btn','data':{'button':'left','down':true}}]}}");
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 0x0c), ==, BIT(11));
+    g_assert_cmphex(qtest_readb(qts, CLIC_GPIOA_IP), ==, 1);
+
+    qtest_writel(qts, I2C_DATA, 0x81);
+    qtest_writel(qts, I2C_DATA, 0x4e);
+    qtest_writel(qts, I2C_DATA, I2C_READ | I2C_RESTART | I2C_STOP);
+    g_assert_cmphex(qtest_readb(qts, I2C_DATA), ==, 0x81);
+    qtest_quit(qts);
+}
+
+static void test_warm_reset_flags(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+
+    g_assert_cmphex(qtest_readl(qts, WRI_FLAGS), ==, 1);
+    qtest_writel(qts, WRI_FLAGS, 1);
+    g_assert_cmphex(qtest_readl(qts, WRI_FLAGS), ==, 0);
+    qtest_writel(qts, WDT_RESET_THRESHOLD, 7);
+    qtest_writel(qts, WDT_CONTROL, 1);
+    qtest_clock_step(qts, 8 * 31250);
+    qtest_qmp_eventwait(qts, "WATCHDOG");
+    qtest_qmp_eventwait(qts, "RESET");
+    g_assert_cmphex(qtest_readl(qts, WRI_FLAGS), ==, 1U << 10);
+    qtest_writel(qts, WRI_FLAGS, 1U << 10);
+    g_assert_cmphex(qtest_readl(qts, WRI_FLAGS), ==, 0);
+    qtest_quit(qts);
+}
+
+int main(int argc, char **argv)
+{
+    g_test_init(&argc, &argv, NULL);
+    qtest_add_func("/artinchip-demo88/gtc-gate", test_gtc_gate);
+    qtest_add_func("/artinchip-demo88/syscfg-and-sram", test_syscfg_and_sram);
+    qtest_add_func("/artinchip-demo88/nand-route", test_nand_route);
+    qtest_add_func("/artinchip-demo88/usb-host", test_usb_host);
+    qtest_add_func("/artinchip-demo88/graphics-pipeline",
+                   test_graphics_pipeline);
+    qtest_add_func("/artinchip-demo88/sdmc-routes", test_sdmc_routes);
+    qtest_add_func("/artinchip-demo88/ve-v30", test_ve_v30);
+    qtest_add_func("/artinchip-demo88/ve-jpeg-rgb", test_ve_jpeg_rgb);
+    qtest_add_func("/artinchip-demo88/gt911-route", test_gt911_route);
+    qtest_add_func("/artinchip-demo88/warm-reset-flags", test_warm_reset_flags);
+    return g_test_run();
+}
