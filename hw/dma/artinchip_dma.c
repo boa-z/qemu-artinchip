@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "qemu/osdep.h"
+#include "qapi/error.h"
 #include "qemu/log.h"
 #include "qemu/rcu.h"
 #include "qemu/timer.h"
@@ -55,6 +56,11 @@
 #define DMA_V30_LINK_END 0xfffffffc
 #define DMA_V30_ADDR_ERR BIT(4)
 #define DMA_V30_MEMORY   2
+#define DMA_V32_CH_COUNT 12
+#define DMA_V32_CH_END \
+    (DMA_CH_BASE + DMA_V32_CH_COUNT * DMA_V30_CH_STRIDE - 1)
+#define DMA_IRQ_GROUP_SIZE 4
+#define DMA_V32_IRQ_MASK 0x3f3f3f3f
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipDMAState, ARTINCHIP_DMA)
 
@@ -90,12 +96,13 @@ struct ArtInChipDMAState {
     qemu_irq irq;
     bool servicing;
     bool v30;
-    uint32_t irq_enable;
-    uint32_t irq_status;
-    uint32_t irq_enable_high;
-    uint32_t irq_status_high;
+    bool axi_enabled;
+    uint8_t v32_channels;
+    uint32_t irq_enable[3];
+    uint32_t irq_status[3];
     uint32_t link_id;
-    ArtInChipDMAChannel channels[DMA_CH_COUNT];
+    uint8_t task_address_high[DMA_V32_CH_COUNT];
+    ArtInChipDMAChannel channels[DMA_V32_CH_COUNT];
     ArtInChipDMAPort ports[DMA_PORT_COUNT];
 };
 
@@ -112,8 +119,17 @@ void artinchip_dma_set_port(DeviceState *dev, unsigned port,
 
 static void artinchip_dma_update_irq(ArtInChipDMAState *s)
 {
-    qemu_set_irq(s->irq, (s->irq_enable & s->irq_status) ||
-                 (s->irq_enable_high & s->irq_status_high));
+    uint32_t pending = 0;
+
+    for (unsigned group = 0; group < ARRAY_SIZE(s->irq_enable); group++) {
+        pending |= s->irq_enable[group] & s->irq_status[group];
+    }
+    qemu_set_irq(s->irq, pending != 0);
+}
+
+static unsigned artinchip_dma_channel_count(ArtInChipDMAState *s)
+{
+    return s->v32_channels ? s->v32_channels : DMA_CH_COUNT;
 }
 
 static bool artinchip_dma_ram(uint32_t address, size_t size, bool write)
@@ -184,8 +200,9 @@ static unsigned artinchip_dma_load(ArtInChipDMAState *s,
 {
     uint32_t descriptor[8];
     size_t size = (s->v30 ? 8 : 6) * sizeof(descriptor[0]);
+    uint8_t address_high = s->task_address_high[ch - s->channels];
 
-    if ((ch->task & 3) || ch->task > UINT32_MAX - (size - 1) ||
+    if (address_high || (ch->task & 3) || ch->task > UINT32_MAX - (size - 1) ||
         !artinchip_dma_ram(ch->task, size, false) ||
         dma_memory_read(&address_space_memory, ch->task, descriptor,
                         size, MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
@@ -207,7 +224,9 @@ static unsigned artinchip_dma_load(ArtInChipDMAState *s,
         if (le32_to_cpu(descriptor[0]) != s->link_id) {
             return DMA_IRQ_ERROR;
         }
-        if ((cfg2 & 0xffff) ||
+        if ((s->v32_channels && ((cfg & (BIT(6) | BIT(22))) ||
+             (next != DMA_V30_LINK_END && extract32(cfg2, 16, 8)))) ||
+            (cfg2 & 0xffff) ||
             (next != DMA_V30_LINK_END &&
              extract32(cfg2, 16, 8) != 0 && extract32(cfg2, 16, 8) != 0xff) ||
             src_type == 3 || src_type > 4 || dst_type == 3 || dst_type > 4 ||
@@ -341,8 +360,9 @@ static bool artinchip_dma_runnable(ArtInChipDMAState *s,
 
 static void artinchip_dma_schedule(ArtInChipDMAState *s)
 {
-    if (clock_is_enabled(s->clock)) {
-        for (unsigned index = 0; index < DMA_CH_COUNT; index++) {
+    if (s->v32_channels ? s->axi_enabled : clock_is_enabled(s->clock)) {
+        for (unsigned index = 0; index < artinchip_dma_channel_count(s);
+             index++) {
             ArtInChipDMAChannel *ch = &s->channels[index];
 
             if (artinchip_dma_runnable(s, ch)) {
@@ -363,17 +383,23 @@ static void artinchip_dma_tick(void *opaque)
     ArtInChipDMAState *s = opaque;
 
     s->servicing = true;
-    for (unsigned index = 0; index < DMA_CH_COUNT; index++) {
+    for (unsigned index = 0; index < artinchip_dma_channel_count(s); index++) {
         ArtInChipDMAChannel *ch = &s->channels[index];
 
         if (artinchip_dma_runnable(s, ch)) {
             uint32_t descriptor = ch->left ? ch->current : ch->task;
             unsigned event = artinchip_dma_step(s, ch);
 
-            if (s->v30 && index >= 4) {
-                s->irq_status_high |= (uint32_t)event << ((index - 4) * 8);
+            unsigned group = s->v30 ? index / DMA_IRQ_GROUP_SIZE : 0;
+            unsigned shift = s->v30 ? (index % DMA_IRQ_GROUP_SIZE) * 8 :
+                             index * 4;
+
+            if (s->v32_channels && event == DMA_V30_ADDR_ERR) {
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "artinchip-dma: unsupported v3.2 transfer "
+                              "on channel %u\n", index);
             } else {
-                s->irq_status |= (uint32_t)event << (index * (s->v30 ? 8 : 4));
+                s->irq_status[group] |= (uint32_t)event << shift;
             }
             if (event & DMA_IRQ_TASK) {
                 trace_artinchip_dma_task_done(index, descriptor, ch->config,
@@ -393,7 +419,7 @@ static unsigned artinchip_dma_active(ArtInChipDMAState *s)
 {
     unsigned active = 0;
 
-    for (unsigned index = 0; index < DMA_CH_COUNT; index++) {
+    for (unsigned index = 0; index < artinchip_dma_channel_count(s); index++) {
         active |= s->channels[index].enabled << index;
     }
     return active;
@@ -401,25 +427,42 @@ static unsigned artinchip_dma_active(ArtInChipDMAState *s)
 
 static uint64_t artinchip_dma_v30_read(ArtInChipDMAState *s, hwaddr offset)
 {
-    switch (offset) {
-    case 0x00: return s->irq_enable;
-    case 0x04: return s->irq_enable_high;
-    case 0x20:
-    case 0x24: return 0;
-    case 0x40: return s->irq_status;
-    case 0x44: return s->irq_status_high;
-    case 0x88: return s->link_id;
-    case 0xa0: return artinchip_dma_active(s);
-    case DMA_CH_BASE ... DMA_CH_BASE + DMA_CH_COUNT * DMA_V30_CH_STRIDE - 1: {
-        unsigned relative = offset - DMA_CH_BASE;
-        ArtInChipDMAChannel *ch = &s->channels[relative / DMA_V30_CH_STRIDE];
+    unsigned groups = artinchip_dma_channel_count(s) / DMA_IRQ_GROUP_SIZE;
 
+    switch (offset) {
+    case 0x00 ... 0x0c:
+        return offset / 4 < groups ? s->irq_enable[offset / 4] : 0;
+    case 0x20 ... 0x2c:
+        return 0;
+    case 0x40 ... 0x4c:
+        return (offset - 0x40) / 4 < groups ?
+               s->irq_status[(offset - 0x40) / 4] : 0;
+    case 0x88: return s->link_id;
+    case 0x90:
+        if (s->v32_channels) {
+            return 0x100;
+        }
+        break;
+    case 0xa0: return artinchip_dma_active(s);
+    case 0xfc:
+        if (s->v32_channels) {
+            return 0x302;
+        }
+        break;
+    case DMA_CH_BASE ... DMA_V32_CH_END: {
+        unsigned relative = offset - DMA_CH_BASE;
+        unsigned index = relative / DMA_V30_CH_STRIDE;
+        ArtInChipDMAChannel *ch = &s->channels[index];
+
+        if (index >= artinchip_dma_channel_count(s)) {
+            break;
+        }
         switch (relative % DMA_V30_CH_STRIDE) {
         case 0x00: return ch->enabled;
         case 0x04:
             return (ch->paused ? BIT(1) : 0) | (ch->left ? BIT(3) : 0);
         case 0x08: return ch->task;
-        case 0x0c: return 0;
+        case 0x0c: return s->task_address_high[index];
         case 0x1c: return ch->left;
         case 0x20: return s->link_id;
         case 0x2c: return ch->src;
@@ -438,32 +481,40 @@ static uint64_t artinchip_dma_v30_read(ArtInChipDMAState *s, hwaddr offset)
 static void artinchip_dma_v30_write(ArtInChipDMAState *s, hwaddr offset,
                                     uint32_t value)
 {
+    unsigned groups = artinchip_dma_channel_count(s) / DMA_IRQ_GROUP_SIZE;
+    unsigned group = (offset & 0xf) / 4;
+
     switch (offset) {
-    case 0x00:
-        s->irq_enable = value;
+    case 0x00 ... 0x0c:
+        if (group < groups) {
+            if (s->v32_channels) {
+                s->irq_enable[group] |= value & DMA_V32_IRQ_MASK;
+            } else {
+                s->irq_enable[group] = value;
+            }
+        }
         break;
-    case 0x04:
-        s->irq_enable_high = value;
+    case 0x20 ... 0x2c:
+        if (group < groups) {
+            s->irq_enable[group] &= ~value;
+        }
         break;
-    case 0x20:
-        s->irq_enable &= ~value;
-        break;
-    case 0x24:
-        s->irq_enable_high &= ~value;
-        break;
-    case 0x40:
-        s->irq_status &= ~value;
-        break;
-    case 0x44:
-        s->irq_status_high &= ~value;
+    case 0x40 ... 0x4c:
+        if (group < groups) {
+            s->irq_status[group] &= ~value;
+        }
         break;
     case 0x88:
         s->link_id = value;
         return;
-    case DMA_CH_BASE ... DMA_CH_BASE + DMA_CH_COUNT * DMA_V30_CH_STRIDE - 1: {
+    case DMA_CH_BASE ... DMA_V32_CH_END: {
         unsigned relative = offset - DMA_CH_BASE;
-        ArtInChipDMAChannel *ch = &s->channels[relative / DMA_V30_CH_STRIDE];
+        unsigned index = relative / DMA_V30_CH_STRIDE;
+        ArtInChipDMAChannel *ch = &s->channels[index];
 
+        if (index >= artinchip_dma_channel_count(s)) {
+            goto unimplemented;
+        }
         switch (relative % DMA_V30_CH_STRIDE) {
         case 0x00:
             if (!ch->enabled && (value & 1)) {
@@ -483,6 +534,12 @@ static void artinchip_dma_v30_write(ArtInChipDMAState *s, hwaddr offset,
         case 0x08:
             ch->task = value;
             return;
+        case 0x0c:
+            if (s->v32_channels) {
+                s->task_address_high[index] = value & 0xff;
+                return;
+            }
+            goto unimplemented;
         }
         goto unimplemented;
     }
@@ -507,9 +564,9 @@ static uint64_t artinchip_dma_read(void *opaque, hwaddr offset, unsigned size)
     }
     switch (offset) {
     case DMA_IRQ_EN:
-        return s->irq_enable;
+        return s->irq_enable[0];
     case DMA_IRQ_STATUS:
-        return s->irq_status;
+        return s->irq_status[0];
     case DMA_ACTIVE:
         return artinchip_dma_active(s);
     case DMA_CH_BASE ... DMA_CH_BASE + DMA_CH_COUNT * DMA_CH_STRIDE - 1: {
@@ -552,11 +609,11 @@ static void artinchip_dma_write(void *opaque, hwaddr offset, uint64_t value,
     }
     switch (offset) {
     case DMA_IRQ_EN:
-        s->irq_enable = value;
+        s->irq_enable[0] = value;
         artinchip_dma_update_irq(s);
         return;
     case DMA_IRQ_STATUS:
-        s->irq_status &= ~value;
+        s->irq_status[0] &= ~value;
         artinchip_dma_update_irq(s);
         return;
     case DMA_CH_BASE ... DMA_CH_BASE + DMA_CH_COUNT * DMA_CH_STRIDE - 1: {
@@ -606,6 +663,14 @@ static void artinchip_dma_clock_update(void *opaque, ClockEvent event)
     artinchip_dma_schedule(opaque);
 }
 
+static void artinchip_dma_axi_enable(void *opaque, int index, int level)
+{
+    ArtInChipDMAState *s = opaque;
+
+    s->axi_enabled = level;
+    artinchip_dma_schedule(s);
+}
+
 static void artinchip_dma_request_schedule(ArtInChipDMAState *s, bool level)
 {
     if (s->servicing) {
@@ -652,10 +717,9 @@ static void artinchip_dma_reset(Object *obj, ResetType type)
 
     timer_del(s->timer);
     memset(s->channels, 0, sizeof(s->channels));
-    s->irq_enable = 0;
-    s->irq_status = 0;
-    s->irq_enable_high = 0;
-    s->irq_status_high = 0;
+    memset(s->irq_enable, 0, sizeof(s->irq_enable));
+    memset(s->irq_status, 0, sizeof(s->irq_status));
+    memset(s->task_address_high, 0, sizeof(s->task_address_high));
     s->link_id = DMA_V30_LINK_ID;
     artinchip_dma_update_irq(s);
 }
@@ -667,6 +731,8 @@ static void artinchip_dma_init(Object *obj)
     s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, artinchip_dma_tick, s);
     s->clock = qdev_init_clock_in(DEVICE(s), "clock",
                                  artinchip_dma_clock_update, s, ClockUpdate);
+    qdev_init_gpio_in_named(DEVICE(s), artinchip_dma_axi_enable,
+                            "axi-enable", 1);
     qdev_init_gpio_in_named(DEVICE(s), artinchip_dma_reset_in, "reset", 1);
     qdev_init_gpio_in_named(DEVICE(s), artinchip_dma_rx_request, "rx-request",
                             DMA_PORT_COUNT);
@@ -685,11 +751,22 @@ static void artinchip_dma_finalize(Object *obj)
     timer_free(s->timer);
 }
 
+static void artinchip_dma_realize(DeviceState *dev, Error **errp)
+{
+    ArtInChipDMAState *s = ARTINCHIP_DMA(dev);
+
+    if (s->v32_channels &&
+        (!s->v30 || (s->v32_channels != 4 &&
+                     s->v32_channels != DMA_V32_CH_COUNT))) {
+        error_setg(errp, "DMA v3.2 requires v30 and 4 or 12 channels");
+    }
+}
+
 static int artinchip_dma_post_load(void *opaque, int version_id)
 {
     ArtInChipDMAState *s = opaque;
 
-    for (unsigned index = 0; index < DMA_CH_COUNT; index++) {
+    for (unsigned index = 0; index < artinchip_dma_channel_count(s); index++) {
         ArtInChipDMAChannel *ch = &s->channels[index];
 
         if (ch->left > ch->length || ch->length > DMA_MAX_LENGTH ||
@@ -736,9 +813,33 @@ static const VMStateDescription vmstate_artinchip_dma_v30 = {
     .minimum_version_id = 1,
     .needed = artinchip_dma_v30_needed,
     .fields = (const VMStateField[]) {
-        VMSTATE_UINT32(irq_enable_high, ArtInChipDMAState),
-        VMSTATE_UINT32(irq_status_high, ArtInChipDMAState),
+        VMSTATE_UINT32_SUB_ARRAY(irq_enable, ArtInChipDMAState, 1, 1),
+        VMSTATE_UINT32_SUB_ARRAY(irq_status, ArtInChipDMAState, 1, 1),
         VMSTATE_UINT32(link_id, ArtInChipDMAState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static bool artinchip_dma_v32_needed(void *opaque)
+{
+    return ARTINCHIP_DMA(opaque)->v32_channels != 0;
+}
+
+static const VMStateDescription vmstate_artinchip_dma_v32 = {
+    .name = TYPE_ARTINCHIP_DMA "/v32",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_dma_v32_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_SUB_ARRAY(irq_enable, ArtInChipDMAState, 2, 1),
+        VMSTATE_UINT32_SUB_ARRAY(irq_status, ArtInChipDMAState, 2, 1),
+        VMSTATE_UINT8_ARRAY(task_address_high, ArtInChipDMAState,
+                            DMA_V32_CH_COUNT),
+        VMSTATE_BOOL(axi_enabled, ArtInChipDMAState),
+        VMSTATE_STRUCT_SUB_ARRAY(channels, ArtInChipDMAState, DMA_CH_COUNT,
+                                 DMA_V32_CH_COUNT - DMA_CH_COUNT, 1,
+                                 vmstate_artinchip_dma_channel,
+                                 ArtInChipDMAChannel),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -749,23 +850,25 @@ static const VMStateDescription vmstate_artinchip_dma = {
     .minimum_version_id = 1,
     .post_load = artinchip_dma_post_load,
     .fields = (const VMStateField[]) {
-        VMSTATE_UINT32(irq_enable, ArtInChipDMAState),
-        VMSTATE_UINT32(irq_status, ArtInChipDMAState),
+        VMSTATE_UINT32_SUB_ARRAY(irq_enable, ArtInChipDMAState, 0, 1),
+        VMSTATE_UINT32_SUB_ARRAY(irq_status, ArtInChipDMAState, 0, 1),
         VMSTATE_CLOCK(clock, ArtInChipDMAState),
         VMSTATE_TIMER_PTR(timer, ArtInChipDMAState),
-        VMSTATE_STRUCT_ARRAY(channels, ArtInChipDMAState, DMA_CH_COUNT, 1,
-                             vmstate_artinchip_dma_channel,
-                             ArtInChipDMAChannel),
+        VMSTATE_STRUCT_SUB_ARRAY(channels, ArtInChipDMAState, 0, DMA_CH_COUNT,
+                                 1, vmstate_artinchip_dma_channel,
+                                 ArtInChipDMAChannel),
         VMSTATE_END_OF_LIST()
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_artinchip_dma_v30,
+        &vmstate_artinchip_dma_v32,
         NULL
     },
 };
 
 static const Property artinchip_dma_properties[] = {
     DEFINE_PROP_BOOL("v30", ArtInChipDMAState, v30, false),
+    DEFINE_PROP_UINT8("v32-channels", ArtInChipDMAState, v32_channels, 0),
 };
 
 static void artinchip_dma_class_init(ObjectClass *klass, const void *data)
@@ -774,6 +877,7 @@ static void artinchip_dma_class_init(ObjectClass *klass, const void *data)
     ResettableClass *rc = RESETTABLE_CLASS(klass);
 
     dc->vmsd = &vmstate_artinchip_dma;
+    dc->realize = artinchip_dma_realize;
     dc->user_creatable = false;
     device_class_set_props(dc, artinchip_dma_properties);
     rc->phases.hold = artinchip_dma_reset;

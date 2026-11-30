@@ -2,6 +2,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
+#include "qemu/bswap.h"
 #include "hw/block/w25n01gv.h"
 #include "libqtest.h"
 
@@ -25,6 +26,9 @@
 #define ADCIM 0x19250000
 #define EPWM 0x11200000
 #define EPWM_GLOBAL 0x1120f000
+#define DMA0 0x10000000
+#define RT_DMA 0x01000000
+#define DDR 0x40000000
 
 static void test_cmu(void)
 {
@@ -431,6 +435,59 @@ static void test_epwm(void)
     qtest_quit(qts);
 }
 
+static void test_dma(gconstpointer opaque)
+{
+    unsigned instance = GPOINTER_TO_UINT(opaque);
+    bool rt = instance == 2;
+    unsigned channel = instance ? 3 : 11;
+    unsigned irq = rt ? 16 : 64 + instance;
+    hwaddr base = rt ? RT_DMA : DMA0 + instance * 0x1000;
+    hwaddr channel_base = base + 0x100 + channel * 0x80;
+    hwaddr group = (channel / 4) * 4;
+    hwaddr gate = (rt ? PRCM : CMU + instance * 4) + 0x400;
+    uint32_t enable_bus = BIT(21) | BIT(24);
+    const uint32_t irq_mask = 7u << 24;
+    const uint8_t source[] = "Demo132 DMA data";
+    uint8_t result[sizeof(source)];
+    const uint32_t task[] = {
+        cpu_to_le32(0xa1c86688), cpu_to_le32(0x45814581),
+        cpu_to_le32(0x100), cpu_to_le32(SRAM), cpu_to_le32(DDR),
+        cpu_to_le32(sizeof(source)), cpu_to_le32(0xff0000),
+        cpu_to_le32(0xfffffffc),
+    };
+    QTestState *qts = qtest_init(MACHINE);
+
+    g_assert_cmphex(qtest_readl(qts, base + 0xfc), ==, 0);
+    qtest_writel(qts, gate, enable_bus);
+    g_assert_cmphex(qtest_readl(qts, base + 0xfc), ==, 0x302);
+    qtest_memwrite(qts, SRAM, source, sizeof(source));
+    qtest_memwrite(qts, SRAM + 0x200, task, sizeof(task));
+    qtest_writel(qts, base + group, 3u << 24);
+    qtest_writel(qts, base + group, 4u << 24);
+    g_assert_cmphex(qtest_readl(qts, base + group), ==, irq_mask);
+    qtest_writel(qts, base + 0x20 + group, 1u << 24);
+    g_assert_cmphex(qtest_readl(qts, base + group), ==, 6u << 24);
+    qtest_writel(qts, channel_base + 0x08, SRAM + 0x200);
+    qtest_writel(qts, channel_base, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, base + 0xa0), ==, BIT(channel));
+    g_assert_cmphex(qtest_readl(qts, base + 0x40 + group), ==, 0);
+    qtest_writel(qts, gate, enable_bus | BIT(22));
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, base + 0xa0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, base + 0x40 + group), ==, irq_mask);
+    g_assert_cmphex(qtest_readl(qts, PLIC + 0x1000 + (irq / 32) * 4) &
+                    BIT(irq % 32), ==, BIT(irq % 32));
+    qtest_memread(qts, DDR, result, sizeof(result));
+    g_assert_cmpmem(result, sizeof(result), source, sizeof(source));
+    qtest_writel(qts, base + 0x40 + group, irq_mask);
+    g_assert_cmphex(qtest_readl(qts, base + 0x40 + group), ==, 0);
+    qtest_writel(qts, gate, BIT(21) | BIT(22));
+    qtest_writel(qts, gate, enable_bus);
+    g_assert_cmphex(qtest_readl(qts, base + group), ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -444,6 +501,10 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d33x/rt-pwm", test_rt_pwm);
     qtest_add_func("/artinchip-d33x/epwm", test_epwm);
+    qtest_add_data_func("/artinchip-d33x/dma0", GUINT_TO_POINTER(0), test_dma);
+    qtest_add_data_func("/artinchip-d33x/dma1", GUINT_TO_POINTER(1), test_dma);
+    qtest_add_data_func("/artinchip-d33x/rt-dma", GUINT_TO_POINTER(2),
+                        test_dma);
     qtest_add_func("/artinchip-d33x/usb-host", test_usb_host);
     return g_test_run();
 }

@@ -6,6 +6,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
+#include "hw/dma/artinchip_dma.h"
 #include "hw/gpio/artinchip_gpio.h"
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/sifive_plic.h"
@@ -35,6 +36,11 @@
 #define D33X_UART0_CLOCK_HZ 60000000
 #define D33X_QSPI0_BASE 0x10400000
 #define D33X_QSPI0_IRQ 80
+#define D33X_DMA0_BASE 0x10000000
+#define D33X_DMA_STRIDE 0x1000
+#define D33X_DMA0_IRQ 64
+#define D33X_RT_DMA_BASE 0x01000000
+#define D33X_RT_DMA_IRQ 16
 #define D33X_SDMC0_BASE 0x10440000
 #define D33X_SDMC_STRIDE 0x10000
 #define D33X_SDMC_COUNT 3
@@ -166,6 +172,33 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_realize_and_unref(SYS_BUS_DEVICE(epwm), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 0, D33X_EPWM_BASE);
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 1, D33X_EPWM_GLOBAL_BASE);
+
+    for (unsigned index = 0; index < 3; index++) {
+        DeviceState *dma = qdev_new(TYPE_ARTINCHIP_DMA);
+        bool rt = index == 2;
+        unsigned gate = rt ? 0 : index;
+        DeviceState *clock_controller = rt ? prcm : cmu;
+        g_autofree char *clock_name = g_strdup_printf("dma%u", gate);
+        hwaddr base = rt ? D33X_RT_DMA_BASE :
+                      D33X_DMA0_BASE + D33X_DMA_STRIDE * index;
+        unsigned irq = rt ? D33X_RT_DMA_IRQ : D33X_DMA0_IRQ + index;
+        qemu_irq axi_enable = qdev_get_gpio_in_named(dma, "axi-enable", 0);
+
+        object_property_add_child(OBJECT(soc), rt ? "r-dma" : clock_name,
+                                  OBJECT(dma));
+        qdev_prop_set_bit(dma, "v30", true);
+        qdev_prop_set_uint8(dma, "v32-channels", index ? 4 : 12);
+        qdev_connect_clock_in(dma, "clock",
+                              qdev_get_clock_out(clock_controller, clock_name));
+        qdev_connect_gpio_out_named(clock_controller, "dma-axi-enable", gate,
+                                   axi_enable);
+        qdev_connect_gpio_out_named(clock_controller, "dma-reset", gate,
+                                   qdev_get_gpio_in_named(dma, "reset", 0));
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(dma), &error_fatal);
+        sysbus_mmio_map(SYS_BUS_DEVICE(dma), 0, base);
+        sysbus_connect_irq(SYS_BUS_DEVICE(dma), 0,
+                           qdev_get_gpio_in(plic, irq));
+    }
 
     for (unsigned index = 0; index < ARRAY_SIZE(rt_pwm_channels); index++) {
         unsigned channel = rt_pwm_channels[index];
