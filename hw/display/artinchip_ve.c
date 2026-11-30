@@ -42,6 +42,8 @@
 #define AVC_V51_FIRST_MB    0x102c
 #define AVC_V51_REF_COUNT   0x1034
 #define AVC_V51_DBLK        0x1038
+#define AVC_V51_WEIGHT      0x103c
+#define AVC_V51_WEIGHT_PRED 0x1040
 #define AVC_V51_REF_LIST    0x1054
 #define AVC_V51_CACHE_CTRL  0x10c0
 #define AVC_V51_CACHE_SIZE  0x10c4
@@ -449,12 +451,7 @@ static void ve_avc_try_start(ArtInChipVEState *s)
     }
 
 #ifdef CONFIG_ARTINCHIP_VE_AVC
-    uint32_t pps = s->avc.params[(AVC_PPS - AVC_SPS) / 4];
-    uint32_t slice = s->avc.params[(AVC_SLICE - AVC_SPS) / 4];
-    bool weighted_p = s->version == 0x501 && (pps & BIT(4)) &&
-                      extract32(slice, 8, 4) == 0;
-
-    if (!s->avc_v51_unsupported && !weighted_p) {
+    if (!s->avc_v51_unsupported) {
         count = artinchip_ve_decode_avc(&s->avc, s->avc_input,
                                        s->avc_control, s->jpeg.pic);
     }
@@ -829,6 +826,18 @@ static bool ve_v51_avc_write(ArtInChipVEState *s, hwaddr offset, uint32_t value)
     case AVC_V51_DBLK:
         *deblock = deposit32(*deblock, 0, 10, value);
         return true;
+    case AVC_V51_WEIGHT:
+        s->avc.params[(AVC_WEIGHT - AVC_SPS) / 4] = (value & 0x77) << 24;
+        return true;
+    case AVC_V51_WEIGHT_PRED: {
+        unsigned index = extract32(value, 20, 8);
+
+        if ((value & (BIT(31) | BIT(30))) == (BIT(31) | BIT(30)) &&
+            index < AVC_WEIGHT_WORDS) {
+            s->avc.weights[index] = value & MAKE_64BIT_MASK(0, 17);
+        }
+        return true;
+    }
     case AVC_V51_CABAC:
         *slice = deposit32(*slice, 0, 2, value);
         return true;
