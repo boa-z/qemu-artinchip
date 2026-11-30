@@ -29,6 +29,7 @@
 #include "hw/misc/artinchip_mtop.h"
 #include "hw/misc/artinchip_syscfg.h"
 #include "hw/misc/artinchip_wri.h"
+#include "hw/net/artinchip_gmac.h"
 #include "hw/riscv/artinchip_d33x.h"
 #include "hw/riscv/riscv_thead_sysmap.h"
 #include "hw/rtc/artinchip_rtc.h"
@@ -40,6 +41,7 @@
 #include "hw/usb/artinchip_udc.h"
 #include "hw/usb/artinchip_usb.h"
 #include "hw/watchdog/artinchip_wdt.h"
+#include "net/net.h"
 #include "system/address-spaces.h"
 #include "system/system.h"
 #include "target/riscv/cpu-qom.h"
@@ -121,6 +123,10 @@
 #define D33X_USB_HOST0_BASE 0x10210000
 #define D33X_USB_HOST_STRIDE 0x10000
 #define D33X_USB_HOST0_IRQ 69
+#define D33X_GMAC0_BASE 0x10280000
+#define D33X_GMAC_STRIDE 0x10000
+#define D33X_GMAC_COUNT 3
+#define D33X_GMAC0_IRQ 73
 
 static void artinchip_d33x_uart(ArtInChipD33xState *soc, DeviceState *plic,
                                const char *name, unsigned backend,
@@ -324,6 +330,24 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     qdev_prop_set_bit(prcm, "rt-domain", true);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(prcm), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(prcm), 0, D33X_PRCM_BASE);
+    for (unsigned index = 0; index < D33X_GMAC_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("gmac%u", index);
+        DeviceState *gmac = qdev_new(TYPE_ARTINCHIP_GMAC);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(gmac);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(gmac));
+        qdev_prop_set_uint32(gmac, "version", 0x101);
+        if (qemu_configure_nic_device(gmac, false, NULL)) {
+            qdev_prop_set_uint8(gmac, "phy-addr", 1);
+        }
+        qdev_connect_clock_in(gmac, "clock", qdev_get_clock_out(cmu, name));
+        qdev_connect_gpio_out_named(cmu, "gmac-reset", index,
+                                   qdev_get_gpio_in_named(gmac, "reset", 0));
+        sysbus_realize_and_unref(busdev, &error_fatal);
+        sysbus_mmio_map(busdev, 0, D33X_GMAC0_BASE + index * D33X_GMAC_STRIDE);
+        sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(plic, D33X_GMAC0_IRQ +
+                                                    index));
+    }
     artinchip_d33x_i2c(soc, cmu, plic, false);
     artinchip_d33x_i2c(soc, prcm, plic, true);
 

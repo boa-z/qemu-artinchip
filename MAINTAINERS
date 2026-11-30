@@ -1916,6 +1916,17 @@ F: include/hw/ssi/artinchip_xspi.h
 F: tests/functional/riscv32/test_artinchip_d126.py
 F: tests/qtest/artinchip-d126-test.c
 
+ArtInChip D33x machines (downstream)
+S: Odd Fixes
+F: docs/system/riscv/artinchip-d33x.rst
+F: hw/riscv/artinchip_d33x*.c
+F: hw/riscv/artinchip_demo132.c
+F: hw/riscv/riscv_thead_sysmap.c
+F: include/hw/riscv/artinchip_d33x.h
+F: include/hw/riscv/riscv_thead_sysmap.h
+F: tests/functional/riscv64/test_artinchip_d33x.py
+F: tests/qtest/artinchip-d33x-test.c
+
 Milk-V Duo
 M: Kuan-Wei Chiu <visitorckw@gmail.com>
 S: Maintained

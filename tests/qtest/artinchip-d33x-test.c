@@ -29,6 +29,8 @@
 #define USB_HOST0 0x10210000
 #define USB_HOST1 0x10220000
 #define USB_DEV 0x10200000
+#define GMAC0 0x10280000
+#define GMAC0_IRQ 73
 #define ADCIM 0x19250000
 #define GPAI 0x19251000
 #define CODEC 0x18610000
@@ -55,6 +57,91 @@
 #define RT_I2C0 0x08720000
 #define MBOX_APP 0x104f0000
 #define MBOX_RT 0x104f1000
+
+#ifndef _WIN32
+static void test_gmac_packets(void)
+{
+    const uint32_t descriptor = DDR + 0x1000;
+    const uint32_t payload = DDR + 0x2000;
+    const uint32_t clock_reg = CMU + 0x440;
+    const uint32_t clock_on = BIT(24) | BIT(21) | BIT(17) | BIT(16);
+    const uint32_t pending = PLIC + 0x1000 + (GMAC0_IRQ / 32) * 4;
+    const uint32_t claim = PLIC + 0x200004;
+    const uint32_t irq = BIT(GMAC0_IRQ % 32);
+    const uint32_t tx_done = BIT(16) | BIT(0);
+    const uint32_t rx_done = BIT(16) | BIT(6);
+    uint8_t wire[64] = {}, received[sizeof(wire)];
+    const unsigned length = sizeof(wire) - 4;
+    uint32_t status = 0;
+    int sockets[2];
+    GPollFD ready;
+    QTestState *qts;
+
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), ==, 0);
+    qts = qtest_initf(MACHINE " -nic socket,fd=%d,model=artinchip-gmac",
+                      sockets[1]);
+    close(sockets[1]);
+    ready = (GPollFD) { .fd = sockets[0], .events = G_IO_IN };
+    stl_be_p(wire, length);
+    memset(wire + 4, 0xff, 6);
+    stw_be_p(wire + 16, 0x0800);
+    wire[18] = 0x42;
+
+    g_assert_cmphex(qtest_readl(qts, GMAC0 + 0xffc), ==, 0);
+    qtest_writel(qts, CMU + 0xf10, 0x08053100);
+    for (unsigned index = 0; index < 3; index++) {
+        qtest_writel(qts, clock_reg + index * 4, clock_on);
+        g_assert_cmphex(qtest_readl(qts, GMAC0 + index * 0x10000 + 0xffc),
+                        ==, 0x101);
+    }
+    qtest_writel(qts, PLIC + GMAC0_IRQ * 4, 1);
+    qtest_writel(qts, PLIC + 0x2000 + (GMAC0_IRQ / 32) * 4, irq);
+    qtest_writel(qts, GMAC0 + 0x04, BIT(9));
+    qtest_writel(qts, GMAC0 + 0x10, tx_done | rx_done);
+    qtest_writel(qts, GMAC0 + 0x1c, 1);
+    qtest_memwrite(qts, payload, wire + 4, length);
+    qtest_writel(qts, descriptor, 0xf0200000);
+    qtest_writel(qts, descriptor + 4, length);
+    qtest_writel(qts, descriptor + 8, payload);
+    qtest_writel(qts, GMAC0 + 0xb0, descriptor);
+    qtest_writel(qts, GMAC0 + 0x24, 0x81);
+    g_assert_cmphex(qtest_readl(qts, descriptor), ==, 0x70200000);
+    g_assert_cmpint(g_poll(&ready, 1, 1000), ==, 1);
+    g_assert_cmpint(recv(sockets[0], received, sizeof(received), MSG_WAITALL),
+                    ==, sizeof(received));
+    g_assert_cmpmem(received, sizeof(received), wire, sizeof(wire));
+    g_assert_cmphex(qtest_readl(qts, pending) & irq, ==, irq);
+    g_assert_cmphex(qtest_readl(qts, claim), ==, GMAC0_IRQ);
+    qtest_writel(qts, GMAC0 + 0x0c, tx_done);
+    qtest_writel(qts, claim, GMAC0_IRQ);
+
+    qtest_writel(qts, descriptor, BIT(31));
+    qtest_writel(qts, descriptor + 4, BIT(15) | 2048);
+    qtest_writel(qts, descriptor + 8, payload + 0x1000);
+    qtest_writel(qts, GMAC0 + 0xb4, descriptor);
+    qtest_writel(qts, GMAC0 + 0x20, 1);
+    qtest_writel(qts, GMAC0 + 0x28, 1);
+    g_assert_cmpint(send(sockets[0], wire, sizeof(wire), 0), ==, sizeof(wire));
+    for (unsigned attempt = 0; attempt < 1000; attempt++) {
+        status = qtest_readl(qts, descriptor);
+        if (!(status & BIT(31))) {
+            break;
+        }
+    }
+    g_assert_cmphex(status, ==, (length << 16) | 0x320);
+    qtest_memread(qts, payload + 0x1000, received, length);
+    g_assert_cmpmem(received, length, wire + 4, length);
+    g_assert_cmphex(qtest_readl(qts, pending) & irq, ==, irq);
+    g_assert_cmphex(qtest_readl(qts, claim), ==, GMAC0_IRQ);
+    qtest_writel(qts, clock_reg, clock_on & ~BIT(24));
+    qtest_writel(qts, clock_reg, clock_on);
+    qtest_writel(qts, claim, GMAC0_IRQ);
+    g_assert_cmphex(qtest_readl(qts, GMAC0 + 0xb4), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, pending) & irq, ==, 0);
+    qtest_quit(qts);
+    close(sockets[0]);
+}
+#endif
 
 static void test_cmu(void)
 {
@@ -1361,6 +1448,9 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/codec", test_codec);
     qtest_add_func("/artinchip-d33x/gtc", test_gtc);
     qtest_add_func("/artinchip-d33x/mbox", test_mbox);
+#ifndef _WIN32
+    qtest_add_func("/artinchip-d33x/gmac-packets", test_gmac_packets);
+#endif
     qtest_add_func("/artinchip-d33x/ve-png", test_ve_png);
 #ifdef CONFIG_ARTINCHIP_VE_AVC
     qtest_add_func("/artinchip-d33x/ve-avc", test_ve_avc);
