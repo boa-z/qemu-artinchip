@@ -89,6 +89,7 @@ struct ArtInChipGMAC {
     NICConf conf;
     NICState *nic;
     uint32_t version;
+    bool enhanced_descriptors;
     uint8_t phy_addr;
     uint16_t phy_control;
     uint16_t phy_adv;
@@ -214,9 +215,17 @@ static uint32_t gmac_next_desc(uint32_t addr, unsigned stride, uint32_t base,
     return addr <= UINT32_MAX - stride ? addr + stride : 0;
 }
 
+static unsigned gmac_desc_stride(const ArtInChipGMAC *s)
+{
+    uint32_t config = s->regs[DMA_CONFIG / 4];
+
+    return ((config & DMA_ATDS ? 8 : 4) + extract32(config, 4, 5)) * 4;
+}
+
 static void gmac_transmit(ArtInChipGMAC *s)
 {
-    bool enhanced = s->regs[DMA_CONFIG / 4] & DMA_ATDS;
+    bool enhanced = s->enhanced_descriptors ||
+                    (s->regs[DMA_CONFIG / 4] & DMA_ATDS);
 
     if (!(s->regs[MAC_TX / 4] & 1) || !(s->regs[DMA_TX / 4] & DMA_START)) {
         return;
@@ -278,7 +287,7 @@ static void gmac_transmit(ArtInChipGMAC *s)
             gmac_raise(s, DMA_FBI);
             return;
         }
-        s->tx_desc = gmac_next_desc(addr, enhanced ? 32 : 16,
+        s->tx_desc = gmac_next_desc(addr, gmac_desc_stride(s),
                                     s->regs[TX_BASE / 4], next, chained, end);
         if (valid && last && gmac_link_up(s)) {
             if (s->tx_checksum) {
@@ -389,7 +398,8 @@ static bool gmac_vlan_accept(const ArtInChipGMAC *s, const uint8_t *buf)
 static ssize_t gmac_receive(NetClientState *nc, const uint8_t *buf, size_t len)
 {
     ArtInChipGMAC *s = qemu_get_nic_opaque(nc);
-    bool enhanced = s->regs[DMA_CONFIG / 4] & DMA_ATDS;
+    bool alternate_size = s->regs[DMA_CONFIG / 4] & DMA_ATDS;
+    bool enhanced = s->enhanced_descriptors || alternate_size;
     uint32_t desc[4], addr = s->rx_desc;
     uint32_t control, buffer, next, status;
     unsigned len1, len2;
@@ -437,7 +447,7 @@ static ssize_t gmac_receive(NetClientState *nc, const uint8_t *buf, size_t len)
             status |= BIT(5);
         }
     }
-    if (enhanced) {
+    if (alternate_size) {
         uint32_t extended[4] = {};
 
         if (!gmac_dma_range(addr, 32) ||
@@ -451,7 +461,7 @@ static ssize_t gmac_receive(NetClientState *nc, const uint8_t *buf, size_t len)
         gmac_raise(s, DMA_FBI);
         return len;
     }
-    s->rx_desc = gmac_next_desc(addr, enhanced ? 32 : 16,
+    s->rx_desc = gmac_next_desc(addr, gmac_desc_stride(s),
                                 s->regs[RX_BASE / 4], next, chained, end);
     if (!(status & DESC_ERROR)) {
         trace_artinchip_gmac_packet(false, addr, len);
@@ -698,6 +708,8 @@ static const VMStateDescription vmstate_gmac = {
 static const Property gmac_properties[] = {
     DEFINE_NIC_PROPERTIES(ArtInChipGMAC, conf),
     DEFINE_PROP_UINT32("version", ArtInChipGMAC, version, 0),
+    DEFINE_PROP_BOOL("enhanced-descriptors", ArtInChipGMAC,
+                     enhanced_descriptors, false),
     DEFINE_PROP_UINT8("phy-addr", ArtInChipGMAC, phy_addr, UINT8_MAX),
 };
 

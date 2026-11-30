@@ -99,6 +99,12 @@ through GMAC0 in both directions using an explicit socket NIC. That
 configuration attaches the shared model's PHY at MDIO address 1. The SDK
 Demo132 device tree leaves the MAC nodes disabled. The MAC version register
 follows the published register manual's reset value ``0x101``.
+DMA descriptor contents and ring stride are independent. The D33x SDK
+uses the enhanced control-word layout with four descriptor words and four
+skipped words. QTest checks advancement across this gap and verifies that
+receive DMA preserves the skipped words. A diagnostic Demo132 device tree
+using the sibling SDK board's MAC1 RMII and MDIO wiring transfers ARP and
+three 113-byte ICMP payloads in both directions with the SDK Linux driver.
 The audio codec reuses the v1.0 model with separate CMU APB and module
 clocks and reset. DMA0 request 111 serves playback and digital microphone
 capture. Request 112 serves analog capture. QTest verifies that descriptors
