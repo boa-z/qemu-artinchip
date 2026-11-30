@@ -3,6 +3,7 @@
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
 #include "qemu/log.h"
+#include "hw/core/cpu.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
@@ -13,6 +14,7 @@
 #define CMU_SIZE 0x1000
 #define CMU_CPU0 0x180
 #define CMU_CPU1 0x190
+#define CMU_CPU1_ENTRY 0x194
 #define CMU_WDOG 0x20c
 #define CMU_DDR 0x210
 #define CMU_DDR_PHY 0x214
@@ -144,6 +146,7 @@ struct ArtInChipCMUV31State {
     qemu_irq i2c_reset[CMU_I2C_COUNT];
     qemu_irq dma_reset[CMU_DMA_COUNT];
     qemu_irq dma_axi_enable[CMU_DMA_COUNT];
+    CPUState *cpu1;
     bool rt_domain;
     bool usb_pll;
 };
@@ -420,6 +423,15 @@ static uint64_t cmu_v31_read(void *opaque, hwaddr offset, unsigned size)
     return val;
 }
 
+static void cmu_v31_cpu1_reset(CPUState *cpu, run_on_cpu_data data)
+{
+    cpu_reset(cpu);
+    if (data.target_ptr != UINT64_MAX) {
+        cpu_set_pc(cpu, data.target_ptr);
+        cpu->halted = false;
+    }
+}
+
 static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
                           unsigned size)
 {
@@ -451,6 +463,14 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     }
     if (cmu_v31_pll_status(offset)) {
         value &= 0xf;
+    }
+    if (s->cpu1 && offset == CMU_CPU1 &&
+        ((s->regs[CMU_CPU1 / 4] ^ value) & CMU_RESET_N)) {
+        uint64_t entry = value & CMU_RESET_N ? s->regs[CMU_CPU1_ENTRY / 4] :
+                         UINT64_MAX;
+
+        async_run_on_cpu(s->cpu1, cmu_v31_cpu1_reset,
+                         RUN_ON_CPU_TARGET_PTR(entry));
     }
     switch (offset) {
     case CMU_DMA0:
@@ -719,6 +739,7 @@ static const VMStateDescription vmstate_cmu_v31 = {
 
 static const Property cmu_v31_properties[] = {
     DEFINE_PROP_BOOL("rt-domain", ArtInChipCMUV31State, rt_domain, false),
+    DEFINE_PROP_LINK("cpu1", ArtInChipCMUV31State, cpu1, TYPE_CPU, CPUState *),
 };
 
 static void cmu_v31_class_init(ObjectClass *klass, const void *data)
