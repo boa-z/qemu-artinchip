@@ -34,8 +34,10 @@
 #define CMU_PWMCS 0x814
 #define CMU_MTOP 0x81c
 #define CMU_AUDIO 0x830
+#define CMU_ARTVG 0x8c4
 #define CMU_VE 0x8c8
-#define CMU_VE_GATES (CMU_PRE | CMU_MODULE | CMU_APB | CMU_AXI | CMU_RESET_N)
+#define CMU_ENGINE_GATES \
+    (CMU_PRE | CMU_MODULE | CMU_APB | CMU_AXI | CMU_RESET_N)
 #define CMU_I2C0 0x960
 #define CMU_I2C_COUNT 4
 #define PRCM_I2C_COUNT 2
@@ -94,6 +96,7 @@ struct ArtInChipCMUV31State {
     Clock *audio_bus;
     Clock *audio;
     Clock *ve;
+    Clock *artvg;
     Clock *gtc;
     Clock *pwmcs;
     Clock *mtop;
@@ -113,6 +116,7 @@ struct ArtInChipCMUV31State {
     qemu_irq gpai_reset;
     qemu_irq audio_reset;
     qemu_irq ve_reset;
+    qemu_irq artvg_reset;
     qemu_irq pwmcs_reset;
     qemu_irq mtop_reset;
     qemu_irq mtop_axi_enable;
@@ -222,6 +226,7 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     uint32_t apb_gates = CMU_APB | CMU_RESET_N;
     uint32_t audio = s->regs[CMU_AUDIO / 4];
     uint32_t ve = s->regs[CMU_VE / 4];
+    uint32_t artvg = s->regs[CMU_ARTVG / 4];
     uint32_t audio_gates = CMU_PRE | CMU_MODULE | CMU_RESET_N;
     uint32_t pwmcs = s->regs[CMU_PWMCS / 4];
     uint32_t mtop = s->regs[CMU_MTOP / 4];
@@ -289,8 +294,12 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     clock_update_hz(s->audio, (audio & audio_gates) == audio_gates ?
                     audio_rate / (extract32(audio, 0, 6) + 1) : 0);
     qemu_set_irq(s->ve_reset, !(ve & CMU_RESET_N));
-    clock_update_hz(s->ve, (ve & CMU_VE_GATES) == CMU_VE_GATES ?
+    clock_update_hz(s->ve, (ve & CMU_ENGINE_GATES) == CMU_ENGINE_GATES ?
                     pll_int1 / (extract32(ve, 0, 3) + 1) : 0);
+    qemu_set_irq(s->artvg_reset, !(artvg & CMU_RESET_N));
+    clock_update_hz(s->artvg,
+                    (artvg & CMU_ENGINE_GATES) == CMU_ENGINE_GATES ?
+                    pll_int1 / (extract32(artvg, 0, 3) + 1) : 0);
     clock_update_hz(s->pwmcs, (pwmcs & (CMU_AHB | CMU_RESET_N)) ==
                     (CMU_AHB | CMU_RESET_N) ? ahb_rate : 0);
     qemu_set_irq(s->pwmcs_reset, !(pwmcs & CMU_RESET_N));
@@ -418,9 +427,10 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
             value &= CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N | 0x3f;
         }
         break;
+    case CMU_ARTVG:
     case CMU_VE:
         if (!s->rt_domain) {
-            value &= CMU_VE_GATES | MAKE_64BIT_MASK(0, 3);
+            value &= CMU_ENGINE_GATES | MAKE_64BIT_MASK(0, 3);
         }
         break;
     case CMU_I2C0 ... CMU_I2C_LAST: {
@@ -479,7 +489,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         (!s->rt_domain && (offset == CMU_PWMCS || offset == CMU_AHB_CLOCK ||
                            offset == CMU_MTOP || offset == CMU_GPAI ||
                            offset == CMU_AUDIO || offset == CMU_AUD_SCLK ||
-                           offset == CMU_VE ||
+                           offset == CMU_VE || offset == CMU_ARTVG ||
                            offset == CMU_PLL_FRA1 ||
                            offset == CMU_PLL_FRA1 + 4)) ||
         offset == CMU_DMA0 || (!s->rt_domain && offset == CMU_DMA1) ||
@@ -520,6 +530,7 @@ static void cmu_v31_init(Object *obj)
     s->audio_bus = qdev_init_clock_out(dev, "audio-bus");
     s->audio = qdev_init_clock_out(dev, "audio");
     s->ve = qdev_init_clock_out(dev, "ve");
+    s->artvg = qdev_init_clock_out(dev, "artvg");
     s->gtc = qdev_init_clock_out(dev, "gtc");
     s->pwmcs = qdev_init_clock_out(dev, "pwmcs");
     s->mtop = qdev_init_clock_out(dev, "mtop");
@@ -569,6 +580,7 @@ static void cmu_v31_init(Object *obj)
     qdev_init_gpio_out_named(dev, &s->gpai_reset, "gpai-reset", 1);
     qdev_init_gpio_out_named(dev, &s->audio_reset, "audio-reset", 1);
     qdev_init_gpio_out_named(dev, &s->ve_reset, "ve-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->artvg_reset, "artvg-reset", 1);
     qdev_init_gpio_out_named(dev, &s->pwmcs_reset, "pwmcs-reset", 1);
     qdev_init_gpio_out_named(dev, &s->mtop_reset, "mtop-reset", 1);
     qdev_init_gpio_out_named(dev, &s->mtop_axi_enable, "mtop-axi-enable", 1);

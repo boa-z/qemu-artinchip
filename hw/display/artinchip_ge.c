@@ -188,21 +188,6 @@ static bool ge_scaler_valid(const uint32_t *regs, unsigned width,
            extract32(regs[GE_SCALER_V / 4 + 1], 0, 21);
 }
 
-static unsigned ge_alpha(uint32_t pixel, uint32_t ctrl)
-{
-    unsigned alpha = pixel >> 24;
-    unsigned global = ctrl >> 24;
-
-    switch (extract32(ctrl, 22, 2)) {
-    case 1:
-        return global;
-    case 2:
-        return (alpha * global + 127) / 255;
-    default:
-        return alpha;
-    }
-}
-
 static uint32_t ge_fill_color(uint32_t start, const uint32_t *steps,
                               unsigned index)
 {
@@ -222,8 +207,8 @@ static uint32_t ge_fill_color(uint32_t start, const uint32_t *steps,
 static uint32_t ge_blend(uint32_t src, uint32_t dst, uint32_t src_ctrl,
                          uint32_t dst_ctrl, uint32_t blend)
 {
-    unsigned src_alpha = ge_alpha(src, src_ctrl);
-    unsigned dst_alpha = ge_alpha(dst, dst_ctrl);
+    unsigned src_alpha = artinchip_pixel_alpha(src, src_ctrl);
+    unsigned dst_alpha = artinchip_pixel_alpha(dst, dst_ctrl);
     unsigned factors[] = { 0, 255, src_alpha, 255 - src_alpha,
                            dst_alpha, 255 - dst_alpha };
     unsigned src_factor = factors[extract32(blend, 11, 3)];

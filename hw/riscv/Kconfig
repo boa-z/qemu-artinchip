@@ -138,6 +138,7 @@ config ARTINCHIP_D33X_DEMO132
     select ARTINCHIP_MTOP
     select ARTINCHIP_MBOX
     select ARTINCHIP_UDC
+    select ARTINCHIP_ARTVG
     select ARTINCHIP_VE
     select SPLIT_IRQ
     select ARTINCHIP_QSPI

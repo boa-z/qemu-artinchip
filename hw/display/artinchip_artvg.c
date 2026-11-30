@@ -1,0 +1,423 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "qemu/log.h"
+#include "qemu/rcu.h"
+#include "qemu/units.h"
+#include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
+#include "hw/core/sysbus.h"
+#include "migration/vmstate.h"
+#include "system/dma.h"
+#include "hw/display/artinchip_artvg.h"
+#include "artinchip_pixel.h"
+
+#define VG_INT_CTRL 0x000
+#define VG_STATUS 0x004
+#define VG_START 0x008
+#define VG_SRC 0x010
+#define VG_SRC_FUNC 0x01c
+#define VG_FILL_COLOR 0x030
+#define VG_DST 0x0b0
+#define VG_BLEND 0x0d0
+#define VG_OUTPUT 0x100
+#define VG_THRESHOLD 0x128
+#define VG_CMD_BASE 0x130
+#define VG_CMD_SIZE 0x134
+#define VG_CMD_OFFSET 0x138
+#define VG_CMD_LENGTH 0x13c
+#define VG_FILTER 0x180
+#define VG_VERSION 0xffc
+#define VG_MMIO_SIZE 0x1000
+#define VG_DONE BIT(0)
+#define VG_ERROR BIT(1)
+#define VG_SOLID_FILL BIT(14)
+#define VG_PIXEL_BUDGET (32 * MiB)
+
+OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipARTVGState, ARTINCHIP_ARTVG)
+
+struct ArtInChipARTVGState {
+    SysBusDevice parent_obj;
+    MemoryRegion mmio;
+    Clock *clock;
+    qemu_irq irq;
+    uint32_t regs[VG_MMIO_SIZE / 4];
+};
+
+typedef struct VGSurface {
+    hwaddr base;
+    unsigned stride;
+    unsigned format;
+    unsigned bpp;
+} VGSurface;
+
+static bool vg_ram_range(hwaddr addr, hwaddr len, bool write)
+{
+    hwaddr offset, translated = len;
+    MemoryRegion *region;
+
+    if (addr + len > (UINT64_C(1) << 40)) {
+        return false;
+    }
+    RCU_READ_LOCK_GUARD();
+    region = address_space_translate(&address_space_memory, addr, &offset,
+                                     &translated, write,
+                                     MEMTXATTRS_UNSPECIFIED);
+    return translated >= len && memory_region_is_ram(region) &&
+           !memory_region_is_ram_device(region) &&
+           !memory_region_is_rom(region);
+}
+
+static bool vg_surface(const uint32_t *regs, bool source, bool write,
+                       unsigned width, unsigned height, VGSurface *surface)
+{
+    unsigned size = regs[1];
+    unsigned offset = source ? 0 : regs[3];
+    unsigned left = extract32(offset, 0, 14);
+    unsigned top = extract32(offset, 16, 14);
+
+    surface->format = extract32(regs[0], 8, 7);
+    surface->bpp = artinchip_rgb_bytes(surface->format);
+    surface->stride = extract32(regs[2], 0, 16);
+    surface->base = regs[4] | ((uint64_t)(regs[7] & 0xff) << 32);
+    surface->base += (hwaddr)top * surface->stride + left * surface->bpp;
+
+    return surface->bpp && extract32(size, 0, 14) == width &&
+           extract32(size, 16, 14) == height &&
+           (left + width) * surface->bpp <= surface->stride &&
+           vg_ram_range(surface->base, (height - 1) * (hwaddr)surface->stride +
+                        width * surface->bpp, write);
+}
+
+static uint8_t *vg_read_surface(const VGSurface *surface,
+                                unsigned width, unsigned height)
+{
+    const MemTxAttrs attrs = { .memory = true };
+    unsigned row_bytes = width * surface->bpp;
+    g_autofree uint8_t *pixels = g_try_malloc_n(height, row_bytes);
+
+    if (!pixels) {
+        return NULL;
+    }
+    for (unsigned row = 0; row < height; row++) {
+        if (dma_memory_read(&address_space_memory,
+                            surface->base + row * (hwaddr)surface->stride,
+                            pixels + row * row_bytes, row_bytes,
+                            attrs) != MEMTX_OK) {
+            return NULL;
+        }
+    }
+    return g_steal_pointer(&pixels);
+}
+
+static uint32_t vg_blend(uint32_t src, uint32_t dst, uint32_t src_ctrl,
+                         uint32_t dst_ctrl, uint32_t blend)
+{
+    unsigned src_alpha = artinchip_pixel_alpha(src, src_ctrl);
+    unsigned dst_alpha = artinchip_pixel_alpha(dst, dst_ctrl);
+    unsigned factors[] = { 0, 255, src_alpha, 255 - src_alpha,
+                           dst_alpha, 255 - dst_alpha };
+    unsigned src_factor = factors[extract32(blend, 8, 3)];
+    unsigned dst_factor = factors[extract32(blend, 11, 3)];
+    unsigned alpha = MIN((src_alpha * src_factor + dst_alpha * dst_factor +
+                          127) / 255, 255);
+    uint32_t pixel = (uint32_t)alpha << 24;
+
+    for (unsigned shift = 0; shift < 24; shift += 8) {
+        unsigned foreground = extract32(src, shift, 8);
+        unsigned background = extract32(dst, shift, 8);
+        unsigned color;
+
+        if (src_ctrl & BIT(20)) {
+            foreground = (foreground * src_alpha + 127) / 255;
+        }
+        if (dst_ctrl & BIT(20)) {
+            background = (background * dst_alpha + 127) / 255;
+        }
+        color = (foreground * src_factor + background * dst_factor + 127) /
+                255;
+        if ((blend & BIT(16)) && alpha) {
+            color = (color * 255 + alpha / 2) / alpha;
+        }
+        pixel |= MIN(color, 255) << shift;
+    }
+    return pixel;
+}
+
+static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
+{
+    const MemTxAttrs attrs = { .memory = true };
+    const uint32_t *src = s->regs + VG_SRC / 4;
+    const uint32_t *dst = s->regs + VG_DST / 4;
+    const uint32_t *out = s->regs + VG_OUTPUT / 4;
+    uint32_t func = s->regs[VG_SRC_FUNC / 4];
+    uint32_t blend = s->regs[VG_BLEND / 4];
+    bool fill = func & VG_SOLID_FILL;
+    bool alpha = blend & BIT(0);
+    unsigned width = extract32(out[1], 0, 14);
+    unsigned height = extract32(out[1], 16, 14);
+    VGSurface input, background, output;
+    g_autofree uint8_t *src_pixels = NULL;
+    g_autofree uint8_t *dst_pixels = NULL;
+    g_autofree uint8_t *line = NULL;
+
+    if (!width || !height || width * height > *budget || width > 4096 ||
+        height > 4096 || (func & ~VG_SOLID_FILL) ||
+        (out[0] & ~(MAKE_64BIT_MASK(8, 7) | MAKE_64BIT_MASK(2, 2))) ||
+        (blend & ~(BIT(16) | MAKE_64BIT_MASK(8, 6) | BIT(0))) ||
+        (s->regs[VG_FILTER / 4] & BIT(0)) ||
+        (s->regs[VG_THRESHOLD / 4] & BIT(0)) ||
+        !vg_surface(out, false, true, width, height, &output)) {
+        return false;
+    }
+    *budget -= width * height;
+    if (!fill) {
+        if (!(src[0] & BIT(0)) || (src[0] & (BIT(1) | BIT(6))) ||
+            !vg_surface(src, true, false, width, height, &input)) {
+            return false;
+        }
+        src_pixels = vg_read_surface(&input, width, height);
+        if (!src_pixels) {
+            return false;
+        }
+    }
+    if (alpha) {
+        if (!(dst[0] & BIT(0)) || (dst[0] & BIT(1)) ||
+            ((src[0] | dst[0]) & (BIT(15) | BIT(21))) ||
+            extract32(blend, 8, 3) > 5 || extract32(blend, 11, 3) > 5 ||
+            !vg_surface(dst, false, false, width, height, &background)) {
+            return false;
+        }
+        dst_pixels = vg_read_surface(&background, width, height);
+        if (!dst_pixels) {
+            return false;
+        }
+    }
+
+    line = g_malloc(width * output.bpp);
+    for (unsigned row = 0; row < height; row++) {
+        for (unsigned col = 0; col < width; col++) {
+            unsigned index = row * width + col;
+            uint32_t pixel = fill ? s->regs[VG_FILL_COLOR / 4] :
+                artinchip_rgb_load(src_pixels + index * input.bpp,
+                                  input.format);
+
+            if (alpha) {
+                uint32_t back = artinchip_rgb_load(
+                    dst_pixels + index * background.bpp, background.format);
+
+                pixel = vg_blend(pixel, back, src[0], dst[0], blend);
+            }
+            artinchip_rgb_store(line + col * output.bpp, output.format, pixel);
+        }
+        if (dma_memory_write(&address_space_memory,
+                             output.base + row * (hwaddr)output.stride,
+                             line, width * output.bpp, attrs) != MEMTX_OK) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool vg_command_reg(unsigned offset)
+{
+    return (offset >= VG_SRC && offset < VG_CMD_BASE) ||
+           (offset >= VG_FILTER && offset <= 0x190);
+}
+
+static bool vg_run(ArtInChipARTVGState *s)
+{
+    const MemTxAttrs attrs = { .memory = true };
+    uint32_t size = s->regs[VG_CMD_SIZE / 4];
+    hwaddr base = s->regs[VG_CMD_BASE / 4] | (uint64_t)(size >> 24) << 32;
+    unsigned capacity = extract32(size, 0, 24);
+    unsigned start = s->regs[VG_CMD_OFFSET / 4];
+    unsigned length = s->regs[VG_CMD_LENGTH / 4];
+    unsigned budget = VG_PIXEL_BUDGET;
+    unsigned first, cursor = 0;
+    bool ended = false;
+    g_autofree uint8_t *commands = NULL;
+
+    if (!length || start >= capacity || length > capacity ||
+        ((base | capacity | start | length) & 7) ||
+        !vg_ram_range(base, capacity, false)) {
+        return false;
+    }
+    commands = g_try_malloc(length);
+    if (!commands) {
+        return false;
+    }
+    first = MIN(length, capacity - start);
+    if (dma_memory_read(&address_space_memory, base + start, commands,
+                        first, attrs) != MEMTX_OK ||
+        (first < length &&
+         dma_memory_read(&address_space_memory, base, commands + first,
+                         length - first, attrs) != MEMTX_OK)) {
+        return false;
+    }
+
+    while (cursor < length) {
+        uint32_t header = ldl_le_p(commands + cursor);
+        unsigned offset = header >> 16;
+        unsigned count = extract32(header, 2, 14);
+
+        cursor += 4;
+        if (!count || (header & BIT(1)) || (offset & 3) ||
+            count > (length - cursor) / 4) {
+            return false;
+        }
+        for (unsigned word = 0; word < count; word++, offset += 4) {
+            if (!vg_command_reg(offset)) {
+                return false;
+            }
+            s->regs[offset / 4] = ldl_le_p(commands + cursor);
+            cursor += 4;
+        }
+        ended = header & BIT(0);
+        if (ended) {
+            cursor = ROUND_UP(cursor, 8);
+            if (!vg_render(s, &budget)) {
+                return false;
+            }
+        }
+    }
+    return ended;
+}
+
+static void vg_irq_update(ArtInChipARTVGState *s)
+{
+    qemu_set_irq(s->irq, clock_is_enabled(s->clock) &&
+                 (s->regs[VG_INT_CTRL / 4] & s->regs[VG_STATUS / 4]));
+}
+
+static void vg_clock_update(void *opaque, ClockEvent event)
+{
+    vg_irq_update(opaque);
+}
+
+static uint64_t vg_read(void *opaque, hwaddr offset, unsigned size)
+{
+    ArtInChipARTVGState *s = opaque;
+
+    if (!clock_is_enabled(s->clock)) {
+        return 0;
+    }
+    return offset == VG_VERSION ? 0x100 : s->regs[offset / 4];
+}
+
+static void vg_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
+{
+    ArtInChipARTVGState *s = opaque;
+
+    if (!clock_is_enabled(s->clock)) {
+        return;
+    }
+    switch (offset) {
+    case VG_INT_CTRL:
+        s->regs[offset / 4] = value & 7;
+        break;
+    case VG_STATUS:
+        s->regs[offset / 4] &= ~value;
+        break;
+    case VG_START:
+        if (value & BIT(0)) {
+            bool success = vg_run(s);
+
+            if (!success) {
+                qemu_log_mask(LOG_UNIMP, "artinchip-artvg: unsupported or "
+                              "invalid command queue\n");
+            }
+            s->regs[VG_STATUS / 4] |= success ? VG_DONE : VG_ERROR;
+        }
+        break;
+    case VG_CMD_OFFSET:
+    case VG_CMD_LENGTH:
+        value &= 0xffffff;
+        s->regs[offset / 4] = value;
+        break;
+    default:
+        if (vg_command_reg(offset) || offset == VG_CMD_BASE ||
+            offset == VG_CMD_SIZE) {
+            s->regs[offset / 4] = value;
+        }
+        break;
+    }
+    vg_irq_update(s);
+}
+
+static const MemoryRegionOps vg_ops = {
+    .read = vg_read,
+    .write = vg_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4 },
+};
+
+static void vg_reset(Object *obj, ResetType type)
+{
+    ArtInChipARTVGState *s = ARTINCHIP_ARTVG(obj);
+
+    memset(s->regs, 0, sizeof(s->regs));
+    vg_irq_update(s);
+}
+
+static void vg_reset_input(void *opaque, int index, int level)
+{
+    if (level) {
+        vg_reset(OBJECT(opaque), RESET_TYPE_COLD);
+    }
+}
+
+static int vg_post_load(void *opaque, int version)
+{
+    vg_irq_update(opaque);
+    return 0;
+}
+
+static const VMStateDescription vmstate_vg = {
+    .name = TYPE_ARTINCHIP_ARTVG,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .post_load = vg_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_ARRAY(regs, ArtInChipARTVGState, VG_MMIO_SIZE / 4),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static void vg_init(Object *obj)
+{
+    ArtInChipARTVGState *s = ARTINCHIP_ARTVG(obj);
+    DeviceState *dev = DEVICE(obj);
+
+    s->clock = qdev_init_clock_in(dev, "clock", vg_clock_update, s,
+                                 ClockUpdate);
+    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
+    qdev_init_gpio_in_named(dev, vg_reset_input, "reset", 1);
+    memory_region_init_io(&s->mmio, obj, &vg_ops, s,
+                          TYPE_ARTINCHIP_ARTVG, VG_MMIO_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
+}
+
+static void vg_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+
+    dc->vmsd = &vmstate_vg;
+    dc->user_creatable = false;
+    RESETTABLE_CLASS(klass)->phases.hold = vg_reset;
+}
+
+static const TypeInfo vg_info = {
+    .name = TYPE_ARTINCHIP_ARTVG,
+    .parent = TYPE_SYS_BUS_DEVICE,
+    .instance_size = sizeof(ArtInChipARTVGState),
+    .instance_init = vg_init,
+    .class_init = vg_class_init,
+};
+
+static void vg_register_types(void)
+{
+    type_register_static(&vg_info);
+}
+
+type_init(vg_register_types)
