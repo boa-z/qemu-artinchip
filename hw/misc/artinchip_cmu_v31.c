@@ -44,6 +44,7 @@
 #define CMU_AHB BIT(21)
 #define CMU_APB BIT(20)
 #define CMU_RESET_N BIT(24)
+#define CMU_APB_RESET_N BIT(25)
 #define CMU_PLL_ENABLE BIT(16)
 #define CMU_PLL_OUT BIT(18)
 #define CMU_PLL_FRAC_ENABLE BIT(20)
@@ -65,6 +66,7 @@ struct ArtInChipCMUV31State {
     Clock *syscfg;
     qemu_irq qspi_enable;
     qemu_irq qspi_reset;
+    qemu_irq ddr_apb_reset[2];
     qemu_irq usb_host_reset[CMU_USB_COUNT];
     qemu_irq usb_phy_reset[CMU_USB_COUNT];
     qemu_irq sdmc_reset[CMU_SDMC_COUNT];
@@ -168,6 +170,10 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     }
     clock_update_hz(s->qspi, cmu_v31_gated_rate(fra0, gate,
                                               CMU_PRE | CMU_MODULE));
+    qemu_set_irq(s->ddr_apb_reset[0],
+                 !(s->regs[CMU_DDR / 4] & CMU_APB_RESET_N));
+    qemu_set_irq(s->ddr_apb_reset[1],
+                 !(s->regs[CMU_DDR_PHY / 4] & CMU_APB_RESET_N));
     clock_update_hz(s->syscfg, s->regs[CMU_SYSCFG / 4] & CMU_APB ?
                     CMU_HOSC_HZ : 0);
     qemu_set_irq(s->qspi_enable, (gate & (CMU_AHB | CMU_RESET_N)) ==
@@ -281,6 +287,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
                          offset == PRCM_PLL_INT || offset == PRCM_RTC ||
                          (offset >= PRCM_XPWM0 && offset <= PRCM_XPWM3))) ||
         offset == CMU_QSPI0 || offset == CMU_SYSCFG ||
+        offset == CMU_DDR || offset == CMU_DDR_PHY ||
         (offset >= CMU_USB_HOST0 && offset <= CMU_USB_HOST1) ||
         (offset >= CMU_USB_PHY0 && offset <= CMU_USB_PHY1) ||
         offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0 + 4 ||
@@ -333,6 +340,7 @@ static void cmu_v31_init(Object *obj)
     qdev_init_gpio_out_named(dev, s->xpwm_reset, "xpwm-reset", PRCM_XPWM_COUNT);
     qdev_init_gpio_out_named(dev, &s->qspi_enable, "qspi0-enable", 1);
     qdev_init_gpio_out_named(dev, &s->qspi_reset, "qspi0-reset", 1);
+    qdev_init_gpio_out_named(dev, s->ddr_apb_reset, "ddr-apb-reset", 2);
     qdev_init_gpio_out_named(dev, &s->rtc_enable, "rtc-enable", 1);
 }
 

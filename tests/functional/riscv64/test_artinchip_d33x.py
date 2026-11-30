@@ -45,7 +45,8 @@ class ArtInChipD33x(QemuSystemTest):
         if not image:
             self.skipTest('Set QEMU_TEST_D33X_NAND to a stock NAND backend')
         self.launch_with_nand(image)
-        for marker in ('D33x boot ROM: SPI NAND PBP2', 'Pre-Boot Program'):
+        for marker in ('D33x boot ROM: SPI NAND PBP2', 'Pre-Boot Program',
+                       'Going to init DDR3.', 'DRAM CLK : 936 MHz'):
             wait_for_console_pattern(self, marker)
 
     def test_invalid_nand_table(self):
