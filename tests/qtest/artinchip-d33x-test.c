@@ -3,6 +3,7 @@
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
 #include "qemu/bswap.h"
+#include "hw/audio/artinchip_codec.h"
 #include "hw/block/w25n01gv.h"
 #include "libqtest.h"
 
@@ -16,6 +17,7 @@
 #define RT_GPIO 0x01700000
 #define SYSCFG 0x18000000
 #define RTC 0x09030000
+#define GTC 0x09050000
 #define WRI 0x0900f000
 #define WDT 0x19000000
 #define SDMC1 0x10450000
@@ -25,6 +27,8 @@
 #define USB_HOST1 0x10220000
 #define USB_DEV 0x10200000
 #define ADCIM 0x19250000
+#define GPAI 0x19251000
+#define CODEC 0x18610000
 #define EPWM 0x11200000
 #define EPWM_GLOBAL 0x1120f000
 #define DMA0 0x10000000
@@ -248,6 +252,95 @@ static void test_adcim(void)
     qtest_writel(qts, CMU + 0x9a0, apb | reset_n);
     g_assert_cmphex(qtest_readl(qts, ADCIM), ==, 0);
     g_assert_cmphex(qtest_readl(qts, ADCIM + 4), ==, 0x08002f00);
+    qtest_quit(qts);
+}
+
+static void test_gpai(void)
+{
+    QTestState *qts = qtest_init(MACHINE
+                               " -global artinchip-gpai.input-code=0x537");
+    const hwaddr channel = GPAI + 0x4c0;
+    const hwaddr pending = PLIC + 0x1010;
+    const uint32_t apb = BIT(20);
+    const uint32_t reset_n = BIT(24);
+    const uint32_t channel_irq = BIT(15);
+    const uint32_t channel_enable = BIT(23);
+
+    g_assert_cmphex(qtest_readl(qts, GPAI + 0xffc), ==, 0);
+    qtest_writel(qts, CMU + 0x9a4, apb | reset_n);
+    g_assert_cmphex(qtest_readl(qts, GPAI + 0xffc), ==, 0x202);
+    g_assert_cmphex(qtest_readl(qts, GPAI), ==, 16 << 2);
+    qtest_writel(qts, GPAI, channel_enable | BIT(0));
+    qtest_writel(qts, GPAI + 8, channel_irq);
+    qtest_writel(qts, channel + 0x20, BIT(8));
+    qtest_writel(qts, channel + 4, BIT(0));
+    qtest_writel(qts, channel, 0x2f01);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, GPAI + 0x10), ==, channel_irq);
+    g_assert_cmphex(qtest_readl(qts, pending) & BIT(20), ==, BIT(20));
+    g_assert_cmphex(qtest_readl(qts, channel + 0x20) >> 24, ==, 1);
+    g_assert_cmphex(qtest_readl(qts, channel + 0x24), ==, 0x537);
+    g_assert_cmphex(qtest_readl(qts, channel + 0x20) >> 24, ==, 0);
+    qtest_writel(qts, GPAI + 0xc, channel_irq);
+    g_assert_cmphex(qtest_readl(qts, GPAI + 0x10), ==, 0);
+    qtest_writel(qts, GPAI + 8, channel_irq);
+    qtest_writel(qts, channel + 4, BIT(16) | BIT(0));
+    g_assert_cmphex(qtest_readl(qts, GPAI + 0x10), ==, 0);
+    qtest_writel(qts, GPAI + 4, channel_enable);
+    g_assert_cmphex(qtest_readl(qts, GPAI), ==, (16 << 2) | BIT(0));
+    qtest_writel(qts, CMU + 0x9a4, apb);
+    qtest_writel(qts, CMU + 0x9a4, apb | reset_n);
+    g_assert_cmphex(qtest_readl(qts, GPAI), ==, 16 << 2);
+    g_assert_cmphex(qtest_readl(qts, GPAI + 8), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_codec(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t apb = BIT(20);
+    const uint32_t reset_n = BIT(24);
+
+    g_assert_cmphex(qtest_readl(qts, CODEC + 0xfc), ==, 0);
+    qtest_writel(qts, CMU + 0x830, apb | reset_n);
+    g_assert_cmphex(qtest_readl(qts, CODEC + 0xfc), ==, 0x100);
+    g_assert_cmphex(qtest_readl(qts, CODEC + 0x84), ==, 0x4000);
+    qtest_writel(qts, CODEC + 0x34, BIT(0));
+    qtest_writel(qts, CODEC + ARTINCHIP_CODEC_TX_DATA, 0x1234);
+    g_assert_cmpuint(qtest_readl(qts, CODEC + 0x3c) >> 16, ==, 127);
+    qtest_writel(qts, CMU + 0x830, reset_n);
+    qtest_writel(qts, CODEC + ARTINCHIP_CODEC_TX_DATA, 0x4321);
+    g_assert_cmphex(qtest_readl(qts, CODEC + 0xfc), ==, 0);
+    qtest_writel(qts, CMU + 0x830, apb | reset_n);
+    g_assert_cmpuint(qtest_readl(qts, CODEC + 0x3c) >> 16, ==, 127);
+    qtest_writel(qts, CMU + 0x830, apb);
+    qtest_writel(qts, CMU + 0x830, apb | reset_n);
+    g_assert_cmpuint(qtest_readl(qts, CODEC + 0x3c) >> 16, ==, 128);
+    qtest_quit(qts);
+}
+
+static void test_gtc(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t apb = BIT(20);
+    const uint32_t reset_n = BIT(24);
+
+    g_assert_cmphex(qtest_readl(qts, PRCM + 0x90c), ==, apb | reset_n);
+    g_assert_cmphex(qtest_readl(qts, GTC + 0xffc), ==, 0x100);
+    g_assert_cmphex(qtest_readl(qts, GTC + 0xc0), ==, 0x600);
+    qtest_writel(qts, GTC, BIT(0));
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmpuint(qtest_readl(qts, GTC + 8), ==, 4000);
+    qtest_writel(qts, PRCM + 0x90c, reset_n);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmpuint(qtest_readl(qts, GTC + 8), ==, 4000);
+    qtest_writel(qts, PRCM + 0x90c, apb | reset_n);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmpuint(qtest_readl(qts, GTC + 8), ==, 8000);
+    qtest_writel(qts, PRCM + 0x90c, apb);
+    qtest_writel(qts, PRCM + 0x90c, apb | reset_n);
+    g_assert_cmpuint(qtest_readl(qts, GTC + 8), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, GTC), ==, 0);
     qtest_quit(qts);
 }
 
@@ -695,6 +788,9 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/usb-host", test_usb_host);
     qtest_add_func("/artinchip-d33x/usb-device", test_usb_device);
     qtest_add_func("/artinchip-d33x/i2c", test_i2c);
+    qtest_add_func("/artinchip-d33x/gpai", test_gpai);
+    qtest_add_func("/artinchip-d33x/codec", test_codec);
+    qtest_add_func("/artinchip-d33x/gtc", test_gtc);
     qtest_add_func("/artinchip-d33x/mbox", test_mbox);
     return g_test_run();
 }

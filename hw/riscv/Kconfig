@@ -128,8 +128,11 @@ config ARTINCHIP_D33X_DEMO132
     depends on RISCV64 && TCG
     select ARTINCHIP_ADCIM
     select ARTINCHIP_CMU_V31
+    select ARTINCHIP_CODEC
     select ARTINCHIP_DMA
     select ARTINCHIP_GPIO
+    select ARTINCHIP_GPAI
+    select ARTINCHIP_GTC
     select ARTINCHIP_AXICFG
     select ARTINCHIP_I2C
     select ARTINCHIP_MTOP

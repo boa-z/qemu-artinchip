@@ -58,6 +58,15 @@ Real-time CPU interrupt delivery and debug loopback are pending.
 ADCIM v1.3 has CMU-controlled APB access and reset, module enable, calibration
 configuration and version registers. Analog calibration and conversion
 are pending.
+GPAI v2.2 exposes 16 channels with timed sampling, FIFO accounting and
+PLIC interrupt 148. The ``input-code`` property sets the 12-bit sample
+value and defaults to zero. Analog input, threshold alarms and DMA
+handshakes are pending.
+The audio codec reuses the v1.0 model with separate CMU APB and module
+clocks and reset. The D33x audio DMA routes are pending.
+The real-time global counter reuses GTC v1.0 at ``0x09050000``. The PRCM
+provides the 24 MHz input and reset. At the default divisor the counter
+advances at 4 MHz when enabled.
 
 Building and running the boot ROM
 --------------------------------
@@ -107,14 +116,23 @@ read of an EEPROM, the STOP interrupt and CMU reset.
 The mailbox test exchanges data between both apertures and checks completion
 and watermark status, the application interrupt and FIFO error handling.
 The RT UART test checks data loopback and delivery of the receive interrupt.
+The GPAI test checks a channel 15 conversion, FIFO consumption, interrupt
+delivery, interrupt acknowledgement and CMU reset.
+The codec test checks APB gating, playback FIFO accounting and CMU reset.
+The GTC test checks the counter rate, clock pause and resume, and PRCM reset.
 
 An independent SPL diagnostic loads the vendor SPL into DDR and supplies
-the initial QSPI clock state. In that run, SPL loads the NAND FIT, OpenSBI
-enters U-Boot. U-Boot reads its environment, kernel and device tree from
+the initial QSPI clock state. SPL loads the NAND FIT and OpenSBI enters
+U-Boot. U-Boot reads its environment, kernel and device tree from
 SPI NAND and enters the original Linux kernel. ADCIM v1.3, EPWM, all three
-DMA controllers, RT UART0, MTOP, AXICFG, UDC, I2C3 and the mailbox probe.
+DMA controllers, RT UART0, MTOP, AXICFG, UDC, I2C3, the mailbox and GPAI probe.
 Linux detects the SPI NAND chip and enumerates its partitions. Its remoteproc
-driver attaches to the shared rings. The next fault is a GPAI v2.2 register
-read at ``0x19251000``.
-DDR training, secondary-hart release, the E907 real-time core and boot
-through to a Linux shell remain outstanding.
+driver attaches to the shared rings. Linux registers the ALSA sound card,
+mounts the NAND UBIFS root filesystem and enters the stock Luban shell.
+Set ``QEMU_TEST_D33X_SPL`` to the vendor ``u-boot-spl-dtb.bin`` and
+``QEMU_TEST_D33X_SPL_ROM`` to the diagnostic ROM that starts the loaded SPL
+at ``0x40060100``. With ``QEMU_TEST_D33X_NAND`` set, the shell test checks
+the read-write UBIFS root mount, an IIO conversion on GPAI channel 15 and
+GTC MMIO.
+Full NAND cold boot still requires DDR training. Secondary-hart release
+and the E907 real-time core remain outstanding.
