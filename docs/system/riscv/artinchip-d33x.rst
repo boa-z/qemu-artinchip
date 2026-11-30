@@ -68,11 +68,18 @@ The Demo132 SDK device tree disables both hosts. In a diagnostic copy
 with Host1 enabled, the SDK Linux EHCI driver enumerates USB mass storage
 and reads its data through ``/dev/sda``.
 The shared ArtInChip UDC model exposes eight endpoints on D33x, with
-programmable TX FIFO depths, CMU gating and reset, and PLIC interrupt 68.
+v3 endpoint register banks, programmable TX FIFO depths, CMU gating and
+reset, and PLIC interrupt 68. With Host1 enabled, the SDK Linux configfs
+mass-storage gadget enumerates through the QEMU UDC and EHCI connection.
+The guest reads a marker and writes an 8 KiB block, which is verified
+in the gadget backing file.
 The four application I2C and two RT I2C controllers share the ArtInChip
 I2C master model with v2.0 identification, separate buses, CMU or PRCM
-gates and resets, and PLIC interrupts. I2C DMA and board-specific slaves
-are pending.
+gates and resets, and PLIC interrupts. The application buses use DMA0
+and the RT buses use the RT DMA controller. The model executes commands
+immediately and stalls DMA command writes when the receive FIFO is full.
+The SDK Linux driver writes and reads an AT24C EEPROM through I2C3 with
+DMA enabled in a diagnostic DTB. Board-specific slaves remain pending.
 Mailbox v1.1 exposes both application and real-time apertures and their
 paired 32-word FIFOs. The application interrupt is routed to PLIC 88.
 With ``-smp 3``, the real-time interrupt is routed to E907F CLIC 89. A
@@ -111,14 +118,16 @@ a PNG and a grayscale JPEG through ``/dev/aic_ve``. The decoded ARGB and
 luma buffers match their reference pixels. QTest also checks strided PNG
 pixel writes, AXI clock gating, interrupt acknowledgment and reset. With
 libavcodec enabled, the v5.1 AVC register interface decodes progressive
-single-slice I frames and unweighted P frames. P frames use the programmed
-reference list and read the reference planes from guest RAM. The single
+single-slice I frames and weighted or unweighted P frames. P frames use
+the programmed reference list and read the reference planes from guest RAM.
+The model supports the v5.1 luma and chroma weight tables. The single
 reference cache command validates its configuration and frame addresses.
 The decode backend reads the planes directly from RAM. The SDK ``mpp_test``
 compared a 16 by 16 I_PCM frame and a following CAVLC P frame against
-reference YUV with no differences. QTest checks NV21 DMA, reference-list
-write enable, cache command validation, and completion and error interrupts.
-Weighted P and B frames, multi-slice pictures, VLD consumption offsets and
+reference YUV with no differences for both weighted and unweighted streams.
+QTest checks NV21 DMA, reference-list and weight-table write enables,
+cache command validation, and completion and error interrupts.
+B frames, multi-slice pictures, VLD consumption offsets and
 AVC post-processing are pending.
 
 Display and graphics
@@ -126,8 +135,11 @@ Display and graphics
 
 ARTVG v1.0 fetches commands and packed RGB surfaces from guest RAM. It
 supports solid fill, packed RGB blits with quarter-turn rotation and
-mirroring, and a subset of alpha blending,
-with completion and error interrupts. DE v2.0 port 0 fetches its command
+mirroring, in-bounds packed RGB affine sampling, and a subset of alpha
+blending with source color keying. Completion and error interrupts report
+command execution. Affine sampling truncates the inverse matrix coordinates
+to select a source pixel. Hardware interpolation and edge modes are pending.
+DE v2.0 port 0 fetches its command
 descriptors and scanout buffer from guest RAM. The display clock drives
 vblank and the pending buffer becomes active at the frame boundary. The
 Demo132 display path uses DSI0, the separate TX D-PHY0 and the panel mode
@@ -149,6 +161,9 @@ check all 614,400 pixels of the 1024 by 600 QMP screen dump, including
 28,800-pixel image against the SDK source asset. The SDK
 ``artvg_ge_blit_drm`` test also compares the entire scanout after a
 90-degree rotation and horizontal mirroring of a 240 by 120 source image.
+The same SDK blit test checks a two-to-one affine scale at a nonzero
+destination offset, and the SDK blend test checks color keying. Both tests
+compare the entire scanout.
 The SDK DRM helper submitted two distinct framebuffer IDs in sequence.
 Each vblank-completed submission produced the expected 614,400 pixels.
 
