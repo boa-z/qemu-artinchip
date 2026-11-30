@@ -1557,6 +1557,16 @@ static void test_artvg(void)
     const uint32_t invalid_chroma[] = {
         0x00240005, CMU,
     };
+    const uint32_t gradient[] = {
+        0x08000040, 0xff000000, 0xff000001, 0xff000002, 0xff000003,
+        0xff000004, 0xff000005, 0xff000006, 0xff000007,
+        0xff000008, 0xff000009, 0xff00000a, 0xff00000b,
+        0xff00000c, 0xff00000d, 0xff00000e, 0xff00000f,
+        0x0034000c, 0x3fffc000, 0x8000, 0x10000,
+        0x001c0005, BIT(14) | 7, 0,
+    };
+    const uint32_t reflect[] = { 0x001c0005, BIT(14) | 11 };
+    const uint32_t repeat[] = { 0x001c0005, BIT(14) | 15 };
 
     qtest_memset(qts, output, 0x5a, 32);
     qtest_writel(qts, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
@@ -1688,6 +1698,22 @@ static void test_artvg(void)
     artvg_submit(qts, invalid_chroma, ARRAY_SIZE(invalid_chroma), 0);
     artvg_complete(qts, 2);
     g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xffffeaa8);
+
+    artvg_submit(qts, gradient, ARRAY_SIZE(gradient), 0);
+    artvg_complete(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff000000);
+    g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff000004);
+    g_assert_cmphex(qtest_readl(qts, output + 20), ==, 0xff00000c);
+    g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xff00000f);
+
+    artvg_submit(qts, reflect, ARRAY_SIZE(reflect), 0);
+    artvg_complete(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff000004);
+    g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xff00000c);
+    artvg_submit(qts, repeat, ARRAY_SIZE(repeat), 0);
+    artvg_complete(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff00000c);
+    g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xff000004);
     qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(22));
     g_assert_cmphex(qtest_readl(qts, ARTVG + 0xffc), ==, 0);
     qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(24));

@@ -17,6 +17,7 @@
 #define VG_SRC 0x010
 #define VG_SRC_FUNC 0x01c
 #define VG_FILL_COLOR 0x030
+#define VG_GRADIENT 0x034
 #define VG_LUT_BASE 0x048
 #define VG_LUT_HIGH 0x04c
 #define VG_MASK_BASE 0x050
@@ -32,11 +33,14 @@
 #define VG_CMD_OFFSET 0x138
 #define VG_CMD_LENGTH 0x13c
 #define VG_FILTER 0x180
+#define VG_COLOR_LUT 0x800
+#define VG_COLOR_LUT_SIZE 256
 #define VG_VERSION 0xffc
 #define VG_MMIO_SIZE 0x1000
 #define VG_DONE BIT(0)
 #define VG_ERROR BIT(1)
 #define VG_SOLID_FILL BIT(14)
+#define VG_GRADIENT_FIELDS (VG_SOLID_FILL | 0xf)
 #define VG_AFFINE BIT(16)
 #define VG_PROJECTIVE BIT(17)
 #define VG_LUT_CONFIG_MASK MAKE_64BIT_MASK(27, 5)
@@ -253,6 +257,22 @@ static void vg_csc3_matrix(int matrix[3][4], unsigned mode)
     }
 }
 
+static uint32_t vg_gradient_color(const uint32_t *lut, unsigned mode,
+                                   unsigned spread, int64_t phase)
+{
+    unsigned index_shift = 6 + 2 * mode;
+
+    if (spread == 1) {
+        phase = CLAMP(phase, 0, 65535);
+    } else if (spread == 2) {
+        phase = (uint64_t)phase & 0x1ffff;
+        phase = MIN(65535, MIN(phase, 0x20000 - phase));
+    } else {
+        phase = (uint64_t)phase & 0xffff;
+    }
+    return lut[phase >> index_shift];
+}
+
 static uint32_t vg_blend(uint32_t src, uint32_t dst, uint32_t src_ctrl,
                          uint32_t dst_ctrl, uint32_t blend)
 {
@@ -296,6 +316,13 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     uint32_t func = s->regs[VG_SRC_FUNC / 4];
     uint32_t blend = s->regs[VG_BLEND / 4];
     bool fill = func & VG_SOLID_FILL;
+    unsigned fill_mode = fill ? extract32(func, 0, 2) : 0;
+    unsigned spread = extract32(func, 2, 2);
+    const uint32_t *gradient = s->regs + VG_GRADIENT / 4;
+    const uint32_t *lut_colors = s->regs + VG_COLOR_LUT / 4;
+    int64_t gradient_origin = sextract32(gradient[0], 0, 30);
+    int64_t gradient_x = sextract32(gradient[1], 0, 22);
+    int64_t gradient_y = sextract32(gradient[2], 0, 22);
     bool alpha = blend & BIT(0);
     bool keying = blend & BIT(1);
     bool use_mask = func & VG_MASK_ENABLE;
@@ -326,7 +353,8 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
 
     if (!width || !height || width * height > *budget || width > 4096 ||
         height > 4096 ||
-        (fill ? func != VG_SOLID_FILL : !affine && !projective &&
+        (fill ? (func & ~VG_GRADIENT_FIELDS) || (fill_mode && !spread) :
+         !affine && !projective &&
          (func & ~(VG_ROTATION_MASK | VG_H_FLIP | VG_V_FLIP |
                    VG_MASK_ENABLE))) ||
         (use_mask && (alpha || rotation || (func & (VG_H_FLIP | VG_V_FLIP)))) ||
@@ -424,7 +452,11 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
             unsigned index = row * width + col;
             uint32_t pixel = s->regs[VG_FILL_COLOR / 4];
 
-            if (!fill) {
+            if (fill_mode) {
+                pixel = vg_gradient_color(lut_colors, fill_mode, spread,
+                                          gradient_origin + row * gradient_y +
+                                          col * gradient_x);
+            } else if (!fill) {
                 unsigned src_col = col;
                 unsigned src_row = row;
                 bool sample = true;
@@ -499,7 +531,9 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
 static bool vg_command_reg(unsigned offset)
 {
     return (offset >= VG_SRC && offset < VG_CMD_BASE) ||
-           (offset >= VG_FILTER && offset <= 0x190);
+           (offset >= VG_FILTER && offset <= 0x190) ||
+           (offset >= VG_COLOR_LUT &&
+            offset < VG_COLOR_LUT + VG_COLOR_LUT_SIZE * sizeof(uint32_t));
 }
 
 static bool vg_run(ArtInChipARTVGState *s)
