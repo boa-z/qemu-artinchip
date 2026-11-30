@@ -19,6 +19,8 @@
 #define VG_FILL_COLOR 0x030
 #define VG_LUT_BASE 0x048
 #define VG_LUT_HIGH 0x04c
+#define VG_MASK_BASE 0x050
+#define VG_MASK_STRIDE 0x054
 #define VG_AFFINE_MATRIX 0x058
 #define VG_DST 0x0b0
 #define VG_BLEND 0x0d0
@@ -45,6 +47,7 @@
 #define VG_AFFINE_UNIT (1 << VG_AFFINE_FRAC_BITS)
 #define VG_H_FLIP BIT(7)
 #define VG_V_FLIP BIT(6)
+#define VG_MASK_ENABLE BIT(8)
 #define VG_ROTATION_MASK (BIT(5) | BIT(4))
 #define VG_PIXEL_BUDGET (32 * MiB)
 
@@ -184,11 +187,10 @@ static bool vg_surface(const uint32_t *regs, bool source, bool write,
                                   width * surface->bpp, write);
 }
 
-static uint8_t *vg_read_surface(const VGSurface *surface,
-                                unsigned width, unsigned height)
+static uint8_t *vg_read_rows(hwaddr base, unsigned stride,
+                             unsigned row_bytes, unsigned height)
 {
     const MemTxAttrs attrs = { .memory = true };
-    unsigned row_bytes = width * surface->bpp;
     g_autofree uint8_t *pixels = g_try_malloc_n(height, row_bytes);
 
     if (!pixels) {
@@ -196,7 +198,7 @@ static uint8_t *vg_read_surface(const VGSurface *surface,
     }
     for (unsigned row = 0; row < height; row++) {
         if (dma_memory_read(&address_space_memory,
-                            surface->base + row * (hwaddr)surface->stride,
+                            base + row * (hwaddr)stride,
                             pixels + row * row_bytes, row_bytes,
                             attrs) != MEMTX_OK) {
             return NULL;
@@ -250,6 +252,7 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     bool fill = func & VG_SOLID_FILL;
     bool alpha = blend & BIT(0);
     bool keying = blend & BIT(1);
+    bool use_mask = func & VG_MASK_ENABLE;
     uint32_t key = s->regs[VG_COLOR_KEY / 4] & 0xffffff;
     bool affine = (func & ~(VG_AFFINE_PAD_MASK | VG_AFFINE_FILL_BG)) ==
                   VG_AFFINE;
@@ -268,12 +271,15 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     g_autofree uint8_t *lut_data = NULL;
     g_autofree uint8_t *src_pixels = NULL;
     g_autofree uint8_t *dst_pixels = NULL;
+    g_autofree uint8_t *mask_pixels = NULL;
     g_autofree uint8_t *line = NULL;
 
     if (!width || !height || width * height > *budget || width > 4096 ||
         height > 4096 ||
         (fill ? func != VG_SOLID_FILL : !affine && !projective &&
-         (func & ~(VG_ROTATION_MASK | VG_H_FLIP | VG_V_FLIP))) ||
+         (func & ~(VG_ROTATION_MASK | VG_H_FLIP | VG_V_FLIP |
+                   VG_MASK_ENABLE))) ||
+        (use_mask && (alpha || rotation || (func & (VG_H_FLIP | VG_V_FLIP)))) ||
         (out[0] & ~(MAKE_64BIT_MASK(8, 7) | MAKE_64BIT_MASK(2, 2))) ||
         (blend & ~(BIT(16) | MAKE_64BIT_MASK(8, 6) | BIT(1) | BIT(0))) ||
         (keying && !alpha) ||
@@ -317,7 +323,8 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
             !vg_surface(src, true, false, src_width, src_height, &input)) {
             return false;
         }
-        src_pixels = vg_read_surface(&input, src_width, src_height);
+        src_pixels = vg_read_rows(input.base, input.stride,
+                                   src_width * input.bpp, src_height);
         if (!src_pixels) {
             return false;
         }
@@ -329,8 +336,23 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
             !vg_surface(dst, false, false, width, height, &background)) {
             return false;
         }
-        dst_pixels = vg_read_surface(&background, width, height);
+        dst_pixels = vg_read_rows(background.base, background.stride,
+                                   width * background.bpp, height);
         if (!dst_pixels) {
+            return false;
+        }
+    }
+    if (use_mask) {
+        hwaddr base = s->regs[VG_MASK_BASE / 4];
+        unsigned stride = extract32(s->regs[VG_MASK_STRIDE / 4], 0, 16);
+
+        if (width > stride ||
+            !artinchip_graphics_ram(base, (height - 1) * (hwaddr)stride +
+                                    width, false)) {
+            return false;
+        }
+        mask_pixels = vg_read_rows(base, stride, width, height);
+        if (!mask_pixels) {
             return false;
         }
     }
@@ -376,6 +398,12 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
                 }
             }
 
+            if (mask_pixels) {
+                unsigned coverage = mask_pixels[index];
+
+                pixel = deposit32(pixel, 24, 8,
+                                  ((pixel >> 24) * coverage + 127) / 255);
+            }
             if (alpha) {
                 uint32_t back = artinchip_rgb_load(
                     dst_pixels + index * background.bpp, background.format);

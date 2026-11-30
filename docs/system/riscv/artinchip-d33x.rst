@@ -145,6 +145,9 @@ formats and bilinearly interpolates the inverse coordinates between grid
 points. It uses the same packed RGB sampling and explicit edge fill as the
 affine path. Silicon interpolation precision and cropped LUT layouts need
 separate validation.
+Unrotated RGB copies can fetch an A8 mask through a separate DMA address
+and stride. The mask scales the alpha of each output pixel. QTest checks
+partial and zero alpha, row stride and rejection of MMIO as mask input.
 DE v2.0 port 0 fetches its command
 descriptors and scanout buffer from guest RAM. The display clock drives
 vblank and the pending buffer becomes active at the frame boundary. The
