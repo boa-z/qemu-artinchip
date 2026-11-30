@@ -134,7 +134,7 @@ class ArtInChipD13x(QemuSystemTest):
             flash.truncate(16 * 1024 * 1024)
         self._launch_nor_backend(backend)
 
-    def _launch_nor_backend(self, backend):
+    def _launch_nor_backend(self, backend, *args):
         self.set_machine('artinchip-d133cbv-nor')
         self.require_accelerator('tcg')
         self.vm.set_console()
@@ -142,7 +142,7 @@ class ArtInChipD13x(QemuSystemTest):
         self.vm.add_args('-accel', 'tcg', '-machine', 'boot-nor=on',
                          '-audio', 'driver=none', '-nic', 'none',
                          '-drive', drive,
-                         '-device', 'w25q128,bus=qspi0,drive=nor')
+                         '-device', 'w25q128,bus=qspi0,drive=nor', *args)
         self.vm.launch()
 
     def test_nor_boot_reset(self):
@@ -172,10 +172,16 @@ class ArtInChipD13x(QemuSystemTest):
         image = os.environ.get('QEMU_TEST_D133CBV_NOR')
         if not image:
             self.skipTest('Set QEMU_TEST_D133CBV_NOR to a stock D133CBV NOR image')
-        self._launch_nor_backend(image)
+        self._launch_nor_backend(image, '-global',
+                                 'artinchip-psadc-v10.sample-code=1335')
         self._check_vendor_nor_shell()
         exec_command_and_wait_for_pattern(self, 'test_dma_memcpy 4096',
                                           'DMA test succeed!')
+        exec_command_and_wait_for_pattern(self, 'test_psadc -n 1',
+                                          'Ch0_ADC', failure_message='timeout')
+        sample = wait_for_console_pattern(self, 'aic />',
+                                          failure_message='Read timeout!')
+        self.assertIn(b'1335', sample.split())
         self.vm.cmd('system_reset')
         self._check_vendor_nor_shell()
         exec_command_and_wait_for_pattern(self, 'reboot', 'Restarting system')

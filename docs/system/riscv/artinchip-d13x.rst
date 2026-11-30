@@ -255,6 +255,9 @@ temporary snapshot::
     meson test -C build --print-errorlogs func-riscv32-artinchip_d13x
 
 The D13x SoC shares the existing CAN, ADCIM, TSEN and PSADC models.
+The stock NOR functional test runs ``test_psadc -n 1`` from RT-Thread
+and checks that an interrupt-driven conversion returns the configured
+12-bit PSADC sample code.
 The GPAI V1.0 model handles CPU-driven single and periodic sampling,
 FIFO counts and interrupt delivery to CLIC. It supplies deterministic
 midscale samples and uses a nominal 24 MHz clock for acquisition timing.
