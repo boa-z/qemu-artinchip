@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import time
 
@@ -63,7 +64,8 @@ class ArtInChipD33x(QemuSystemTest):
         else:
             self.fail('PBP2 did not start ZQ calibration')
         for address, expected in ((0x18400004, 1), (0x18500098, 0x80db),
-                                  (0x1850009c, 0x80aa), (0x18500164, 0)):
+                                  (0x1850009c, 0x80aa), (0x18500164, 0),
+                                  (0x0900f10c, 0)):
             value = self.vm.cmd('human-monitor-command',
                                 command_line=f'xp /1wx {address:#x}')
             self.assertTrue(value.strip().endswith(f': {expected:#010x}'),
@@ -76,6 +78,48 @@ class ArtInChipD33x(QemuSystemTest):
             flash.truncate(65536 * 2112)
         self.launch_with_nand(image, self.build_boot_rom())
         wait_for_console_pattern(self, 'D33x boot ROM: invalid NAND page table')
+
+    def test_pbp2_without_ddr_size(self):
+        def checksum_word(data):
+            words = struct.iter_unpack('<I', data)
+            return (0xffffffff - sum(word for word, in words)) & 0xffffffff
+
+        version = 0x10001
+        page_bytes = 2048
+        spare = b'\xff' * 64
+        spl_load = 0x40060000
+        spl = bytearray(0x200)
+        pbp = bytearray(36)
+        private = bytearray(36)
+        struct.pack_into('<4sIII', pbp, 0, b'PBP2', 0, version, len(pbp))
+        struct.pack_into('<I', pbp, 32, 0x00008067)
+        struct.pack_into('<I', pbp, 4, checksum_word(pbp))
+        struct.pack_into('<4sIII', private, 0, b'PDAT', 0, version,
+                         len(private))
+        struct.pack_into('<I', private, 4, checksum_word(private))
+        struct.pack_into('<4s7I', spl, 0, b'AIC ', 0, version, len(spl),
+                         0, 4, spl_load, spl_load + 0x100)
+        struct.pack_into('<I', spl, 0x100, 0x0000006f)
+        struct.pack_into('<4I', spl, 0x40, 0x144, len(private), 0x120, len(pbp))
+        spl[0x120:0x144] = pbp
+        spl[0x144:0x168] = private
+        struct.pack_into('<I', spl, 4, checksum_word(spl))
+
+        table = bytearray(page_bytes)
+        struct.pack_into('<4sIH', table, 0, b'AICP', 2, page_bytes)
+        struct.pack_into('<5I', table, 40, 1, 0, 0, 0, checksum_word(spl))
+        struct.pack_into('<I', table, page_bytes - 4, checksum_word(table))
+        image = self.scratch_file('pbp2-no-ddr-size.raw')
+        with open(image, 'wb') as flash:
+            flash.write(table + spare)
+            flash.write(spl.ljust(page_bytes, b'\xff') + spare)
+            flash.truncate(65536 * (page_bytes + len(spare)))
+        self.launch_with_nand(image, self.build_boot_rom(), '-device',
+                              'loader,addr=0x0900f10c,data=128,data-len=4')
+        wait_for_console_pattern(self, 'D33x boot ROM: SPI NAND PBP2',
+                                 failure_message='invalid PBP2 or private data')
+        wait_for_console_pattern(self, 'PBP2 did not report a usable DDR size',
+                                 failure_message='SPI NAND SPL')
 
     def test_vendor_spl_linux_shell(self):
         image = os.getenv('QEMU_TEST_D33X_NAND')
