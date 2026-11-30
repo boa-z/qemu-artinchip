@@ -351,7 +351,10 @@ ArtInChip UDC at ``0x10200000``, with CLIC source 34 and separate UDC and
 PHY clocks. The `D13x USB register manual
 <https://aicdoc.artinchip.com/topics/ic/usb-device/usbdev-register-d13x.html>`__
 describes the register layout. QTest checks clock gating, UDC reset and
-role switching. Device-mode transfers on Demo88 remain to be validated.
+role switching. A separate EP0 PIO test uses the EHCI controller as a
+test-only USB peer by driving its role input independently. It receives
+a USB SETUP packet through the UDC RX FIFO, reads the response through
+the host and verifies the payload, FIFO thresholds and CLIC source 34.
 The D13x `address map
 <https://aicdoc.artinchip.com/topics/product/memory-maps-d13x-d13x.html>`__
 and `CMU register list
