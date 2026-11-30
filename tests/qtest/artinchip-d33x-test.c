@@ -22,6 +22,7 @@
 #define RT_XPWM2 0x01240200
 #define USB_HOST0 0x10210000
 #define USB_HOST1 0x10220000
+#define ADCIM 0x19250000
 
 static void test_cmu(void)
 {
@@ -200,6 +201,37 @@ static void test_board_registers(void)
     qtest_quit(qts);
 }
 
+static void test_adcim(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t apb = BIT(20);
+    const uint32_t reset_n = BIT(24);
+
+    qtest_writel(qts, CMU + 0x9a0, apb);
+    g_assert_cmphex(qtest_readl(qts, ADCIM + 0xffc), ==, 0);
+    qtest_writel(qts, CMU + 0x9a0, apb | reset_n);
+    g_assert_cmphex(qtest_readl(qts, ADCIM + 0xffc), ==, 0x103);
+    g_assert_cmphex(qtest_readl(qts, ADCIM + 4), ==, 0x08002f00);
+    g_assert_cmphex(qtest_readl(qts, ADCIM + 8), ==, BIT(6));
+    qtest_writel(qts, ADCIM, BIT(6) | BIT(5));
+    g_assert_cmphex(qtest_readl(qts, ADCIM), ==, BIT(6));
+    qtest_writel(qts, ADCIM + 4, 0x3100ff02);
+    g_assert_cmphex(qtest_readl(qts, ADCIM + 4), ==, 0x0800ff02);
+    qtest_writel(qts, ADCIM + 4, 0xb100ff02);
+    g_assert_cmphex(qtest_readl(qts, ADCIM + 4), ==, 0x3100ff02);
+
+    qtest_writel(qts, CMU + 0x9a0, reset_n);
+    qtest_writel(qts, ADCIM, 0);
+    g_assert_cmphex(qtest_readl(qts, ADCIM + 0xffc), ==, 0);
+    qtest_writel(qts, CMU + 0x9a0, apb | reset_n);
+    g_assert_cmphex(qtest_readl(qts, ADCIM), ==, BIT(6));
+    qtest_writel(qts, CMU + 0x9a0, apb);
+    qtest_writel(qts, CMU + 0x9a0, apb | reset_n);
+    g_assert_cmphex(qtest_readl(qts, ADCIM), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, ADCIM + 4), ==, 0x08002f00);
+    qtest_quit(qts);
+}
+
 static void test_sdmc(void)
 {
     g_autofree char *path = NULL;
@@ -342,6 +374,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/cmu", test_cmu);
     qtest_add_func("/artinchip-d33x/ddr-apb", test_ddr_apb);
     qtest_add_func("/artinchip-d33x/ddr-dfi", test_ddr_dfi);
+    qtest_add_func("/artinchip-d33x/adcim", test_adcim);
     qtest_add_func("/artinchip-d33x/nand-idma", test_nand_idma);
     qtest_add_func("/artinchip-d33x/board-registers", test_board_registers);
     qtest_add_func("/artinchip-d33x/sdmc", test_sdmc);

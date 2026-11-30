@@ -125,6 +125,7 @@ config ARTINCHIP_D33X_DEMO132
     bool
     default y
     depends on RISCV64 && TCG
+    select ARTINCHIP_ADCIM
     select ARTINCHIP_CMU_V31
     select ARTINCHIP_GPIO
     select ARTINCHIP_QSPI
