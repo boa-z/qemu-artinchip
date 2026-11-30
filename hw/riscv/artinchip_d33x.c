@@ -6,6 +6,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
+#include "hw/core/split-irq.h"
 #include "hw/dma/artinchip_dma.h"
 #include "hw/gpio/artinchip_gpio.h"
 #include "hw/intc/riscv_aclint.h"
@@ -23,6 +24,7 @@
 #include "hw/ssi/artinchip_qspi.h"
 #include "hw/timer/artinchip_epwm.h"
 #include "hw/timer/artinchip_xpwm.h"
+#include "hw/usb/artinchip_udc.h"
 #include "hw/usb/artinchip_usb.h"
 #include "hw/watchdog/artinchip_wdt.h"
 #include "system/address-spaces.h"
@@ -69,6 +71,8 @@
 #define D33X_WDT_IRQ 139
 #define D33X_RPWM_BASE 0x01240000
 #define D33X_RPWM_STRIDE 0x100
+#define D33X_USB_DEV_BASE 0x10200000
+#define D33X_USB_DEV_IRQ 68
 #define D33X_USB_HOST0_BASE 0x10210000
 #define D33X_USB_HOST_STRIDE 0x10000
 #define D33X_USB_HOST0_IRQ 69
@@ -116,6 +120,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
     DeviceState *axicfg = qdev_new(TYPE_ARTINCHIP_AXICFG);
     DeviceState *mtop = qdev_new(TYPE_ARTINCHIP_MTOP);
+    DeviceState *udc = qdev_new(TYPE_ARTINCHIP_UDC);
+    DeviceState *usb_role = qdev_new(TYPE_SPLIT_IRQ);
     DeviceState *prcm = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *syscfg = qdev_new(TYPE_ARTINCHIP_SYSCFG);
     DeviceState *ddr = qdev_new(TYPE_ARTINCHIP_D33X_DDR);
@@ -259,6 +265,25 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     qdev_connect_gpio_out_named(syscfg, "usb-pll", 0,
                                qdev_get_gpio_in_named(cmu, "usb-pll", 0));
 
+    object_property_add_child(OBJECT(soc), "udc", OBJECT(udc));
+    qdev_prop_set_bit(udc, "v30", true);
+    qdev_connect_clock_in(udc, "clock", qdev_get_clock_out(cmu, "usbd"));
+    qdev_connect_clock_in(udc, "phy-clock", qdev_get_clock_out(cmu, "usbphy0"));
+    qdev_connect_gpio_out_named(cmu, "usb-dev-reset", 0,
+                               qdev_get_gpio_in_named(udc, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(udc), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(udc), 0, D33X_USB_DEV_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(udc), 0,
+                       qdev_get_gpio_in(plic, D33X_USB_DEV_IRQ));
+
+    object_property_add_child(OBJECT(soc), "usb0-role", OBJECT(usb_role));
+    qdev_prop_set_uint16(usb_role, "num-lines", 2);
+    qdev_realize_and_unref(usb_role, NULL, &error_fatal);
+    qdev_connect_gpio_out_named(syscfg, "usb-device", 0,
+                               qdev_get_gpio_in(usb_role, 0));
+    qdev_connect_gpio_out(usb_role, 0,
+                         qdev_get_gpio_in_named(udc, "device-mode", 0));
+
     for (unsigned index = 0; index < 2; index++) {
         g_autofree char *name = g_strdup_printf("usbh%u", index);
         g_autofree char *phy = g_strdup_printf("usbphy%u", index);
@@ -275,9 +300,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                                    qdev_get_gpio_in_named(usb, "reset", 1));
         sysbus_realize_and_unref(usb_bus, &error_fatal);
         if (!index) {
-            qemu_irq role = qdev_get_gpio_in_named(usb, "device-mode", 0);
-
-            qdev_connect_gpio_out_named(syscfg, "usb-device", 0, role);
+            qdev_connect_gpio_out(usb_role, 1,
+                                 qdev_get_gpio_in_named(usb, "device-mode", 0));
         }
         sysbus_mmio_map(usb_bus, 0,
                         D33X_USB_HOST0_BASE + index * D33X_USB_HOST_STRIDE);

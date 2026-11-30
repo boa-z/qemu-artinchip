@@ -19,6 +19,7 @@
 #define CMU_DMA0 0x400
 #define CMU_DMA1 0x404
 #define CMU_DMA_COUNT 2
+#define CMU_USB_DEV 0x41c
 #define CMU_USB_HOST0 0x420
 #define CMU_USB_HOST1 0x424
 #define CMU_USB_PHY0 0x430
@@ -70,6 +71,7 @@ struct ArtInChipCMUV31State {
     Clock *qspi;
     Clock *ddrc;
     Clock *ddr_phy;
+    Clock *usb_dev;
     Clock *usb_host[CMU_USB_COUNT];
     Clock *usb_phy[CMU_USB_COUNT];
     Clock *sdmc[CMU_SDMC_COUNT];
@@ -83,6 +85,7 @@ struct ArtInChipCMUV31State {
     qemu_irq qspi_enable;
     qemu_irq qspi_reset;
     qemu_irq ddr_apb_reset[2];
+    qemu_irq usb_dev_reset;
     qemu_irq usb_host_reset[CMU_USB_COUNT];
     qemu_irq usb_phy_reset[CMU_USB_COUNT];
     qemu_irq sdmc_reset[CMU_SDMC_COUNT];
@@ -244,6 +247,9 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     qemu_set_irq(s->qspi_enable, (gate & (CMU_AHB | CMU_RESET_N)) ==
                  (CMU_AHB | CMU_RESET_N));
     qemu_set_irq(s->qspi_reset, !(gate & CMU_RESET_N));
+    clock_update_hz(s->usb_dev,
+                    (s->regs[CMU_USB_DEV / 4] & (CMU_AHB | CMU_RESET_N)) ==
+                    (CMU_AHB | CMU_RESET_N) ? ahb_rate : 0);
     for (unsigned index = 0; index < CMU_USB_COUNT; index++) {
         uint32_t host = s->regs[CMU_USB_HOST0 / 4 + index];
         uint32_t phy = s->regs[CMU_USB_PHY0 / 4 + index];
@@ -337,6 +343,12 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     case CMU_ADCIM:
         value &= CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N | 0x3f;
         break;
+    case CMU_USB_DEV:
+        value &= CMU_AHB | CMU_RESET_N;
+        if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+            qemu_irq_pulse(s->usb_dev_reset);
+        }
+        break;
     case CMU_USB_HOST0 ... CMU_USB_HOST1:
         value &= CMU_AHB | CMU_RESET_N;
         if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
@@ -376,7 +388,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         offset == CMU_DMA0 || (!s->rt_domain && offset == CMU_DMA1) ||
         offset == CMU_ADCIM || offset == CMU_PLL_INT1 ||
         offset == CMU_DDR || offset == CMU_DDR_PHY ||
-        (offset >= CMU_USB_HOST0 && offset <= CMU_USB_HOST1) ||
+        (offset >= CMU_USB_DEV && offset <= CMU_USB_HOST1) ||
         (offset >= CMU_USB_PHY0 && offset <= CMU_USB_PHY1) ||
         offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0 + 4 ||
         (offset >= CMU_SDMC0 && offset <= CMU_SDMC2)) {
@@ -421,6 +433,8 @@ static void cmu_v31_init(Object *obj)
         s->usb_phy[index] = qdev_init_clock_out(dev, phy);
     }
     qdev_init_gpio_in_named(dev, cmu_v31_usb_pll, "usb-pll", 1);
+    s->usb_dev = qdev_init_clock_out(dev, "usbd");
+    qdev_init_gpio_out_named(dev, &s->usb_dev_reset, "usb-dev-reset", 1);
     qdev_init_gpio_out_named(dev, s->usb_host_reset, "usb-host-reset",
                             CMU_USB_COUNT);
     qdev_init_gpio_out_named(dev, s->usb_phy_reset, "usb-phy-reset",
