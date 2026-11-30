@@ -868,8 +868,13 @@ the software test coverage. Every row is pending physical board comparison.
      - Read-only virtual fuses through the shadow window and direct read
        command, with bus and module gates. The board sets the DDR3 128 MiB
        feature field using the encoding in Luban-Lite ``ram_param.c``.
-       Other fuse words are blank. Programming, factory IDs, security
-       authentication and physical read timing remain open. The Luban
+       The boot and security configuration words at ``0x30`` and ``0x38``
+       default to zero and can be set for register diagnostics with
+       ``-global artinchip-sid.boot-config-word=VALUE`` and
+       ``-global artinchip-sid.security-word=VALUE``. ROM boot selection
+       and SPI encryption are independent of these diagnostic settings.
+       Programming, factory IDs, security authentication and physical read
+       timing remain open. The Luban
        Linux SID probe and the Luban-Lite DDR information read run on QEMU.
    * - CAN
      - Partially implemented

@@ -124,6 +124,7 @@
 #define SID_READ_DATA  0x1901000c
 #define SID_TIMING     0x19010010
 #define SID_FEATURE    0x19010224
+#define SID_SHADOW     0x19010200
 #define SID_READ       0x0a1c0010
 #define NAND_PAGE      (2048 + 64)
 #define NAND_IMAGE     (NAND_PAGE * 65536)
@@ -2323,6 +2324,39 @@ static void test_sid(void)
     qtest_quit(qts);
 }
 
+static void test_sid_boot_fuses(void)
+{
+    static const struct {
+        uint32_t offset;
+        uint32_t value;
+    } fuses[] = { { 0x30, 0x8000 }, { 0x38, 0x90000 } };
+    QTestState *qts = qtest_init("-M artinchip-d213-evb "
+        "-global artinchip-sid.boot-config-word=0x8000 "
+        "-global artinchip-sid.security-word=0x90000");
+
+    qtest_writel(qts, CMU_SID, 0x1100);
+    for (unsigned index = 0; index < ARRAY_SIZE(fuses); index++) {
+        unsigned offset = fuses[index].offset;
+
+        qtest_writel(qts, SID_SHADOW + offset, UINT32_MAX);
+        g_assert_cmphex(qtest_readl(qts, SID_SHADOW + offset), ==,
+                        fuses[index].value);
+        qtest_writel(qts, SID_ADDRESS, offset);
+        qtest_writel(qts, SID_CONTROL, SID_READ);
+        g_assert_cmphex(qtest_readl(qts, SID_READ_DATA), ==,
+                        fuses[index].value);
+    }
+
+    qtest_system_reset(qts);
+    qtest_writel(qts, CMU_SID, 0x1100);
+    g_assert_cmphex(qtest_readl(qts, SID_READ_DATA), ==, 0);
+    for (unsigned index = 0; index < ARRAY_SIZE(fuses); index++) {
+        g_assert_cmphex(qtest_readl(qts, SID_SHADOW + fuses[index].offset), ==,
+                        fuses[index].value);
+    }
+    qtest_quit(qts);
+}
+
 static void test_can(void)
 {
     QTestState *qts = qtest_init("-object can-bus,id=lab "
@@ -4101,6 +4135,7 @@ int main(int argc, char **argv)
                         GINT_TO_POINTER(true), test_dma_qspi);
     qtest_add_func("/artinchip-d213/dma-qspi-quantum", test_dma_qspi_quantum);
     qtest_add_func("/artinchip-d213/sid", test_sid);
+    qtest_add_func("/artinchip-d213/sid-boot-fuses", test_sid_boot_fuses);
     qtest_add_func("/artinchip-d213/rtc", test_rtc);
     qtest_add_func("/artinchip-d213/i2c", test_i2c);
     qtest_add_func("/artinchip-d213/gt911", test_gt911);
