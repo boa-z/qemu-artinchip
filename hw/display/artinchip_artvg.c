@@ -19,6 +19,7 @@
 #define VG_FILL_COLOR 0x030
 #define VG_DST 0x0b0
 #define VG_BLEND 0x0d0
+#define VG_COLOR_KEY 0x0d4
 #define VG_OUTPUT 0x100
 #define VG_THRESHOLD 0x128
 #define VG_CMD_BASE 0x130
@@ -140,6 +141,8 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     uint32_t blend = s->regs[VG_BLEND / 4];
     bool fill = func & VG_SOLID_FILL;
     bool alpha = blend & BIT(0);
+    bool keying = blend & BIT(1);
+    uint32_t key = s->regs[VG_COLOR_KEY / 4] & 0xffffff;
     unsigned width = extract32(out[1], 0, 14);
     unsigned height = extract32(out[1], 16, 14);
     unsigned rotation = extract32(func, 4, 2);
@@ -155,7 +158,8 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
         (fill ? func != VG_SOLID_FILL :
          (func & ~(VG_ROTATION_MASK | VG_H_FLIP | VG_V_FLIP))) ||
         (out[0] & ~(MAKE_64BIT_MASK(8, 7) | MAKE_64BIT_MASK(2, 2))) ||
-        (blend & ~(BIT(16) | MAKE_64BIT_MASK(8, 6) | BIT(0))) ||
+        (blend & ~(BIT(16) | MAKE_64BIT_MASK(8, 6) | BIT(1) | BIT(0))) ||
+        (keying && !alpha) ||
         (s->regs[VG_FILTER / 4] & BIT(0)) ||
         (s->regs[VG_THRESHOLD / 4] & BIT(0)) ||
         !vg_surface(out, false, true, width, height, &output)) {
@@ -213,7 +217,11 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
                 uint32_t back = artinchip_rgb_load(
                     dst_pixels + index * background.bpp, background.format);
 
-                pixel = vg_blend(pixel, back, src[0], dst[0], blend);
+                if (keying && (pixel & 0xffffff) == key) {
+                    pixel = back;
+                } else {
+                    pixel = vg_blend(pixel, back, src[0], dst[0], blend);
+                }
             }
             artinchip_rgb_store(line + col * output.bpp, output.format, pixel);
         }
