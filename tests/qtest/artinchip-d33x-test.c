@@ -34,6 +34,7 @@
 #define CODEC 0x18610000
 #define VE 0x18c00000
 #define VE_PNG (VE + 0x100)
+#define VE_PIC (VE + 0x600)
 #define VE_IRQ 138
 #define ARTVG 0x18b00000
 #define ARTVG_IRQ 137
@@ -957,6 +958,79 @@ static void test_rt_uart(void)
     qtest_quit(qts);
 }
 
+#ifdef CONFIG_ARTINCHIP_VE_AVC
+static void test_ve_avc(void)
+{
+    const uint32_t luma_addr = DDR + 0x1000;
+    const uint32_t chroma_addr = DDR + 0x2000;
+    uint8_t slice[2 + 256 + 128 + 1] = { 0x01, 0xa0 };
+    uint8_t luma[256], chroma[128];
+    QTestState *qts = qtest_init(MACHINE);
+
+    for (unsigned index = 0; index < sizeof(luma); index++) {
+        slice[2 + index] = 32 + index % 64;
+    }
+    memset(slice + 2 + sizeof(luma), 0x58, sizeof(chroma) / 2);
+    memset(slice + 2 + sizeof(luma) + sizeof(chroma) / 2, 0xa0,
+           sizeof(chroma) / 2);
+    slice[sizeof(slice) - 1] = 0x80;
+    qtest_memwrite(qts, DDR, slice, sizeof(slice));
+    qtest_writel(qts, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
+    qtest_writel(qts, CMU + 0x8c8, BIT(16) | BIT(17) | BIT(20) | BIT(22) |
+                 BIT(24));
+    qtest_writel(qts, VE, 1);
+    qtest_writel(qts, VE + 0x08, 1);
+    qtest_writel(qts, VE + 0x0c, 1);
+    qtest_writel(qts, VE + 0x10, 1);
+    qtest_writel(qts, PLIC + VE_IRQ * 4, 1);
+    qtest_writel(qts, PLIC + 0x2000 + (VE_IRQ / 32) * 4, BIT(VE_IRQ % 32));
+    qtest_writel(qts, VE_PIC + 20, BIT(16) | 16);
+    qtest_writel(qts, VE_PIC + 24, (16 << 16) | 16);
+    qtest_writel(qts, VE_PIC + 28, luma_addr);
+    qtest_writel(qts, VE_PIC + 32, chroma_addr);
+    qtest_writel(qts, VE + 0x1020, 0x003d0000);
+    qtest_writel(qts, VE + 0x1028, 0x1200);
+    qtest_writel(qts, VE + 0x102c, BIT(31));
+    qtest_writel(qts, VE + 0x1038, 0x100);
+    qtest_writel(qts, VE + 0x1044, 26);
+    qtest_writel(qts, VE + 0x1c4c, 0x10c);
+    qtest_writel(qts, VE + 0x1c50, 1);
+    for (unsigned index = 0; index < 96; index++) {
+        qtest_writel(qts, VE + 0x1610, 0xc0000010 | (index << 16));
+    }
+    qtest_writel(qts, VE + 0x1004, 7);
+    qtest_writel(qts, VE + 0x1010, 2);
+    g_assert_cmphex(qtest_readl(qts, VE + 0x1008), ==, 0);
+    qtest_writel(qts, VE + 0x1200, 3);
+    qtest_writel(qts, VE + 0x1204, DDR);
+    qtest_writel(qts, VE + 0x120c, DDR + sizeof(slice) - 1);
+    qtest_writel(qts, VE + 0x1214, 3);
+    qtest_writel(qts, VE + 0x1218, sizeof(slice) * 8 - 3);
+    qtest_writel(qts, VE + 0x121c, 0x80000003);
+    g_assert_cmphex(qtest_readl(qts, VE + 0x1008), ==, 1);
+    g_assert_cmpuint(qtest_readl(qts, VE + 0x14e0), ==, 1);
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, VE_IRQ);
+    qtest_writel(qts, VE + 0x1008, 0x37);
+    qtest_writel(qts, PLIC + 0x200004, VE_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, 0);
+    qtest_memread(qts, luma_addr, luma, sizeof(luma));
+    qtest_memread(qts, chroma_addr, chroma, sizeof(chroma));
+    g_assert_cmpmem(luma, sizeof(luma), slice + 2, sizeof(luma));
+    for (unsigned index = 0; index < sizeof(chroma); index++) {
+        g_assert_cmphex(chroma[index], ==, index % 2 ? 0x58 : 0xa0);
+    }
+
+    qtest_writel(qts, VE + 0x1208, 1);
+    qtest_writel(qts, VE + 0x14e0, 0);
+    qtest_writel(qts, VE + 0x1010, 2);
+    qtest_writel(qts, VE + 0x121c, 0x80000003);
+    g_assert_cmphex(qtest_readl(qts, VE + 0x1008), ==, 2);
+    g_assert_cmpuint(qtest_readl(qts, VE + 0x14e0), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, VE_IRQ);
+    qtest_quit(qts);
+}
+#endif
+
 static void test_ve_png(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -1288,6 +1362,9 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/gtc", test_gtc);
     qtest_add_func("/artinchip-d33x/mbox", test_mbox);
     qtest_add_func("/artinchip-d33x/ve-png", test_ve_png);
+#ifdef CONFIG_ARTINCHIP_VE_AVC
+    qtest_add_func("/artinchip-d33x/ve-avc", test_ve_avc);
+#endif
     qtest_add_func("/artinchip-d33x/artvg", test_artvg);
     qtest_add_func("/artinchip-d33x/de-page-flip", test_de_page_flip);
     return g_test_run();

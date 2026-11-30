@@ -33,6 +33,22 @@
 #define VE_V30_PIC_BASE     0x600
 #define VE_V30_PIC_END      0x7fc
 #define VE_V30_JPEG_RGB     0x254
+#define AVC_V51_CODEC       0x1000
+#define AVC_V51_IRQ_ENABLE  0x1004
+#define AVC_V51_STATUS      0x1008
+#define AVC_V51_START       0x1010
+#define AVC_V51_SPS         0x1020
+#define AVC_V51_SLICE       0x1028
+#define AVC_V51_FIRST_MB    0x102c
+#define AVC_V51_DBLK        0x1038
+#define AVC_V51_VLD_CTRL    0x1200
+#define AVC_V51_START_EXT   0x1208
+#define AVC_V51_END_EXT     0x1210
+#define AVC_V51_CABAC       0x1230
+#define AVC_V51_MB_COUNT    0x14e0
+#define AVC_V51_SLICE_MASK  (0x1f00 | BIT(3) | BIT(4))
+#define AVC_V51_FIRST_SLICE BIT(31)
+#define AVC_V51_VLD_RAW     BIT(0)
 #define VE_JPEG_TABLE_EN    BIT(6)
 #define VE_V30_JPEG_TABLE_EN BIT(5)
 #define PNG_IRQ_ENABLE      0x00
@@ -88,6 +104,7 @@ struct ArtInChipVEState {
     uint32_t avc_control;
     uint32_t avc_status;
     uint32_t avc_mb_count;
+    uint8_t avc_v51_unsupported;
     ArtInChipVEAVC avc;
     ArtInChipVEJPEG jpeg;
     uint32_t jpeg_rgb;
@@ -423,8 +440,10 @@ static void ve_avc_try_start(ArtInChipVEState *s)
     }
 
 #ifdef CONFIG_ARTINCHIP_VE_AVC
-    count = artinchip_ve_decode_avc(&s->avc, s->avc_input,
-                                    s->avc_control, s->jpeg.pic);
+    if (!s->avc_v51_unsupported) {
+        count = artinchip_ve_decode_avc(&s->avc, s->avc_input,
+                                       s->avc_control, s->jpeg.pic);
+    }
 #else
     qemu_log_mask(LOG_UNIMP, "artinchip-ve: AVC requires libavcodec\n");
 #endif
@@ -447,6 +466,7 @@ static void ve_avc_reset(ArtInChipVEState *s)
     s->avc_control = 0;
     s->avc_status = 0;
     s->avc_mb_count = 0;
+    s->avc_v51_unsupported = 0;
     memset(&s->avc, 0, sizeof(s->avc));
     memset(s->avc_input, 0, sizeof(s->avc_input));
     ve_update_irq(s);
@@ -685,6 +705,100 @@ static hwaddr ve_v30_offset(hwaddr offset)
     return HWADDR_MAX;
 }
 
+static hwaddr ve_v51_avc_offset(hwaddr offset)
+{
+    switch (offset) {
+    case VE_AVC_ENABLE:
+        return offset;
+    case 0x1024:
+        return AVC_PPS;
+    case 0x1044:
+        return AVC_QP;
+    case 0x1204:
+        return AVC_INPUT_START;
+    case 0x120c:
+        return AVC_INPUT_END;
+    case 0x1214:
+        return AVC_INPUT_OFFSET;
+    case 0x1218:
+        return AVC_INPUT_BITS;
+    case 0x121c:
+        return AVC_INPUT_VALID;
+    case AVC_V51_MB_COUNT:
+        return AVC_MB_COUNT;
+    case 0x1610:
+        return AVC_SCALING;
+    case 0x1c4c:
+        return AVC_OUTPUT_CONFIG;
+    case 0x1c50:
+        return AVC_OUTPUT_FRAME;
+    default:
+        return HWADDR_MAX;
+    }
+}
+
+static bool ve_v51_avc_write(ArtInChipVEState *s, hwaddr offset, uint32_t value)
+{
+    uint32_t *slice = &s->avc.params[(AVC_SLICE - AVC_SPS) / 4];
+    uint32_t *sps = &s->avc.params[0];
+    unsigned unsupported_bit;
+
+    switch (offset) {
+    case AVC_V51_CODEC:
+    case AVC_V51_START_EXT:
+    case AVC_V51_END_EXT:
+        unsupported_bit = offset == AVC_V51_CODEC ? 0 :
+                          offset == AVC_V51_START_EXT ? 1 : 2;
+        s->avc_v51_unsupported = deposit32(s->avc_v51_unsupported,
+                                           unsupported_bit, 1, value != 0);
+        return true;
+    case AVC_V51_IRQ_ENABLE:
+        s->avc_control = deposit32(s->avc_control, 3, 3, value);
+        ve_update_irq(s);
+        return true;
+    case AVC_V51_STATUS:
+        s->avc_status &= ~((value & BIT(0) ? AVC_DONE : 0) |
+                           (value & BIT(1) ? AVC_ERROR : 0));
+        ve_update_irq(s);
+        return true;
+    case AVC_V51_START:
+        if (value & BIT(1)) {
+            s->avc_control |= AVC_START;
+            ve_avc_try_start(s);
+            ve_update_irq(s);
+        }
+        return true;
+    case AVC_V51_SPS:
+        *sps = (*sps & BIT(31)) | (value & MAKE_64BIT_MASK(0, 23));
+        s->avc_v51_unsupported = deposit32(s->avc_v51_unsupported, 3, 1,
+                                           (value & (BIT(7) | BIT(15))) != 0);
+        return true;
+    case AVC_V51_SLICE:
+        *slice = (*slice & ~AVC_V51_SLICE_MASK) |
+                 (value & 0x1f00) | ((value & 3) << 3);
+        s->avc_v51_unsupported = deposit32(s->avc_v51_unsupported, 4, 1,
+                                           extract32(value, 8, 4) != 2);
+        return true;
+    case AVC_V51_FIRST_MB:
+        *sps = (*sps & ~BIT(31)) | (value & AVC_V51_FIRST_SLICE);
+        *slice = deposit32(*slice, 5, 1, value >> 31);
+        *slice = deposit32(*slice, 16, 1, (value & 0x00ff00ff) != 0);
+        return true;
+    case AVC_V51_DBLK:
+        s->avc.params[(AVC_DEBLOCK - AVC_SPS) / 4] = value & 0x3ff;
+        return true;
+    case AVC_V51_CABAC:
+        *slice = deposit32(*slice, 0, 2, value);
+        return true;
+    case AVC_V51_VLD_CTRL:
+        s->avc_control = deposit32(s->avc_control, 13, 1,
+                                   !(value & AVC_V51_VLD_RAW));
+        return true;
+    default:
+        return false;
+    }
+}
+
 static uint64_t ve_read(void *opaque, hwaddr offset, unsigned size)
 {
     ArtInChipVEState *s = opaque;
@@ -697,7 +811,18 @@ static uint64_t ve_read(void *opaque, hwaddr offset, unsigned size)
         return s->version;
     }
     if (s->v30) {
-        hwaddr canonical;
+        hwaddr canonical = HWADDR_MAX;
+
+        if (s->version == 0x501) {
+            if (offset == AVC_V51_IRQ_ENABLE) {
+                return extract32(s->avc_control, 3, 3);
+            }
+            if (offset == AVC_V51_STATUS) {
+                return ((s->avc_status & AVC_DONE) ? BIT(0) : 0) |
+                       ((s->avc_status & AVC_ERROR) ? BIT(1) : 0);
+            }
+            canonical = ve_v51_avc_offset(offset);
+        }
 
         if (offset == VE_V30_JPEG_RGB) {
             return s->jpeg_rgb;
@@ -705,7 +830,9 @@ static uint64_t ve_read(void *opaque, hwaddr offset, unsigned size)
         if (offset == VE_V30_PIC_END) {
             return 0;
         }
-        canonical = ve_v30_offset(offset);
+        if (canonical == HWADDR_MAX) {
+            canonical = ve_v30_offset(offset);
+        }
         if (canonical == HWADDR_MAX) {
             goto unimplemented;
         }
@@ -764,7 +891,14 @@ static void ve_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
         return;
     }
     if (s->v30) {
-        hwaddr canonical;
+        hwaddr canonical = HWADDR_MAX;
+
+        if (s->version == 0x501) {
+            if (ve_v51_avc_write(s, offset, value)) {
+                return;
+            }
+            canonical = ve_v51_avc_offset(offset);
+        }
 
         if (offset == VE_V30_JPEG_RGB) {
             if (!s->jpeg_pending) {
@@ -775,7 +909,9 @@ static void ve_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
         if (offset == VE_V30_PIC_END) {
             return;
         }
-        canonical = ve_v30_offset(offset);
+        if (canonical == HWADDR_MAX) {
+            canonical = ve_v30_offset(offset);
+        }
         if (canonical == HWADDR_MAX) {
             goto unimplemented;
         }
@@ -991,7 +1127,7 @@ static int ve_post_load(void *opaque, int version_id)
 
 static const VMStateDescription ve_vmstate = {
     .name = TYPE_ARTINCHIP_VE,
-    .version_id = 9,
+    .version_id = 10,
     .minimum_version_id = 1,
     .post_load = ve_post_load,
     .fields = (const VMStateField[]) {
@@ -1027,6 +1163,7 @@ static const VMStateDescription ve_vmstate = {
         VMSTATE_UINT32_V(jpeg_rgb, ArtInChipVEState, 8),
         VMSTATE_UINT32_ARRAY_V(avc.ref_entries, ArtInChipVEState,
                                AVC_REF_ENTRIES - 1, 9),
+        VMSTATE_UINT8_V(avc_v51_unsupported, ArtInChipVEState, 10),
         VMSTATE_END_OF_LIST()
     },
 };
