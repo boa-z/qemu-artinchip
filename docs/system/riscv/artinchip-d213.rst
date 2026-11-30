@@ -498,10 +498,11 @@ bridge is disabled.
 The stock Luban 5.10.44 NAND image reaches the shell and registers
 ``10200000.udc``. The startup script can report ``-ENODEV`` if it binds
 the gadget before ``adbd`` has supplied the FunctionFS descriptors.
-Retrying the gadget bind from the shell reaches the UDC driver and
-faults on a misaligned write. In ``aic_core_hw_init1()``, the vendor driver calls
-``aic_writel(gg, USBDEVFUNC, USBDEVFUNC_SFTDISCON)`` with the value and
-register arguments reversed, issuing a word store at offset ``0x2``.
+Retrying the gadget bind from the shell reaches ``aic_core_hw_init1()``.
+A runtime instruction trace of the stock NAND kernel shows a word store
+of ``0x204`` at UDC offset ``0x2``. The two operands are reversed for the
+``USBDEVFUNC`` soft-disconnect write, which uses offset ``0x204`` and
+value ``0x2``. The misaligned store raises an access fault.
 The stock image remains unattached in the loopback test. A separate
 Luban build with the arguments corrected enumerates the FunctionFS
 gadget as ``18d1:4e26`` on USB1. The UDC preserves the EP0 OUT enable
