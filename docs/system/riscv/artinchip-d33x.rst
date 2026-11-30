@@ -135,10 +135,11 @@ Display and graphics
 
 ARTVG v1.0 fetches commands and packed RGB surfaces from guest RAM. It
 supports solid fill, packed RGB blits with quarter-turn rotation and
-mirroring, in-bounds packed RGB affine sampling, and a subset of alpha
-blending with source color keying. Completion and error interrupts report
-command execution. Affine sampling truncates the inverse matrix coordinates
-to select a source pixel. Hardware interpolation and edge modes are pending.
+mirroring, packed RGB affine sampling, and a subset of alpha blending with
+source color keying. Completion and error interrupts report command execution.
+Affine sampling truncates the inverse matrix coordinates to select a source
+pixel. Explicit background fill supports a fixed color or a replicated edge
+pixel. Hardware interpolation and edge blending are pending.
 DE v2.0 port 0 fetches its command
 descriptors and scanout buffer from guest RAM. The display clock drives
 vblank and the pending buffer becomes active at the frame boundary. The
@@ -147,6 +148,11 @@ programmed by the EK79007AD driver. GPIO C7 controls the backlight. The
 D-PHY model covers digital bring-up. The display clock mux supports
 PLL_FRA2 and DPLL0. QTest checks pixel contents, a page flip, display-clock
 switching, PHY gating, and backlight blanking.
+DE can also scan out opaque NV12 and NV21. It fetches luma and interleaved
+chroma through independent DMA addresses and strides, uses the programmed
+color conversion matrix, and samples the scaler using its programmed phase
+and ratio. The model uses nearest-neighbor sampling for this path. The
+hardware multi-tap scaler is pending.
 
 The stock Demo132 NAND kernel enables DRM but leaves
 ``CONFIG_ARTINCHIP_ARTVG`` and ``CONFIG_ARTINCHIP_MIPI_DSI`` disabled.
@@ -164,6 +170,10 @@ check all 614,400 pixels of the 1024 by 600 QMP screen dump, including
 The same SDK blit test checks a two-to-one affine scale at a nonzero
 destination offset, and the SDK blend test checks color keying. Both tests
 compare the entire scanout.
+The SDK ``artvg_affine_drm`` application was verified with a translated
+image and both fixed-color and replicated-edge fills. A separate Linux DRM
+test submitted an NV12 framebuffer and compared all 614,400 converted
+scanout pixels across four different luma and chroma combinations.
 The SDK DRM helper submitted two distinct framebuffer IDs in sequence.
 Each vblank-completed submission produced the expected 614,400 pixels.
 
