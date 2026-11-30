@@ -2,6 +2,7 @@
 
 #include "qemu/osdep.h"
 #include "qapi/error.h"
+#include "hw/audio/artinchip_codec.h"
 #include "hw/char/dw8250.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
@@ -13,6 +14,7 @@
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/sifive_plic.h"
 #include "hw/misc/artinchip_adcim.h"
+#include "hw/misc/artinchip_gpai.h"
 #include "hw/misc/artinchip_axicfg.h"
 #include "hw/misc/artinchip_cmu_v31.h"
 #include "hw/misc/artinchip_d33x_ddr.h"
@@ -24,6 +26,7 @@
 #include "hw/rtc/artinchip_rtc.h"
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
+#include "hw/timer/artinchip_gtc.h"
 #include "hw/timer/artinchip_epwm.h"
 #include "hw/timer/artinchip_xpwm.h"
 #include "hw/usb/artinchip_udc.h"
@@ -67,6 +70,9 @@
 #define D33X_MTOP_IRQ 111
 #define D33X_DDR_PHY_BASE 0x18500000
 #define D33X_ADCIM_BASE 0x19250000
+#define D33X_GPAI_BASE 0x19251000
+#define D33X_GPAI_IRQ 148
+#define D33X_CODEC_BASE 0x18610000
 #define D33X_I2C_BASE 0x19220000
 #define D33X_I2C_IRQ 140
 #define D33X_RT_I2C_BASE 0x08720000
@@ -76,6 +82,7 @@
 #define D33X_EPWM_GLOBAL_BASE 0x1120f000
 #define D33X_RTC_BASE 0x09030000
 #define D33X_RTC_IRQ 33
+#define D33X_GTC_BASE 0x09050000
 #define D33X_WRI_BASE 0x0900f000
 #define D33X_WDT_BASE 0x19000000
 #define D33X_WDT_IRQ 139
@@ -163,7 +170,10 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *syscfg = qdev_new(TYPE_ARTINCHIP_SYSCFG);
     DeviceState *ddr = qdev_new(TYPE_ARTINCHIP_D33X_DDR);
     DeviceState *adcim = qdev_new(TYPE_ARTINCHIP_ADCIM);
+    DeviceState *gpai = qdev_new(TYPE_ARTINCHIP_GPAI);
+    DeviceState *codec = qdev_new(TYPE_ARTINCHIP_CODEC);
     DeviceState *rtc = qdev_new(TYPE_ARTINCHIP_RTC);
+    DeviceState *gtc = qdev_new(TYPE_ARTINCHIP_GTC);
     DeviceState *wri = qdev_new(TYPE_ARTINCHIP_WRI);
     DeviceState *wdt = qdev_new(TYPE_ARTINCHIP_WDT);
     DeviceState *rt_gpio;
@@ -227,6 +237,26 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                                qdev_get_gpio_in_named(adcim, "reset", 0));
     sysbus_realize_and_unref(SYS_BUS_DEVICE(adcim), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(adcim), 0, D33X_ADCIM_BASE);
+
+    object_property_add_child(OBJECT(soc), "gpai", OBJECT(gpai));
+    qdev_prop_set_bit(gpai, "v22", true);
+    qdev_connect_clock_in(gpai, "clock", qdev_get_clock_out(cmu, "gpai"));
+    qdev_connect_gpio_out_named(cmu, "gpai-reset", 0,
+                               qdev_get_gpio_in_named(gpai, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(gpai), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(gpai), 0, D33X_GPAI_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(gpai), 0,
+                       qdev_get_gpio_in(plic, D33X_GPAI_IRQ));
+
+    object_property_add_child(OBJECT(soc), "codec", OBJECT(codec));
+    qdev_connect_clock_in(codec, "bus-clock",
+                          qdev_get_clock_out(cmu, "audio-bus"));
+    qdev_connect_clock_in(codec, "module-clock",
+                          qdev_get_clock_out(cmu, "audio"));
+    qdev_connect_gpio_out_named(cmu, "audio-reset", 0,
+                               qdev_get_gpio_in_named(codec, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(codec), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(codec), 0, D33X_CODEC_BASE);
 
     object_property_add_child(OBJECT(soc), "epwm", OBJECT(epwm));
     qdev_connect_clock_in(epwm, "clock", qdev_get_clock_out(cmu, "pwmcs"));
@@ -362,6 +392,13 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(rtc), 0, D33X_RTC_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(rtc), 0,
                        qdev_get_gpio_in(plic, D33X_RTC_IRQ));
+
+    object_property_add_child(OBJECT(soc), "gtc", OBJECT(gtc));
+    qdev_connect_clock_in(gtc, "clock", qdev_get_clock_out(prcm, "gtc"));
+    qdev_connect_gpio_out_named(prcm, "gtc-reset", 0,
+                               qdev_get_gpio_in_named(gtc, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(gtc), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(gtc), 0, D33X_GTC_BASE);
 
     object_property_add_child(OBJECT(soc), "wri", OBJECT(wri));
     qdev_prop_set_uint32(wri, "version", 0x201);

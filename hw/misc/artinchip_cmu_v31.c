@@ -16,6 +16,7 @@
 #define CMU_WDOG 0x20c
 #define CMU_DDR 0x210
 #define CMU_DDR_PHY 0x214
+#define CMU_AUD_SCLK 0x230
 #define CMU_DMA0 0x400
 #define CMU_DMA1 0x404
 #define CMU_DMA_COUNT 2
@@ -32,20 +33,24 @@
 #define CMU_SYSCFG 0x800
 #define CMU_PWMCS 0x814
 #define CMU_MTOP 0x81c
+#define CMU_AUDIO 0x830
 #define CMU_I2C0 0x960
 #define CMU_I2C_COUNT 4
 #define PRCM_I2C_COUNT 2
 #define CMU_I2C_LAST (CMU_I2C0 + 4 * (CMU_I2C_COUNT - 1))
 #define CMU_ADCIM 0x9a0
+#define CMU_GPAI 0x9a4
 #define CMU_AHB_CLOCK 0x110
 #define PRCM_AHB 0x110
 #define PRCM_RTC 0x908
+#define PRCM_GTC 0x90c
 #define PRCM_XPWM0 0x990
 #define PRCM_XPWM_COUNT 4
 #define PRCM_XPWM3 (PRCM_XPWM0 + 4 * (PRCM_XPWM_COUNT - 1))
 #define PRCM_PLL_INT 0xf00
 #define CMU_PLL_INT1 0xf10
 #define CMU_PLL_FRA0 0xf80
+#define CMU_PLL_FRA1 0xf90
 #define CMU_WRITE_CONFIG 0xfe8
 #define CMU_WRITE_DISABLED 0xfec
 #define CMU_VERSION 0xffc
@@ -83,6 +88,10 @@ struct ArtInChipCMUV31State {
     Clock *syscfg;
     Clock *adcim_bus;
     Clock *adcim;
+    Clock *gpai;
+    Clock *audio_bus;
+    Clock *audio;
+    Clock *gtc;
     Clock *pwmcs;
     Clock *mtop;
     Clock *i2c[CMU_I2C_COUNT];
@@ -96,7 +105,10 @@ struct ArtInChipCMUV31State {
     qemu_irq sdmc_reset[CMU_SDMC_COUNT];
     qemu_irq xpwm_reset[PRCM_XPWM_COUNT];
     qemu_irq rtc_enable;
+    qemu_irq gtc_reset;
     qemu_irq adcim_reset;
+    qemu_irq gpai_reset;
+    qemu_irq audio_reset;
     qemu_irq pwmcs_reset;
     qemu_irq mtop_reset;
     qemu_irq mtop_axi_enable;
@@ -202,6 +214,10 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     uint32_t ddr_core = CMU_MODULE | CMU_RESET_N;
     uint32_t adcim = s->regs[CMU_ADCIM / 4];
     uint32_t adcim_gates = CMU_PRE | CMU_MODULE | CMU_RESET_N;
+    uint32_t gpai = s->regs[CMU_GPAI / 4];
+    uint32_t apb_gates = CMU_APB | CMU_RESET_N;
+    uint32_t audio = s->regs[CMU_AUDIO / 4];
+    uint32_t audio_gates = CMU_PRE | CMU_MODULE | CMU_RESET_N;
     uint32_t pwmcs = s->regs[CMU_PWMCS / 4];
     uint32_t mtop = s->regs[CMU_MTOP / 4];
     bool mtop_released = mtop & CMU_RESET_N;
@@ -211,6 +227,9 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
                         CMU_HOSC_HZ;
     uint64_t fra0 = cmu_v31_pll_rate(s->regs[CMU_PLL_FRA0 / 4],
                                     s->regs[(CMU_PLL_FRA0 + 4) / 4]);
+    uint64_t audio_rate = s->regs[CMU_AUD_SCLK / 4] & BIT(12) ? pll_int1 :
+        cmu_v31_pll_rate(s->regs[CMU_PLL_FRA1 / 4],
+                         s->regs[(CMU_PLL_FRA1 + 4) / 4]);
     unsigned i2c_count = s->rt_domain ? PRCM_I2C_COUNT : CMU_I2C_COUNT;
     uint64_t i2c_rate = s->rt_domain ? CMU_HOSC_HZ : ahb_rate / 2;
 
@@ -224,9 +243,13 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
 
     if (s->rt_domain) {
         uint64_t rt_ahb = cmu_v31_rt_ahb_rate(s);
+        uint32_t gtc = s->regs[PRCM_GTC / 4];
 
         cmu_v31_update_dma(s, rt_ahb);
         qemu_set_irq(s->rtc_enable, s->regs[PRCM_RTC / 4] & CMU_APB);
+        qemu_set_irq(s->gtc_reset, !(gtc & CMU_RESET_N));
+        clock_update_hz(s->gtc, (gtc & apb_gates) == apb_gates ?
+                        CMU_HOSC_HZ : 0);
         for (unsigned index = 0; index < PRCM_XPWM_COUNT; index++) {
             uint32_t xpwm = s->regs[PRCM_XPWM0 / 4 + index];
             uint32_t mask = CMU_AHB | CMU_RESET_N;
@@ -252,6 +275,14 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
                     (CMU_APB | CMU_RESET_N) ? CMU_HOSC_HZ : 0);
     clock_update_hz(s->adcim, (adcim & adcim_gates) == adcim_gates ?
                     pll_int1 / (extract32(adcim, 0, 6) + 1) : 0);
+    qemu_set_irq(s->gpai_reset, !(gpai & CMU_RESET_N));
+    clock_update_hz(s->gpai, (gpai & apb_gates) == apb_gates ?
+                    ahb_rate / 2 : 0);
+    qemu_set_irq(s->audio_reset, !(audio & CMU_RESET_N));
+    clock_update_hz(s->audio_bus, (audio & apb_gates) == apb_gates ?
+                    ahb_rate / 2 : 0);
+    clock_update_hz(s->audio, (audio & audio_gates) == audio_gates ?
+                    audio_rate / (extract32(audio, 0, 6) + 1) : 0);
     clock_update_hz(s->pwmcs, (pwmcs & (CMU_AHB | CMU_RESET_N)) ==
                     (CMU_AHB | CMU_RESET_N) ? ahb_rate : 0);
     qemu_set_irq(s->pwmcs_reset, !(pwmcs & CMU_RESET_N));
@@ -359,6 +390,26 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     case CMU_ADCIM:
         value &= CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N | 0x3f;
         break;
+    case CMU_GPAI:
+        if (!s->rt_domain) {
+            value &= CMU_APB | CMU_RESET_N;
+        }
+        break;
+    case PRCM_GTC:
+        if (s->rt_domain) {
+            value &= CMU_APB | CMU_RESET_N;
+        }
+        break;
+    case CMU_AUD_SCLK:
+        if (!s->rt_domain) {
+            value &= BIT(12);
+        }
+        break;
+    case CMU_AUDIO:
+        if (!s->rt_domain) {
+            value &= CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N | 0x3f;
+        }
+        break;
     case CMU_I2C0 ... CMU_I2C_LAST: {
         unsigned index = (offset - CMU_I2C0) / 4;
 
@@ -409,10 +460,14 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     s->regs[offset / 4] = value;
     if ((s->rt_domain && (offset == CMU_CPU0 || offset == PRCM_AHB ||
                          offset == PRCM_PLL_INT || offset == PRCM_RTC ||
+                         offset == PRCM_GTC ||
                          (offset >= PRCM_XPWM0 && offset <= PRCM_XPWM3))) ||
         offset == CMU_QSPI0 || offset == CMU_SYSCFG ||
         (!s->rt_domain && (offset == CMU_PWMCS || offset == CMU_AHB_CLOCK ||
-                           offset == CMU_MTOP)) ||
+                           offset == CMU_MTOP || offset == CMU_GPAI ||
+                           offset == CMU_AUDIO || offset == CMU_AUD_SCLK ||
+                           offset == CMU_PLL_FRA1 ||
+                           offset == CMU_PLL_FRA1 + 4)) ||
         offset == CMU_DMA0 || (!s->rt_domain && offset == CMU_DMA1) ||
         offset == CMU_ADCIM || offset == CMU_PLL_INT1 ||
         offset == CMU_DDR || offset == CMU_DDR_PHY ||
@@ -447,6 +502,10 @@ static void cmu_v31_init(Object *obj)
     s->syscfg = qdev_init_clock_out(dev, "syscfg");
     s->adcim_bus = qdev_init_clock_out(dev, "adcim-bus");
     s->adcim = qdev_init_clock_out(dev, "adcim");
+    s->gpai = qdev_init_clock_out(dev, "gpai");
+    s->audio_bus = qdev_init_clock_out(dev, "audio-bus");
+    s->audio = qdev_init_clock_out(dev, "audio");
+    s->gtc = qdev_init_clock_out(dev, "gtc");
     s->pwmcs = qdev_init_clock_out(dev, "pwmcs");
     s->mtop = qdev_init_clock_out(dev, "mtop");
     for (unsigned index = 0; index < CMU_I2C_COUNT; index++) {
@@ -490,7 +549,10 @@ static void cmu_v31_init(Object *obj)
     qdev_init_gpio_out_named(dev, &s->qspi_reset, "qspi0-reset", 1);
     qdev_init_gpio_out_named(dev, s->ddr_apb_reset, "ddr-apb-reset", 2);
     qdev_init_gpio_out_named(dev, &s->rtc_enable, "rtc-enable", 1);
+    qdev_init_gpio_out_named(dev, &s->gtc_reset, "gtc-reset", 1);
     qdev_init_gpio_out_named(dev, &s->adcim_reset, "adcim-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->gpai_reset, "gpai-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->audio_reset, "audio-reset", 1);
     qdev_init_gpio_out_named(dev, &s->pwmcs_reset, "pwmcs-reset", 1);
     qdev_init_gpio_out_named(dev, &s->mtop_reset, "mtop-reset", 1);
     qdev_init_gpio_out_named(dev, &s->mtop_axi_enable, "mtop-axi-enable", 1);
@@ -506,6 +568,7 @@ static void cmu_v31_reset(Object *obj, ResetType type)
     memset(s->regs, 0, sizeof(s->regs));
     if (s->rt_domain) {
         s->regs[PRCM_RTC / 4] = CMU_APB;
+        s->regs[PRCM_GTC / 4] = CMU_APB | CMU_RESET_N;
         s->regs[PRCM_AHB / 4] = 2;
         s->regs[PRCM_PLL_INT / 4] = 0x08003100;
         s->regs[0xf0c / 4] = 3;
