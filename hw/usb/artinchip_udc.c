@@ -464,6 +464,28 @@ static void udc_resume(void *opaque)
     }
 }
 
+static hwaddr udc_reg_offset(const ArtInChipUDC *s, hwaddr offset)
+{
+    static const unsigned banks[] = {
+        UDC_IN_CONF, UDC_OUT_CONF, UDC_IN_ISR, UDC_OUT_ISR,
+        UDC_IN_SIZE, UDC_OUT_SIZE, UDC_IN_DMA, UDC_OUT_DMA,
+        UDC_IN_TX_STATUS,
+    };
+    hwaddr relative, bank, reg;
+
+    if (!s->v30 || offset < UDC_IN_CONF || offset >= UDC_FIFO) {
+        return offset;
+    }
+
+    relative = offset - UDC_IN_CONF;
+    bank = relative / 0x40;
+    reg = relative % 0x40;
+    if (bank >= ARRAY_SIZE(banks) || reg >= UDC_EPS * 4) {
+        return UDC_REGS * 4;
+    }
+    return banks[bank] + reg;
+}
+
 static uint64_t udc_read(void *opaque, hwaddr offset, unsigned size)
 {
     ArtInChipUDC *s = opaque;
@@ -475,6 +497,7 @@ static uint64_t udc_read(void *opaque, hwaddr offset, unsigned size)
     if (offset == UDC_TUNE) {
         return s->tune;
     }
+    offset = udc_reg_offset(s, offset);
     switch (offset) {
     case UDC_AHB:
         return BIT(2);
@@ -561,6 +584,7 @@ static void udc_write(void *opaque, hwaddr offset, uint64_t value,
         s->tune = value & 0xf03;
         return;
     }
+    offset = udc_reg_offset(s, offset);
     switch (offset) {
     case UDC_INIT:
         if (value & 1) {
