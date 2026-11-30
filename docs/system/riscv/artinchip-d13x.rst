@@ -438,6 +438,16 @@ Support status
      - Shared register and descriptor layout from the SDK v1.x HAL.
        The stock RT-Thread image reads and writes FAT files on SDMC1.
        Clock, reset and missing-card interrupt routing are tested.
+   * - GMAC0 Ethernet
+     - The D133CBV NOR board uses the shared ArtInChip GMAC with a 100 Mbit/s
+       RTL8201F at MDIO address 1. QTest reads the PHY IDs and checks TX and
+       RX DMA between PSRAM and a socket backend, with interrupts at CLIC
+       source 39. With libslirp enabled, use ``-nic user,model=artinchip-gmac``
+       for user networking.
+       The reference NOR firmware configuration leaves Ethernet disabled.
+       The `board documentation
+       <https://aicdoc.artinchip.com/topics/product/d133cbv-v1-0.html>`__
+       links the D133CBS reference schematic used for the PHY wiring.
    * - WRI, watchdog, RTC and I2C
      - WRI power-on, W1C and watchdog reset flags are tested. QTest checks
        RTC write protection, counter progression, the alarm interrupt at

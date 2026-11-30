@@ -25,6 +25,7 @@
 #include "hw/misc/artinchip_tsen.h"
 #include "hw/misc/artinchip_wri.h"
 #include "hw/net/artinchip_can.h"
+#include "hw/net/artinchip_gmac.h"
 #include "hw/nvram/artinchip_sid.h"
 #include "hw/riscv/artinchip_d13x.h"
 #include "hw/rtc/artinchip_rtc.h"
@@ -34,6 +35,7 @@
 #include "hw/usb/artinchip_udc.h"
 #include "hw/usb/artinchip_usb.h"
 #include "hw/watchdog/artinchip_wdt.h"
+#include "net/net.h"
 #include "system/address-spaces.h"
 
 #define D13X_BROM_BASE 0x30000000
@@ -60,6 +62,8 @@
 #define D13X_USB_HOST_BASE 0x10210000
 #define D13X_EHCI_IRQ 35
 #define D13X_OHCI_IRQ 36
+#define D13X_GMAC0_BASE 0x10280000
+#define D13X_GMAC0_IRQ 39
 #define D13X_QSPI0_BASE 0x10400000
 #define D13X_QSPI0_IRQ 44
 #define D13X_QSPI0_DMA 10
@@ -119,6 +123,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     DeviceState *clic, *coret, *uart;
     DeviceState *cmu, *gtc, *gpio, *sid;
     DeviceState *dma, *qspi, *usb, *udc, *usb_role;
+    DeviceState *gmac;
     DeviceState *display, *lvds, *ge, *ve;
     DeviceState *codec;
     DeviceState *syscfg, *adcim, *tsen, *psadc, *gpai;
@@ -359,6 +364,23 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
                          qdev_get_gpio_in_named(udc, "device-mode", 0));
     qdev_connect_gpio_out(usb_role, 1,
                          qdev_get_gpio_in_named(usb, "device-mode", 0));
+
+    gmac = qdev_new(TYPE_ARTINCHIP_GMAC);
+    object_property_add_child(OBJECT(soc), "gmac0", OBJECT(gmac));
+    if (soc->gmac0_rtl8201f) {
+        qdev_prop_set_uint8(gmac, "phy-addr", 1);
+        qemu_configure_nic_device(gmac, true, NULL);
+    }
+    qdev_connect_clock_in(gmac, "clock",
+                          qdev_get_clock_out(cmu, "gmac0-clock"));
+    qdev_connect_gpio_out_named(cmu, "gmac-reset", 0,
+                               qdev_get_gpio_in_named(gmac, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(gmac), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(gmac), 0, D13X_GMAC0_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(gmac), 0,
+                       qdev_get_gpio_in(clic, D13X_GMAC0_IRQ));
 
     codec = qdev_new(TYPE_ARTINCHIP_CODEC);
     object_property_add_child(OBJECT(soc), "codec", OBJECT(codec));

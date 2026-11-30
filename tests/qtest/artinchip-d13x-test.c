@@ -2,6 +2,8 @@
 
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
+#include "qemu/bswap.h"
+#include "qemu/sockets.h"
 #include "qemu/timer.h"
 #include "qemu/units.h"
 #include "libqtest.h"
@@ -44,9 +46,23 @@
 #define CLIC_QSPI0_IP (0x20801000 + 44 * 4)
 #define CLIC_USB_EHCI_IP (0x20801000 + 35 * 4)
 #define CLIC_USB_OHCI_IP (0x20801000 + 36 * 4)
+#define CLIC_GMAC0_IP (0x20801000 + 39 * 4)
 #define CMU_USBD 0x1802041c
 #define CMU_USBH0 0x18020420
 #define CMU_USB_PHY0 0x18020430
+#define CMU_GMAC0 0x18020440
+#define GMAC0_BASE 0x10280000
+#define GMAC_DMA_CONFIG (GMAC0_BASE + 0x04)
+#define GMAC_DMA_STATUS (GMAC0_BASE + 0x0c)
+#define GMAC_DMA_IRQ_ENABLE (GMAC0_BASE + 0x10)
+#define GMAC_MAC_TX (GMAC0_BASE + 0x1c)
+#define GMAC_MAC_RX (GMAC0_BASE + 0x20)
+#define GMAC_TX_CONTROL (GMAC0_BASE + 0x24)
+#define GMAC_RX_CONTROL (GMAC0_BASE + 0x28)
+#define GMAC_MDIO_CONTROL (GMAC0_BASE + 0x90)
+#define GMAC_MDIO_DATA (GMAC0_BASE + 0x94)
+#define GMAC_TX_DESC (GMAC0_BASE + 0xb0)
+#define GMAC_RX_DESC (GMAC0_BASE + 0xb4)
 #define UDC_AHB 0x10200000
 #define UDC_IMR 0x10200014
 #define USB_HOST0_BASE 0x10210000
@@ -719,6 +735,90 @@ static void test_warm_reset_flags(void)
     qtest_quit(qts);
 }
 
+static void test_gmac_mdio(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor -nic none");
+
+    qtest_writel(qts, GMAC_MDIO_CONTROL, 0x881);
+    g_assert_cmphex(qtest_readl(qts, GMAC_MDIO_CONTROL), ==, 0);
+    qtest_writel(qts, CMU_GMAC0, 0x3100);
+    qtest_writel(qts, GMAC_MDIO_CONTROL, 0x881);
+    g_assert_cmphex(qtest_readl(qts, GMAC_MDIO_DATA), ==, 0x001c);
+    qtest_writel(qts, GMAC_MDIO_CONTROL, 0x8c1);
+    g_assert_cmphex(qtest_readl(qts, GMAC_MDIO_DATA), ==, 0xc816);
+    qtest_writel(qts, GMAC_MDIO_CONTROL, 0x1081);
+    g_assert_cmphex(qtest_readl(qts, GMAC_MDIO_DATA), ==, 0xffff);
+    qtest_quit(qts);
+}
+
+#ifndef _WIN32
+static void test_gmac_packets(void)
+{
+    const uint32_t descriptor = PSRAM_BASE + 0x1000;
+    const uint32_t payload = PSRAM_BASE + 0x2000;
+    const unsigned frame_len = 60;
+    const uint32_t tx_complete = BIT(16) | BIT(0);
+    const uint32_t rx_complete = BIT(16) | BIT(6);
+    uint8_t wire[64] = {}, received[64];
+    int sockets[2];
+    GPollFD ready;
+    QTestState *qts;
+    uint32_t status = 0;
+
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), ==, 0);
+    qts = qtest_initf("-M artinchip-d133cbv-nor "
+                      "-nic socket,fd=%d,model=artinchip-gmac", sockets[1]);
+    close(sockets[1]);
+    ready = (GPollFD) { .fd = sockets[0], .events = G_IO_IN };
+    stl_be_p(wire, frame_len);
+    memset(wire + 4, 0xff, 6);
+    stw_be_p(wire + 16, 0x0800);
+    wire[18] = 0x42;
+
+    qtest_writel(qts, CMU_GMAC0, 0x3100);
+    qtest_writel(qts, GMAC_DMA_CONFIG, BIT(9));
+    qtest_writel(qts, GMAC_DMA_IRQ_ENABLE, tx_complete | rx_complete);
+    qtest_writel(qts, GMAC_MAC_TX, 1);
+    qtest_memwrite(qts, payload, wire + 4, frame_len);
+    qtest_writel(qts, descriptor, 0xf0200000);
+    qtest_writel(qts, descriptor + 4, frame_len);
+    qtest_writel(qts, descriptor + 8, payload);
+    qtest_writel(qts, GMAC_TX_DESC, descriptor);
+    qtest_writel(qts, GMAC_TX_CONTROL, 0x81);
+
+    g_assert_cmphex(qtest_readl(qts, descriptor), ==, 0x70200000);
+    g_assert_cmpint(g_poll(&ready, 1, 1000), ==, 1);
+    g_assert_cmpint(recv(sockets[0], received, sizeof(received), MSG_WAITALL),
+                    ==, sizeof(received));
+    g_assert_cmpmem(received, sizeof(received), wire, sizeof(wire));
+    g_assert_cmphex(qtest_readb(qts, CLIC_GMAC0_IP), ==, 1);
+    qtest_writel(qts, GMAC_DMA_STATUS, tx_complete);
+    g_assert_cmphex(qtest_readb(qts, CLIC_GMAC0_IP), ==, 0);
+
+    qtest_writel(qts, descriptor, BIT(31));
+    qtest_writel(qts, descriptor + 4, BIT(15) | 2048);
+    qtest_writel(qts, descriptor + 8, payload + 0x1000);
+    qtest_writel(qts, GMAC_RX_DESC, descriptor);
+    qtest_writel(qts, GMAC_MAC_RX, 1);
+    qtest_writel(qts, GMAC_RX_CONTROL, 1);
+    g_assert_cmpint(send(sockets[0], wire, sizeof(wire), 0), ==, sizeof(wire));
+    for (unsigned attempt = 0; attempt < 1000; attempt++) {
+        status = qtest_readl(qts, descriptor);
+        if (!(status & BIT(31))) {
+            break;
+        }
+    }
+    g_assert_cmphex(status, ==, (frame_len << 16) | 0x320);
+    qtest_memread(qts, payload + 0x1000, received, frame_len);
+    g_assert_cmpmem(received, frame_len, wire + 4, frame_len);
+    g_assert_cmphex(qtest_readb(qts, CLIC_GMAC0_IP), ==, 1);
+    qtest_writel(qts, GMAC_DMA_STATUS, rx_complete);
+    g_assert_cmphex(qtest_readb(qts, CLIC_GMAC0_IP), ==, 0);
+    qtest_quit(qts);
+    close(sockets[0]);
+}
+#endif
+
 static void test_rtc_alarm(void)
 {
     QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
@@ -801,6 +901,10 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/ve-jpeg-encode", test_ve_jpeg_encode);
     qtest_add_func("/artinchip-demo88/gt911-route", test_gt911_route);
     qtest_add_func("/artinchip-demo88/warm-reset-flags", test_warm_reset_flags);
+    qtest_add_func("/artinchip-demo88/gmac-mdio", test_gmac_mdio);
+#ifndef _WIN32
+    qtest_add_func("/artinchip-demo88/gmac-packets", test_gmac_packets);
+#endif
     qtest_add_func("/artinchip-demo88/rtc-alarm", test_rtc_alarm);
     qtest_add_func("/artinchip-demo88/gpai-single-sample",
                    test_gpai_single_sample);

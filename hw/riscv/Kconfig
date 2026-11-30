@@ -64,6 +64,7 @@ config ARTINCHIP_D13X_DEMO88
     select ARTINCHIP_DE
     select ARTINCHIP_DMA
     select ARTINCHIP_GE
+    select ARTINCHIP_GMAC
     select ARTINCHIP_GPIO
     select ARTINCHIP_GPAI
     select ARTINCHIP_GTC
