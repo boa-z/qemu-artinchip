@@ -13,6 +13,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD21xState, ARTINCHIP_D21X_SOC)
 
 #define D21X_BROM_BASE       0x00000000
 #define D21X_BROM_SIZE       (64 * KiB)
+#define D21X_SRAM_BASE       0x00100000
+#define D21X_SRAM_SIZE       (96 * KiB)
 #define D21X_DRAM_BASE       0x40000000
 #define D21X_RTC_BASE        0x19030000
 #define D21X_RTC_IRQ         50
@@ -43,6 +45,7 @@ struct ArtInChipD21xState {
     SSIBus *boot_spi;
 };
 
-bool artinchip_d21x_nand_boot(SSIBus *bus, uint64_t ram_size, Error **errp);
+bool artinchip_d21x_nand_boot(SSIBus *bus, uint64_t ram_size, bool run_pbp,
+                             Error **errp);
 
 #endif

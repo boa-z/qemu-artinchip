@@ -8,7 +8,7 @@ riscv_ss.add(when: 'CONFIG_RISCV_NUMA', if_true: files('numa.c'))
 riscv_ss.add(files('riscv_hart.c'))
 riscv_ss.add(when: 'CONFIG_ARTINCHIP_D213',
              if_true: files('artinchip_d21x.c', 'artinchip_d213.c',
-                            'artinchip_d21x_boot.c'))
+                            'artinchip_d21x_boot.c', 'artinchip_d21x_ddr_phy.c'))
 riscv_ss.add(when: 'CONFIG_ARTINCHIP_D13X_DEMO88',
              if_true: files('artinchip_d13x.c', 'artinchip_d13x_boards.c'))
 riscv_ss.add(when: 'CONFIG_ARTINCHIP_D126',

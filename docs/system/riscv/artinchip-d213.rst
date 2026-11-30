@@ -439,9 +439,18 @@ USB0 as a device.
 Stock NAND regression
 ~~~~~~~~~~~~~~~~~~~~~
 
+Add ``boot-pbp=on`` to the machine options in either NAND command to run the
+original legacy PBP from SRAM. This diagnostic mode validates the AICP and
+AIC checksums before staging the AIC header, PBP and private data. The reset
+vector passes the SPI NAND boot parameter and the private data address and
+length. The PHY supplies reset and readback behavior for the byte lane delay
+registers, including the cold probe at ``0x185001e4``. Boot ROM callbacks,
+the DDR controller and PHY training are still required for PBP to reach SPL.
+
 Supply the OOB-interleaved images from the preceding procedures to run
-both stock firmware tests. Each test checks the boot from reset to the
-guest shell. The RT-Thread test reads the read-only filesystem and writes
+the stock firmware tests. Separate tests check entry into both vendor PBPs
+and boot from reset through SPL to the guest shell. The RT-Thread test
+reads the read-only filesystem and writes
 and reads a file on ``/data``. The Linux test checks that the root
 filesystem is mounted read/write from UBIFS. The tests use temporary
 snapshots so the supplied NAND files can be reused.

@@ -136,7 +136,7 @@ class ArtInChipD213(QemuSystemTest):
 
 
 class ArtInChipD213StockNAND(QemuSystemTest):
-    def _boot_stock(self, image_var, markers, failure_message=None):
+    def _boot_stock(self, image_var, markers, failure_message=None, pbp=False):
         image = os.environ.get(image_var)
         if not image:
             self.skipTest(f'Set {image_var} to a stock D213 NAND backing file')
@@ -149,10 +149,24 @@ class ArtInChipD213StockNAND(QemuSystemTest):
                          '-audio', 'driver=none', '-nic', 'none',
                          '-drive', drive,
                          '-device', 'w25n01gv,bus=qspi0,drive=nand')
+        if pbp:
+            self.vm.add_args('-machine', 'boot-pbp=on')
         self.vm.launch()
         for marker in markers:
             wait_for_console_pattern(self, marker,
                                      failure_message=failure_message)
+
+    def test_stock_linux_pbp_entry(self):
+        self._boot_stock('QEMU_TEST_D213_LINUX_NAND',
+                         ('Pre-Boot Program ...', 'SPINAND'),
+                         failure_message='Enter upgrade mode by hardware PIN',
+                         pbp=True)
+
+    def test_stock_rtthread_pbp_entry(self):
+        self._boot_stock('QEMU_TEST_D213_RTTHREAD_NAND',
+                         ('Pre-Boot Program ...', 'SPINAND'),
+                         failure_message='Enter upgrade mode by hardware PIN',
+                         pbp=True)
 
     def test_stock_rtthread_nand(self):
         self._boot_stock('QEMU_TEST_D213_RTTHREAD_NAND',
