@@ -14,6 +14,13 @@
 #define XSPI 0x10300000
 #define DMA 0x10000000
 #define RTC 0x19030000
+#define GPIOA 0x10700000
+#define I2C0 0x18720000
+#define I2C1 0x18721000
+#define I2C0_DATA (I2C0 + 0x10)
+#define I2C_READ BIT(8)
+#define I2C_STOP BIT(9)
+#define I2C_RESTART BIT(10)
 #define CLIC_PENDING(irq) (0x20801000 + (irq) * 4)
 
 static void test_cmu_auth(void)
@@ -136,6 +143,56 @@ static void test_rtc(void)
     g_assert_cmphex(qtest_readb(qts, RTC + 0x120), ==, 0x55);
     g_assert_cmphex(qtest_readb(qts, RTC + 0x134), ==, 0x31);
     g_assert_cmphex(qtest_readl(qts, osc_irq_enable), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_touch_route(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint8_t report[] = { 0x81, 0, 0, 1, 0x2c, 1, 1, 0 };
+    const uint32_t cmu_i2c0 = CMU_BASE + 0x960;
+    const uint32_t cmu_i2c1 = CMU_BASE + 0x964;
+    const uint32_t apb_gate = BIT(20);
+    const uint32_t reset_deassert = BIT(24);
+
+    g_assert_cmphex(qtest_readl(qts, I2C0 + 0xfc), ==, 0);
+    qtest_writel(qts, cmu_i2c0, apb_gate | reset_deassert);
+    g_assert_cmphex(qtest_readl(qts, I2C0 + 0xfc), ==, 0x100);
+    g_assert_cmphex(qtest_readl(qts, I2C1 + 0xfc), ==, 0);
+    qtest_writel(qts, cmu_i2c1, apb_gate | reset_deassert);
+    g_assert_cmphex(qtest_readl(qts, I2C1 + 0xfc), ==, 0x100);
+    qtest_writel(qts, I2C0, 0x53);
+    qtest_writel(qts, I2C0 + 4, 0x5d);
+    qtest_writel(qts, I2C0 + 0x48, 1);
+    qtest_writel(qts, GPIOA + 0x80 + 11 * 4, 0x10001);
+    qtest_writel(qts, GPIOA + 0x08, BIT(11));
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(68)), ==, 0);
+
+    qtest_qmp_assert_success(qts,
+        "{'execute':'input-send-event','arguments':{'events':["
+        "{'type':'abs','data':{'axis':'x','value':8192}},"
+        "{'type':'abs','data':{'axis':'y','value':16384}},"
+        "{'type':'btn','data':{'button':'left','down':true}}]}}");
+    g_assert_cmphex(qtest_readl(qts, GPIOA + 0x0c), ==, BIT(11));
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(68)), ==, 1);
+    qtest_writel(qts, I2C0_DATA, 0x81);
+    qtest_writel(qts, I2C0_DATA, 0x4e);
+    for (unsigned index = 0; index < ARRAY_SIZE(report); index++) {
+        qtest_writel(qts, I2C0_DATA, I2C_READ |
+                     (index == 0 ? I2C_RESTART : 0) |
+                     (index == ARRAY_SIZE(report) - 1 ? I2C_STOP : 0));
+        g_assert_cmphex(qtest_readb(qts, I2C0_DATA), ==, report[index]);
+    }
+    qtest_writel(qts, I2C0_DATA, 0x81);
+    qtest_writel(qts, I2C0_DATA, 0x4e);
+    qtest_writel(qts, I2C0_DATA, I2C_STOP);
+    qtest_writel(qts, GPIOA + 0x0c, BIT(11));
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(68)), ==, 0);
+    qtest_writel(qts, cmu_i2c0, apb_gate);
+    g_assert_cmphex(qtest_readl(qts, I2C0 + 0x48), ==, 0);
+    qtest_writel(qts, cmu_i2c0, reset_deassert);
+    g_assert_cmphex(qtest_readl(qts, I2C0 + 0xfc), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, I2C1 + 0xfc), ==, 0x100);
     qtest_quit(qts);
 }
 
@@ -304,6 +361,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d126/usb-host", test_usb_host);
     qtest_add_func("/artinchip-d126/coret", test_coret);
     qtest_add_func("/artinchip-d126/rtc", test_rtc);
+    qtest_add_func("/artinchip-d126/touch-route", test_touch_route);
     qtest_add_func("/artinchip-d126/dma", test_dma);
     qtest_add_func("/artinchip-d126/dma-nor-fifo", test_dma_nor_fifo);
     return g_test_run();
