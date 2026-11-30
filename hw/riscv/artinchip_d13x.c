@@ -252,6 +252,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
 
     ge = qdev_new(TYPE_ARTINCHIP_GE);
     object_property_add_child(OBJECT(soc), "ge", OBJECT(ge));
+    qdev_prop_set_bit(ge, "rgb-bilinear", true);
     qdev_connect_clock_in(ge, "clock", qdev_get_clock_out(cmu, "ge-clock"));
     qdev_connect_gpio_out_named(cmu, "ge-reset", 0,
                                 qdev_get_gpio_in_named(ge, "reset", 0));

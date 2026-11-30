@@ -626,6 +626,86 @@ static void test_usb_host(void)
     qtest_quit(qts);
 }
 
+static void test_ge_bilinear(void)
+{
+    const uint32_t source = PSRAM_BASE + 0x1000;
+    const uint32_t destination = PSRAM_BASE + 0x2000;
+    const uint32_t padding = 0xdeadbeef;
+    const unsigned stride = 20;
+    const uint32_t pixels[] = { 0x20000000, 0x60400000,
+                                0xa0008000, 0xe0408040 };
+    const struct {
+        unsigned width;
+        unsigned height;
+        uint32_t control;
+        uint32_t phase;
+        uint32_t result[12];
+    } cases[] = {
+        { 4, 3, 1, 0, {
+            0x20000000, 0x40200000, 0x60400000, 0x60400000,
+            0x60004000, 0x80204010, 0xa0404020, 0xa0404020,
+            0xa0008000, 0xc0208020, 0xe0408040, 0xe0408040,
+        } },
+        { 3, 4, BIT(6) | BIT(4) | 1, 0x4000, {
+            0xd0308030, 0x90304018, 0x50300000,
+            0xb0108010, 0x70104008, 0x30100000,
+            0xa0008000, 0x60004000, 0x20000000,
+            0xa0008000, 0x60004000, 0x20000000,
+        } },
+    };
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+
+    qtest_writel(qts, CMU_GE, 0x3100);
+    qtest_writel(qts, GE_BASE, 3);
+    for (unsigned index = 0; index < ARRAY_SIZE(pixels); index++) {
+        qtest_writel(qts, source + index * 4, pixels[index]);
+    }
+    qtest_writel(qts, GE_BASE + 0x014, (2 << 16) | 2);
+    qtest_writel(qts, GE_BASE + 0x018, 8);
+    qtest_writel(qts, GE_BASE + 0x020, source);
+    qtest_writel(qts, GE_BASE + 0x100, 0);
+    qtest_writel(qts, GE_BASE + 0x108, stride);
+    qtest_writel(qts, GE_BASE + 0x110, destination);
+    qtest_writel(qts, GE_BASE + 0x200, 1);
+    qtest_writel(qts, GE_BASE + 0x210, (2 << 16) | 2);
+    qtest_writel(qts, GE_BASE + 0x214, (3 << 16) | 4);
+    qtest_writel(qts, GE_BASE + 0x21c, 0x8000);
+    qtest_writel(qts, GE_BASE + 0x220, 0);
+    qtest_writel(qts, GE_BASE + 0x224, 0x8000);
+
+    for (unsigned index = 0; index < ARRAY_SIZE(cases); index++) {
+        unsigned width = cases[index].width;
+        unsigned height = cases[index].height;
+
+        for (unsigned offset = 0; offset < stride * height; offset += 4) {
+            qtest_writel(qts, destination + offset, padding);
+        }
+        qtest_writel(qts, GE_BASE + 0x010, cases[index].control);
+        qtest_writel(qts, GE_BASE + 0x104, (height << 16) | width);
+        qtest_writel(qts, GE_BASE + 0x218, cases[index].phase);
+        qtest_writel(qts, GE_BASE + 0x008, 5);
+        qtest_clock_step(qts, 10000);
+        g_assert_cmphex(qtest_readl(qts, GE_BASE + 0x004), ==, 1);
+        g_assert_cmphex(qtest_readb(qts, CLIC_GE_IP), ==, 1);
+        for (unsigned row = 0; row < height; row++) {
+            uint32_t address = destination + row * stride;
+
+            for (unsigned col = 0; col < stride / 4; col++) {
+                uint32_t expected = padding;
+
+                if (col < width) {
+                    expected = cases[index].result[row * width + col];
+                }
+                g_assert_cmphex(qtest_readl(qts, address + col * 4), ==,
+                                expected);
+            }
+        }
+        qtest_writel(qts, GE_BASE + 0x004, 1);
+        g_assert_cmphex(qtest_readb(qts, CLIC_GE_IP), ==, 0);
+    }
+    qtest_quit(qts);
+}
+
 static void test_graphics_pipeline(void)
 {
     QTestState *qts = qtest_init("-M artinchip-demo88-nand");
@@ -1395,6 +1475,7 @@ int main(int argc, char **argv)
                    test_usb_ehci_pending_irq);
     qtest_add_func("/artinchip-demo88/graphics-pipeline",
                    test_graphics_pipeline);
+    qtest_add_func("/artinchip-demo88/ge-bilinear", test_ge_bilinear);
     qtest_add_func("/artinchip-demo88/sdmc-routes", test_sdmc_routes);
     qtest_add_func("/artinchip-demo88/ve-v30", test_ve_v30);
     qtest_add_func("/artinchip-demo88/ve-png-clip", test_ve_png_clip);

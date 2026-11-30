@@ -7,6 +7,7 @@
 #include "qemu/timer.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/display/artinchip_ge.h"
 #include "migration/vmstate.h"
@@ -47,6 +48,8 @@
 #define GE_SCALER_H      0x218
 #define GE_SCALER_V      0x220
 #define GE_SCALER_BANK   0x20
+#define GE_SCALER_FRAC_BITS 16
+#define GE_SCALER_UNIT   (1U << GE_SCALER_FRAC_BITS)
 #define GE_REG_COUNT     (0x800 / 4)
 #define GE_DONE          BIT(0)
 #define GE_ERROR         BIT(1)
@@ -69,6 +72,7 @@ struct ArtInChipGEState {
     qemu_irq irq;
     uint32_t regs[GE_REG_COUNT];
     uint32_t cmd_consumed;
+    bool rgb_bilinear;
 };
 
 typedef struct GESurface {
@@ -147,14 +151,56 @@ static uint32_t ge_sample(const GESurface *src, const uint8_t *pixels,
                              src->format);
 }
 
-static unsigned ge_scaled_coord(const uint32_t *regs, unsigned coord,
-                                unsigned size)
+static uint32_t ge_scaled_position(const uint32_t *regs, unsigned coord,
+                                   unsigned size)
 {
     unsigned phase = extract32(regs[0], 0, 20);
     unsigned ratio = extract32(regs[1], 0, 21);
     uint64_t position = phase + (uint64_t)coord * ratio;
 
-    return MIN(position >> 16, size - 1);
+    return MIN(position, (size - 1) * GE_SCALER_UNIT);
+}
+
+static unsigned ge_scaled_coord(const uint32_t *regs, unsigned coord,
+                                unsigned size)
+{
+    return ge_scaled_position(regs, coord, size) >> GE_SCALER_FRAC_BITS;
+}
+
+static uint32_t ge_sample_scaled_rgb(const GESurface *src,
+                                     const uint8_t *pixels,
+                                     uint32_t x, uint32_t y, uint32_t ctrl,
+                                     bool bilinear)
+{
+    unsigned col = x >> GE_SCALER_FRAC_BITS;
+    unsigned row = y >> GE_SCALER_FRAC_BITS;
+    unsigned frac_x = x & (GE_SCALER_UNIT - 1);
+    unsigned frac_y = y & (GE_SCALER_UNIT - 1);
+    uint32_t top_left = ge_sample(src, pixels, col, row, 0, ctrl);
+    uint32_t top_right, bottom_left, bottom_right, result = 0;
+    unsigned next_col = MIN(col + 1, src->width - 1);
+    unsigned next_row = MIN(row + 1, src->height - 1);
+
+    if (!bilinear || !(frac_x | frac_y)) {
+        return top_left;
+    }
+    top_right = ge_sample(src, pixels, next_col, row, 0, ctrl);
+    bottom_left = ge_sample(src, pixels, col, next_row, 0, ctrl);
+    bottom_right = ge_sample(src, pixels, next_col, next_row, 0, ctrl);
+
+    for (unsigned shift = 0; shift < 32; shift += 8) {
+        unsigned top = extract32(top_left, shift, 8) *
+                       (GE_SCALER_UNIT - frac_x) +
+                       extract32(top_right, shift, 8) * frac_x;
+        unsigned bottom = extract32(bottom_left, shift, 8) *
+                          (GE_SCALER_UNIT - frac_x) +
+                          extract32(bottom_right, shift, 8) * frac_x;
+        uint64_t value = (uint64_t)top * (GE_SCALER_UNIT - frac_y) +
+                         (uint64_t)bottom * frac_y + (1ULL << 31);
+
+        result |= (uint32_t)(value >> (2 * GE_SCALER_FRAC_BITS)) << shift;
+    }
+    return result;
 }
 
 static bool ge_scaler_valid(const uint32_t *regs, unsigned width,
@@ -481,9 +527,10 @@ static bool ge_render(ArtInChipGEState *s)
 
                 artinchip_pixel_unrotate(scaled_w, scaled_h, rotation,
                                          &x, &y);
-                x = ge_scaled_coord(regs + GE_SCALER_H / 4, x, src.width);
-                y = ge_scaled_coord(regs + GE_SCALER_V / 4, y, src.height);
-                pixel = ge_sample(&src, pixels, x, y, 0, ctrl);
+                x = ge_scaled_position(regs + GE_SCALER_H / 4, x, src.width);
+                y = ge_scaled_position(regs + GE_SCALER_V / 4, y, src.height);
+                pixel = ge_sample_scaled_rgb(&src, pixels, x, y, ctrl,
+                                             s->rgb_bilinear);
             } else if (mode == GE_SRC_BUFFER) {
                 pixel = ge_sample(&src, pixels, col, row, rotation,
                                   scale_yuv ? ctrl & ~0xc0 : ctrl);
@@ -764,12 +811,17 @@ static const VMStateDescription ge_vmstate = {
     },
 };
 
+static const Property ge_properties[] = {
+    DEFINE_PROP_BOOL("rgb-bilinear", ArtInChipGEState, rgb_bilinear, false),
+};
+
 static void ge_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     dc->user_creatable = false;
     dc->vmsd = &ge_vmstate;
+    device_class_set_props(dc, ge_properties);
     RESETTABLE_CLASS(klass)->phases.hold = ge_reset;
 }
 

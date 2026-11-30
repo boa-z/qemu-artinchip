@@ -438,7 +438,13 @@ Support status
      - Shared DE and GE register paths and functional LVDS output. The
        reference RT-Thread firmware initializes the framebuffer and GE
        command queue. The tests verify RGB565 fill and scanout and both
-       interrupt routes. The stock LVGL hub and dashboard were captured
+       interrupt routes. The GE v1.1 packed RGB scaler uses bilinear
+       interpolation with programmable 16-bit fractional phase and ratio.
+       Tests check ARGB pixels in PSRAM, rotation, mirroring, edge clamping,
+       and preservation of row padding. Interpolated components are rounded
+       to the nearest integer. See the `D13x GE register manual
+       <https://aicdoc.artinchip.com/topics/ic/ge/ge-register-d13x.html>`__.
+       The stock LVGL hub and dashboard were captured
        using QMP at 1024 by 600.
    * - Video Engine
      - Partial v3.0 PNG and JPEG register windows, CMU clock/reset and
