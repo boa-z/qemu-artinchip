@@ -21,7 +21,12 @@
 #define CMU_SDMC_COUNT 3
 #define CMU_SDMC2 (CMU_SDMC0 + 4 * (CMU_SDMC_COUNT - 1))
 #define CMU_SYSCFG 0x800
+#define PRCM_AHB 0x110
 #define PRCM_RTC 0x908
+#define PRCM_XPWM0 0x990
+#define PRCM_XPWM_COUNT 4
+#define PRCM_XPWM3 (PRCM_XPWM0 + 4 * (PRCM_XPWM_COUNT - 1))
+#define PRCM_PLL_INT 0xf00
 #define CMU_PLL_FRA0 0xf80
 #define CMU_WRITE_CONFIG 0xfe8
 #define CMU_WRITE_DISABLED 0xfec
@@ -49,10 +54,12 @@ struct ArtInChipCMUV31State {
     uint32_t regs[CMU_SIZE / 4];
     Clock *qspi;
     Clock *sdmc[CMU_SDMC_COUNT];
+    Clock *xpwm[PRCM_XPWM_COUNT];
     Clock *syscfg;
     qemu_irq qspi_enable;
     qemu_irq qspi_reset;
     qemu_irq sdmc_reset[CMU_SDMC_COUNT];
+    qemu_irq xpwm_reset[PRCM_XPWM_COUNT];
     qemu_irq rtc_enable;
     bool rt_domain;
 };
@@ -108,11 +115,47 @@ static uint64_t cmu_v31_gated_rate(uint64_t rate, uint32_t gate,
            rate / (extract32(gate, 0, 5) + 1) : 0;
 }
 
+static uint64_t cmu_v31_rt_ahb_rate(ArtInChipCMUV31State *s)
+{
+    uint32_t cpu = s->regs[CMU_CPU0 / 4];
+    uint32_t pll = s->regs[PRCM_PLL_INT / 4];
+    unsigned div = extract32(s->regs[PRCM_AHB / 4], 0, 2) + 1;
+
+    switch (extract32(cpu, 12, 2)) {
+    case 0:
+        return CMU_HOSC_HZ / div;
+    case 1:
+        if ((pll & (CMU_PLL_ENABLE | CMU_PLL_OUT)) !=
+            (CMU_PLL_ENABLE | CMU_PLL_OUT)) {
+            return 0;
+        }
+        div *= (extract32(pll, 0, 1) + 1) * (extract32(pll, 4, 2) + 1) *
+               (extract32(cpu, 0, 3) + 1);
+        return CMU_HOSC_HZ * (extract32(pll, 8, 8) + 1) / div;
+    case 2:
+        return 32768 / div;
+    default:
+        return 0;
+    }
+}
+
 static void cmu_v31_update(ArtInChipCMUV31State *s)
 {
     uint32_t gate = s->regs[CMU_QSPI0 / 4];
     uint64_t fra0 = cmu_v31_fra0_rate(s);
 
+    if (s->rt_domain) {
+        uint64_t ahb = cmu_v31_rt_ahb_rate(s);
+
+        qemu_set_irq(s->rtc_enable, s->regs[PRCM_RTC / 4] & CMU_APB);
+        for (unsigned index = 0; index < PRCM_XPWM_COUNT; index++) {
+            uint32_t xpwm = s->regs[PRCM_XPWM0 / 4 + index];
+            uint32_t mask = CMU_AHB | CMU_RESET_N;
+
+            clock_update_hz(s->xpwm[index], (xpwm & mask) == mask ? ahb : 0);
+        }
+        return;
+    }
     clock_update_hz(s->qspi, cmu_v31_gated_rate(fra0, gate,
                                               CMU_PRE | CMU_MODULE));
     clock_update_hz(s->syscfg, s->regs[CMU_SYSCFG / 4] & CMU_APB ?
@@ -120,8 +163,6 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     qemu_set_irq(s->qspi_enable, (gate & (CMU_AHB | CMU_RESET_N)) ==
                  (CMU_AHB | CMU_RESET_N));
     qemu_set_irq(s->qspi_reset, !(gate & CMU_RESET_N));
-    qemu_set_irq(s->rtc_enable, s->rt_domain &&
-                 (s->regs[PRCM_RTC / 4] & CMU_APB));
     for (unsigned index = 0; index < CMU_SDMC_COUNT; index++) {
         uint32_t sdmc = s->regs[CMU_SDMC0 / 4 + index];
 
@@ -185,8 +226,19 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
             qemu_irq_pulse(s->sdmc_reset[index]);
         }
     }
+    if (s->rt_domain && offset >= PRCM_XPWM0 && offset <= PRCM_XPWM3) {
+        unsigned index = (offset - PRCM_XPWM0) / 4;
+
+        value &= CMU_AHB | CMU_RESET_N;
+        if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+            qemu_irq_pulse(s->xpwm_reset[index]);
+        }
+    }
     s->regs[offset / 4] = value;
-    if (offset == CMU_QSPI0 || offset == CMU_SYSCFG || offset == PRCM_RTC ||
+    if ((s->rt_domain && (offset == CMU_CPU0 || offset == PRCM_AHB ||
+                         offset == PRCM_PLL_INT || offset == PRCM_RTC ||
+                         (offset >= PRCM_XPWM0 && offset <= PRCM_XPWM3))) ||
+        offset == CMU_QSPI0 || offset == CMU_SYSCFG ||
         offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0 + 4 ||
         (offset >= CMU_SDMC0 && offset <= CMU_SDMC2)) {
         cmu_v31_update(s);
@@ -217,6 +269,12 @@ static void cmu_v31_init(Object *obj)
         s->sdmc[index] = qdev_init_clock_out(dev, name);
     }
     qdev_init_gpio_out_named(dev, s->sdmc_reset, "sdmc-reset", CMU_SDMC_COUNT);
+    for (unsigned index = 0; index < PRCM_XPWM_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("xpwm%u", index);
+
+        s->xpwm[index] = qdev_init_clock_out(dev, name);
+    }
+    qdev_init_gpio_out_named(dev, s->xpwm_reset, "xpwm-reset", PRCM_XPWM_COUNT);
     qdev_init_gpio_out_named(dev, &s->qspi_enable, "qspi0-enable", 1);
     qdev_init_gpio_out_named(dev, &s->qspi_reset, "qspi0-reset", 1);
     qdev_init_gpio_out_named(dev, &s->rtc_enable, "rtc-enable", 1);
@@ -229,6 +287,9 @@ static void cmu_v31_reset(Object *obj, ResetType type)
     memset(s->regs, 0, sizeof(s->regs));
     if (s->rt_domain) {
         s->regs[PRCM_RTC / 4] = CMU_APB;
+        s->regs[PRCM_AHB / 4] = 2;
+        s->regs[PRCM_PLL_INT / 4] = 0x08003100;
+        s->regs[0xf0c / 4] = 3;
     } else {
         s->regs[CMU_CPU0 / 4] = 0x01030000;
         s->regs[CMU_SYSCFG / 4] = CMU_APB;

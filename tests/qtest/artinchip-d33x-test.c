@@ -19,6 +19,7 @@
 #define WDT 0x19000000
 #define SDMC1 0x10450000
 #define PLIC 0x20000000
+#define RT_XPWM2 0x01240200
 
 static void test_cmu(void)
 {
@@ -165,6 +166,45 @@ static void test_watchdog(void)
     qtest_quit(qts);
 }
 
+static void test_rt_pwm(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t gate = BIT(24) | BIT(21);
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/xpwm2", "pwm");
+    g_assert_cmphex(qtest_readl(qts, RT_XPWM2), ==, 0);
+    qtest_writel(qts, PRCM + 0x998, gate);
+    g_assert_cmphex(qtest_readl(qts, RT_XPWM2), ==, 0xc00);
+    qtest_writel(qts, RT_XPWM2 + 0x50, 8);
+    qtest_writel(qts, RT_XPWM2 + 0x60, 3);
+    qtest_writel(qts, RT_XPWM2 + 0x08, UINT32_MAX);
+    qtest_writel(qts, RT_XPWM2, (7 << 16) | BIT(0));
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 2500);
+    g_assert_cmpuint(qtest_readl(qts, RT_XPWM2 + 0x28), ==, 2);
+    qtest_writel(qts, RT_XPWM2 + 0x60, 1);
+    qtest_clock_step(qts, 500);
+    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, RT_XPWM2 + 0x08), ==, BIT(8));
+    qtest_writel(qts, RT_XPWM2 + 0x08, BIT(8));
+    qtest_writel(qts, PRCM + 0x998, BIT(24));
+    qtest_clock_step(qts, 10000);
+    qtest_writel(qts, PRCM + 0x998, gate);
+    g_assert_cmpuint(qtest_readl(qts, RT_XPWM2 + 0x28), ==, 3);
+    qtest_clock_step(qts, 5000);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, RT_XPWM2 + 0x08), ==, 7);
+    qtest_clock_step(qts, 1000);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_writel(qts, RT_XPWM2 + 0x04, BIT(1));
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_writel(qts, PRCM + 0x998, 0);
+    qtest_writel(qts, PRCM + 0x998, gate);
+    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, RT_XPWM2 + 0x50), ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -173,5 +213,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/board-registers", test_board_registers);
     qtest_add_func("/artinchip-d33x/sdmc", test_sdmc);
     qtest_add_func("/artinchip-d33x/watchdog", test_watchdog);
+    qtest_add_func("/artinchip-d33x/rt-pwm", test_rt_pwm);
     return g_test_run();
 }
