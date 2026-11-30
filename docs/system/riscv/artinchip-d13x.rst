@@ -469,7 +469,9 @@ Support status
        interpolation with programmable 16-bit fractional phase and ratio.
        Tests check ARGB pixels in PSRAM, rotation, mirroring, edge clamping,
        and preservation of row padding. Interpolated components are rounded
-       to the nearest integer. See the `D13x GE register manual
+       to the nearest integer. The blend test checks that GE writes mixed
+       alpha to ARGB pixels and can force opaque output while preserving
+       the blended RGB values. See the `D13x GE register manual
        <https://aicdoc.artinchip.com/topics/ic/ge/ge-register-d13x.html>`__.
        The stock LVGL hub and dashboard were captured
        using QMP at 1024 by 600.

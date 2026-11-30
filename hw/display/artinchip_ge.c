@@ -32,6 +32,7 @@
 #define GE_ROT1_ANGLE    0x074
 #define GE_ROT1_DST      0x078
 #define GE_BLEND         0x090
+#define GE_BLEND_ALPHA_OPAQUE BIT(15)
 #define GE_COLOR_KEY     0x094
 #define GE_OUT_CTRL      0x100
 #define GE_OUT_SIZE      0x104
@@ -237,7 +238,10 @@ static uint32_t ge_blend(uint32_t src, uint32_t dst, uint32_t src_ctrl,
                            dst_alpha, 255 - dst_alpha };
     unsigned src_factor = factors[extract32(blend, 11, 3)];
     unsigned dst_factor = factors[extract32(blend, 8, 3)];
-    uint32_t pixel = 0xff000000;
+    unsigned alpha = (src_alpha * src_factor + dst_alpha * dst_factor + 127) /
+                     255;
+    uint32_t pixel = (blend & GE_BLEND_ALPHA_OPAQUE ? 255 : MIN(alpha, 255))
+                     << 24;
 
     for (unsigned shift = 0; shift < 24; shift += 8) {
         unsigned foreground = extract32(src, shift, 8);
@@ -467,7 +471,7 @@ static bool ge_render(ArtInChipGEState *s)
     }
     if (read_background) {
         if (!(dst_ctrl & BIT(0)) || (dst_ctrl & (BIT(1) | BIT(21))) ||
-            (blend & (BIT(15) | BIT(16) | BIT(17))) ||
+            (blend & (BIT(16) | BIT(17))) ||
             extract32(blend, 11, 3) > 5 || extract32(blend, 8, 3) > 5 ||
             extract32(ctrl, 22, 2) == 3 || extract32(dst_ctrl, 22, 2) == 3 ||
             background.width != dst.width || background.height != dst.height ||

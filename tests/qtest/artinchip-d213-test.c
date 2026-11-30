@@ -2924,7 +2924,7 @@ static void test_graphics_color_key(void)
     qtest_writel(qts, GE_BASE + 0x110, output);
 
     for (unsigned blend = 0; blend < 2; blend++) {
-        uint32_t red = blend ? 0xff80007f : 0x80ff0000;
+        uint32_t red = blend ? 0xbf80007f : 0x80ff0000;
 
         qtest_writel(qts, GE_BASE + 0x090, (2 << 11) | (3 << 8) | 2 | blend);
         qtest_writel(qts, GE_BASE + 0x008, 5);
