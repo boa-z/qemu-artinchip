@@ -129,7 +129,9 @@ config ARTINCHIP_D33X_DEMO132
     select ARTINCHIP_GPIO
     select ARTINCHIP_QSPI
     select ARTINCHIP_RTC
+    select ARTINCHIP_SDMC
     select ARTINCHIP_SYSCFG
+    select ARTINCHIP_WDT
     select ARTINCHIP_WRI
     select DEVICE_TREE
     select DW8250

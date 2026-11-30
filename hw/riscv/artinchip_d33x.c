@@ -14,7 +14,9 @@
 #include "hw/misc/artinchip_wri.h"
 #include "hw/riscv/artinchip_d33x.h"
 #include "hw/rtc/artinchip_rtc.h"
+#include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
+#include "hw/watchdog/artinchip_wdt.h"
 #include "system/address-spaces.h"
 #include "system/system.h"
 
@@ -28,6 +30,10 @@
 #define D33X_UART0_CLOCK_HZ 60000000
 #define D33X_QSPI0_BASE 0x10400000
 #define D33X_QSPI0_IRQ 80
+#define D33X_SDMC0_BASE 0x10440000
+#define D33X_SDMC_STRIDE 0x10000
+#define D33X_SDMC_COUNT 3
+#define D33X_SDMC0_IRQ 84
 #define D33X_CMU_BASE 0x18020000
 #define D33X_PRCM_BASE 0x08020000
 #define D33X_GPIO_BASE 0x10700000
@@ -36,6 +42,8 @@
 #define D33X_RTC_BASE 0x09030000
 #define D33X_RTC_IRQ 33
 #define D33X_WRI_BASE 0x0900f000
+#define D33X_WDT_BASE 0x19000000
+#define D33X_WDT_IRQ 139
 
 static DeviceState *artinchip_d33x_gpio(ArtInChipD33xState *soc,
                                       DeviceState *plic, const char *name,
@@ -67,6 +75,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *syscfg = qdev_new(TYPE_ARTINCHIP_SYSCFG);
     DeviceState *rtc = qdev_new(TYPE_ARTINCHIP_RTC);
     DeviceState *wri = qdev_new(TYPE_ARTINCHIP_WRI);
+    DeviceState *wdt = qdev_new(TYPE_ARTINCHIP_WDT);
     DeviceState *rt_gpio;
     char plic_contexts[] = "MS,MS";
 
@@ -129,6 +138,31 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     qdev_prop_set_uint32(wri, "version", 0x201);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(wri), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(wri), 0, D33X_WRI_BASE);
+
+    object_property_add_child(OBJECT(soc), "wdt", OBJECT(wdt));
+    qdev_connect_gpio_out_named(wdt, "timeout", 0,
+                               qdev_get_gpio_in_named(wri, "watchdog", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(wdt), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(wdt), 0, D33X_WDT_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(wdt), 0,
+                       qdev_get_gpio_in(plic, D33X_WDT_IRQ));
+
+    for (unsigned index = 0; index < D33X_SDMC_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("sdmc%u", index);
+        DeviceState *sdmc = qdev_new(TYPE_ARTINCHIP_SDMC);
+        SysBusDevice *sdmc_bus = SYS_BUS_DEVICE(sdmc);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(sdmc));
+        qdev_prop_set_string(sdmc, "bus-name", name);
+        qdev_connect_clock_in(sdmc, "clock", qdev_get_clock_out(cmu, name));
+        qdev_connect_gpio_out_named(cmu, "sdmc-reset", index,
+                                   qdev_get_gpio_in_named(sdmc, "reset", 0));
+        sysbus_realize_and_unref(sdmc_bus, &error_fatal);
+        sysbus_mmio_map(sdmc_bus, 0,
+                        D33X_SDMC0_BASE + index * D33X_SDMC_STRIDE);
+        sysbus_connect_irq(sdmc_bus, 0,
+                           qdev_get_gpio_in(plic, D33X_SDMC0_IRQ + index));
+    }
 
     object_property_add_child(OBJECT(soc), "qspi0", OBJECT(qspi));
     qdev_prop_set_string(qspi, "bus-name", "qspi0");
