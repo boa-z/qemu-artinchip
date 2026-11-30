@@ -24,6 +24,8 @@ struct ArtInChipD33xState {
     RISCVHartArrayState cpus;
     RISCVHartArrayState rt_cpu;
     MemoryRegion sram;
+    MemoryRegion app_mcan_ram;
+    MemoryRegion rt_mcan_ram;
     MemoryRegion rt_memory;
     MemoryRegion rt_shared;
     qemu_irq boot_strap;
