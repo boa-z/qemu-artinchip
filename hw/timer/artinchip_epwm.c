@@ -4,6 +4,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/ptimer.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/timer/artinchip_epwm.h"
 #include "migration/vmstate.h"
@@ -20,6 +21,7 @@
 #define EPWM_ACTION_B 0x24
 #define EPWM_PROTECT 0x44
 #define EPWM_GLOBAL_ENABLE 0x14
+#define EPWM_GLOBAL_CLOCK_V10 0x00
 #define EPWM_GLOBAL_CLOCK 0x20
 #define EPWM_GLOBAL_RESET 0x30
 #define EPWM_PERIOD_DIRECT BIT(3)
@@ -56,12 +58,19 @@ struct ArtInChipEPWM {
     MemoryRegion channels_mmio;
     MemoryRegion global_mmio;
     Clock *clock;
+    Clock *bus_clock;
     ArtInChipEPWMChannel channels[EPWM_CHANNELS];
     qemu_irq pwm[EPWM_CHANNELS * 2];
     uint32_t global_enable;
     uint32_t global_clock;
     uint32_t global_reset;
+    bool v10;
 };
+
+static bool epwm_bus_enabled(ArtInChipEPWM *s)
+{
+    return clock_is_enabled(s->v10 ? s->bus_clock : s->clock);
+}
 
 static bool epwm_running(ArtInChipEPWMChannel *channel)
 {
@@ -213,7 +222,7 @@ static uint64_t epwm_read(void *opaque, hwaddr offset, unsigned size)
     unsigned index = offset / EPWM_STRIDE;
     ArtInChipEPWMChannel *channel;
 
-    if (!clock_is_enabled(s->clock) || index >= EPWM_CHANNELS ||
+    if (!epwm_bus_enabled(s) || index >= EPWM_CHANNELS ||
         !(s->global_reset & BIT(index))) {
         return 0;
     }
@@ -250,7 +259,7 @@ static void epwm_write(void *opaque, hwaddr offset, uint64_t value,
     ArtInChipEPWMChannel *channel;
     uint32_t count;
 
-    if (!clock_is_enabled(s->clock) || index >= EPWM_CHANNELS ||
+    if (!epwm_bus_enabled(s) || index >= EPWM_CHANNELS ||
         !(s->global_reset & BIT(index))) {
         return;
     }
@@ -344,16 +353,17 @@ static uint64_t epwm_global_read(void *opaque, hwaddr offset, unsigned size)
 {
     ArtInChipEPWM *s = opaque;
 
-    if (!clock_is_enabled(s->clock)) {
+    if (!epwm_bus_enabled(s)) {
         return 0;
+    }
+    if (offset == (s->v10 ? EPWM_GLOBAL_CLOCK_V10 : EPWM_GLOBAL_CLOCK)) {
+        return s->global_clock;
     }
     switch (offset) {
     case EPWM_GLOBAL_ENABLE:
         return s->global_enable;
-    case EPWM_GLOBAL_CLOCK:
-        return s->global_clock;
     case EPWM_GLOBAL_RESET:
-        return s->global_reset;
+        return s->v10 ? 0 : s->global_reset;
     default:
         qemu_log_mask(LOG_UNIMP, "artinchip-epwm: global read at 0x%"
                       HWADDR_PRIx "\n", offset);
@@ -366,17 +376,22 @@ static void epwm_global_write(void *opaque, hwaddr offset, uint64_t value,
 {
     ArtInChipEPWM *s = opaque;
 
-    if (!clock_is_enabled(s->clock)) {
+    if (!epwm_bus_enabled(s)) {
+        return;
+    }
+    if (offset == (s->v10 ? EPWM_GLOBAL_CLOCK_V10 : EPWM_GLOBAL_CLOCK)) {
+        s->global_clock = value & EPWM_CHANNEL_MASK;
+        epwm_update(s);
         return;
     }
     switch (offset) {
     case EPWM_GLOBAL_ENABLE:
         s->global_enable = value & 1;
         break;
-    case EPWM_GLOBAL_CLOCK:
-        s->global_clock = value & EPWM_CHANNEL_MASK;
-        break;
     case EPWM_GLOBAL_RESET:
+        if (s->v10) {
+            return;
+        }
         s->global_reset = value & EPWM_CHANNEL_MASK;
         for (unsigned index = 0; index < EPWM_CHANNELS; index++) {
             if (!(s->global_reset & BIT(index))) {
@@ -440,6 +455,7 @@ static void epwm_init(Object *obj)
     }
     s->clock = qdev_init_clock_in(dev, "clock", epwm_clock_changed, s,
                                  ClockUpdate);
+    s->bus_clock = qdev_init_clock_in(dev, "bus-clock", NULL, NULL, 0);
     qdev_init_gpio_in_named(dev, epwm_reset_in, "reset", 1);
     qdev_init_gpio_out_named(dev, s->pwm, "pwm", EPWM_CHANNELS * 2);
     memory_region_init_io(&s->channels_mmio, obj, &epwm_ops, s,
@@ -448,6 +464,15 @@ static void epwm_init(Object *obj)
                           "artinchip-epwm-global", 0x1000);
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->channels_mmio);
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->global_mmio);
+}
+
+static void epwm_realize(DeviceState *dev, Error **errp)
+{
+    ArtInChipEPWM *s = ARTINCHIP_EPWM(dev);
+
+    if (s->v10) {
+        memory_region_set_size(&s->channels_mmio, EPWM_CHANNELS * EPWM_STRIDE);
+    }
 }
 
 static void epwm_finalize(Object *obj)
@@ -491,6 +516,24 @@ static int epwm_post_load(void *opaque, int version)
     return 0;
 }
 
+static bool epwm_v10_needed(void *opaque)
+{
+    ArtInChipEPWM *s = opaque;
+
+    return s->v10;
+}
+
+static const VMStateDescription vmstate_epwm_v10 = {
+    .name = TYPE_ARTINCHIP_EPWM "/v1.0",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = epwm_v10_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_CLOCK(bus_clock, ArtInChipEPWM),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_epwm = {
     .name = TYPE_ARTINCHIP_EPWM,
     .version_id = 1,
@@ -505,6 +548,14 @@ static const VMStateDescription vmstate_epwm = {
                              vmstate_epwm_channel, ArtInChipEPWMChannel),
         VMSTATE_END_OF_LIST()
     },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_epwm_v10,
+        NULL,
+    },
+};
+
+static const Property epwm_properties[] = {
+    DEFINE_PROP_BOOL("v1-0", ArtInChipEPWM, v10, false),
 };
 
 static void epwm_class_init(ObjectClass *klass, const void *data)
@@ -512,8 +563,10 @@ static void epwm_class_init(ObjectClass *klass, const void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     RESETTABLE_CLASS(klass)->phases.hold = epwm_reset;
+    dc->realize = epwm_realize;
     dc->vmsd = &vmstate_epwm;
     dc->user_creatable = false;
+    device_class_set_props(dc, epwm_properties);
 }
 
 static const TypeInfo epwm_type = {

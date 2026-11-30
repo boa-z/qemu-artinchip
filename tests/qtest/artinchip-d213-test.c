@@ -11,6 +11,7 @@
 #define SRAM_BASE      0x00100000
 #define SRAM_END       (SRAM_BASE + 96 * 1024)
 #define DDR_BASE       0x40000000
+#define CMU_PLL_INT1   0x18020004
 #define CE_BASE        0x10020000
 #define CMU_CE         0x18020418
 #define CE_IRQ         33
@@ -101,6 +102,9 @@
 #define QSPI_IRQ       44
 #define CMU_QSPI0      0x18020460
 #define CMU_SID        0x18020904
+#define CMU_PWMCS      0x18020814
+#define EPWM_BASE      0x18200000
+#define EPWM_GLOBAL    0x1820f000
 #define CMU_PSADC      0x18020818
 #define PSADC_BASE     0x18210000
 #define PSADC_MCR      (PSADC_BASE + 0x000)
@@ -1522,6 +1526,60 @@ static void dma_descriptor(QTestState *qts, uint32_t address, uint32_t config,
     qtest_writel(qts, address + 12, size);
     qtest_writel(qts, address + 16, 0);
     qtest_writel(qts, address + 20, next);
+}
+
+static void test_epwm(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d213-evb");
+    const uint32_t bus_enable = BIT(12);
+    const uint32_t module_enable = BIT(8);
+    const uint32_t reset_n = BIT(13);
+    const uint32_t divide_by_6 = 5;
+    const uint32_t clock_enable = bus_enable | module_enable | reset_n |
+                                 divide_by_6;
+    const uint32_t pll_enable = BIT(31) | BIT(20) | BIT(18) | BIT(16);
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/epwm", "pwm");
+    g_assert_cmphex(qtest_readl(qts, EPWM_BASE + 0x0c), ==, 0);
+    qtest_writel(qts, CMU_PLL_INT1, pll_enable | (24 << 8));
+    qtest_writel(qts, CMU_PWMCS, clock_enable & ~module_enable);
+    g_assert_cmphex(qtest_readl(qts, EPWM_BASE + 0x0c), ==, 0x83);
+
+    qtest_writel(qts, EPWM_BASE, 9);
+    qtest_writel(qts, EPWM_BASE + 0x14, 3);
+    qtest_writel(qts, EPWM_BASE + 0x20, 2 | (1 << 4));
+    qtest_writel(qts, EPWM_BASE + 0x0c, 0);
+    qtest_writel(qts, EPWM_GLOBAL + 0x14, 1);
+    qtest_writel(qts, EPWM_GLOBAL + 0x20, 1);
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL), ==, 0);
+    qtest_writel(qts, EPWM_GLOBAL, 1);
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL), ==, 1);
+    qtest_clock_step(qts, 100);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x08), ==, 0);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    qtest_writel(qts, CMU_PWMCS, clock_enable);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 21);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x08), ==, 2);
+    qtest_writel(qts, CMU_PWMCS, clock_enable & ~module_enable);
+    qtest_clock_step(qts, 100);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x08), ==, 2);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    qtest_writel(qts, CMU_PWMCS, clock_enable & ~bus_enable);
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL), ==, 0);
+    qtest_clock_step(qts, 10);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_writel(qts, CMU_PWMCS, clock_enable);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x08), ==, 3);
+
+    qtest_writel(qts, CMU_PWMCS, clock_enable & ~reset_n);
+    qtest_writel(qts, CMU_PWMCS, clock_enable);
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL + 0x14), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, EPWM_BASE + 0x0c), ==, 0x83);
+    qtest_quit(qts);
 }
 
 static void test_psadc(void)
@@ -3638,6 +3696,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/syscfg", test_syscfg);
     qtest_add_func("/artinchip-d213/adcim", test_adcim);
     qtest_add_func("/artinchip-d213/tsen", test_tsen);
+    qtest_add_func("/artinchip-d213/epwm", test_epwm);
     qtest_add_func("/artinchip-d213/psadc", test_psadc);
     qtest_add_func("/artinchip-d213/psadc-dma", test_psadc_dma);
     qtest_add_func("/artinchip-d213/usb-host", test_usb_host);

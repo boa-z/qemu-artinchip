@@ -943,10 +943,14 @@ the software test coverage. Every row is pending physical board comparison.
        Analog input, automatic calibration, external pin and PWMCS
        triggering, and HCL remain open. See the `D21x PSADC register guide
        <https://aicdoc.artinchip.com/topics/ic/psadc/psadc-register-d21x.html>`__.
-   * - PWM, PWMCS and other ADC clients
-     - Unimplemented
-     - Addresses and interrupt assignments are available in the D21x HAL
-       and vendor device tree.
+   * - PWMCS ePWM
+     - Partially implemented
+     - Six v1.0 channels use the register windows at ``0x18200000`` and
+       ``0x1820f000``. QTest covers up-count waveforms, compare events,
+       PLL_INT1 division, independent APB and module gates, and CMU reset.
+       Interrupts, capture, quadrature decoding, fault protection, pinmux
+       routing and ADC triggers remain unimplemented. The separate PWM
+       controller also remains unimplemented.
    * - Temperature sensor controller
      - Partially implemented
      - TSEN v1.0 at ``0x19253000`` routes channel interrupts to PLIC
