@@ -40,6 +40,15 @@
 #define QSPI_ISTS 0x10400014
 #define QSPI_TBC 0x10400030
 #define QSPI_TWC 0x10400034
+#define QSPI_BMTC 0x10400040
+#define QSPI_BMCLK 0x10400044
+#define QSPI_BMTXD 0x10400048
+#define QSPI_BMRXD 0x1040004c
+#define QSPI_BMTC_CS_LOW BIT(5)
+#define QSPI_BMTC_CS_SW BIT(6)
+#define QSPI_BMTC_CS_LEVEL BIT(7)
+#define QSPI_BMTC_DONE BIT(25)
+#define QSPI_BMTC_START BIT(31)
 #define QSPI_IDMA_TXLEN 0x1040008c
 #define QSPI_IDMA_RXLEN 0x10400090
 #define QSPI_IDMA_TXADDR 0x10400094
@@ -307,6 +316,53 @@ static void qspi_pio_command(QTestState *qts, uint32_t bytes, unsigned length)
         qtest_writeb(qts, QSPI_TXD, bytes >> (8 * index));
     }
     qtest_writel(qts, QSPI_ISTS, QSPI_DONE);
+}
+
+static void test_nand_bit_mode(void)
+{
+    const uint32_t auto_cs = 3 | QSPI_BMTC_CS_LOW;
+    const uint32_t manual_cs = 2 | QSPI_BMTC_CS_LOW | QSPI_BMTC_CS_SW;
+    const uint32_t complete = QSPI_BMTC_START | QSPI_BMTC_DONE;
+    g_autofree char *path = NULL;
+    int fd = g_file_open_tmp("qemu-demo88-bit-mode-XXXXXX", &path, NULL);
+    QTestState *qts;
+
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(ftruncate(fd, NAND_IMAGE_SIZE), ==, 0);
+    close(fd);
+    qts = qtest_initf("-M artinchip-demo88-nand "
+                      "-drive if=none,format=raw,id=nand,file=%s "
+                      "-device w25n01gv,bus=qspi0,drive=nand", path);
+    qtest_writel(qts, CMU_QSPI0, 0x3100);
+    qtest_writel(qts, QSPI_CFG, 0x83);
+    qtest_writel(qts, QSPI_BMCLK, 12);
+    g_assert_cmphex(qtest_readl(qts, QSPI_BMCLK), ==, 12);
+    qtest_writel(qts, QSPI_BMTXD, 0x009f);
+    qtest_writel(qts, QSPI_BMTC,
+                 auto_cs | (16 << 8) | (24 << 16) | QSPI_BMTC_START);
+    g_assert_cmphex(qtest_readl(qts, QSPI_BMTC) & complete, ==, QSPI_BMTC_DONE);
+    g_assert_cmphex(qtest_readl(qts, QSPI_BMRXD), ==, 0x21aaef);
+
+    qtest_writel(qts, QSPI_BMTC,
+                 manual_cs | QSPI_BMTC_CS_LEVEL | QSPI_BMTC_DONE);
+    g_assert_cmphex(qtest_readl(qts, QSPI_BMTC) & complete, ==, 0);
+    qtest_writel(qts, QSPI_BMTC, manual_cs);
+    qtest_writel(qts, QSPI_BMTC, manual_cs | (16 << 8) | QSPI_BMTC_START);
+    g_assert_cmphex(qtest_readl(qts, QSPI_BMTC) & complete, ==, QSPI_BMTC_DONE);
+    qtest_writel(qts, QSPI_BMTC, manual_cs | QSPI_BMTC_DONE);
+    qtest_writel(qts, QSPI_BMTC, manual_cs | (24 << 16) | QSPI_BMTC_START);
+    g_assert_cmphex(qtest_readl(qts, QSPI_BMTC) & complete, ==, QSPI_BMTC_DONE);
+    g_assert_cmphex(qtest_readl(qts, QSPI_BMRXD), ==, 0x21aaef);
+    qtest_writel(qts, QSPI_BMTC,
+                 manual_cs | QSPI_BMTC_CS_LEVEL | QSPI_BMTC_DONE);
+
+    qtest_writel(qts, QSPI_BMTC, auto_cs | (7 << 8) | QSPI_BMTC_START);
+    g_assert_cmphex(qtest_readl(qts, QSPI_BMTC) & complete, ==, 0);
+    qtest_writel(qts, QSPI_CFG, BIT(31));
+    g_assert_cmphex(qtest_readl(qts, QSPI_BMTC), ==, 0xa0);
+    g_assert_cmphex(qtest_readl(qts, QSPI_BMRXD), ==, 0);
+    qtest_quit(qts);
+    unlink(path);
 }
 
 static void qspi_idma_complete(QTestState *qts, uint32_t expected)
@@ -1050,6 +1106,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/syscfg-and-sram", test_syscfg_and_sram);
     qtest_add_func("/artinchip-demo88/nand-route", test_nand_route);
     qtest_add_func("/artinchip-demo88/nand-idma", test_nand_idma);
+    qtest_add_func("/artinchip-demo88/nand-bit-mode", test_nand_bit_mode);
     for (unsigned index = 0; index < UART_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("/artinchip-demo88/uart%u-dma",
                                                 index);

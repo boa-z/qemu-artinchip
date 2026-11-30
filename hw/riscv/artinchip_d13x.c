@@ -410,6 +410,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     object_property_add_child(OBJECT(soc), "qspi0", OBJECT(qspi));
     qdev_prop_set_string(qspi, "bus-name", "qspi0");
     qdev_prop_set_bit(qspi, "internal-dma", true);
+    qdev_prop_set_bit(qspi, "bit-mode", true);
     qdev_connect_clock_in(qspi, "clock",
                           qdev_get_clock_out(cmu, "qspi0-clock"));
     qdev_connect_gpio_out_named(cmu, "qspi-bus-enable", 0,
