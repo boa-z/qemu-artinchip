@@ -20,6 +20,8 @@
 #define SDMC1 0x10450000
 #define PLIC 0x20000000
 #define RT_XPWM2 0x01240200
+#define USB_HOST0 0x10210000
+#define USB_HOST1 0x10220000
 
 static void test_cmu(void)
 {
@@ -106,7 +108,7 @@ static void test_board_registers(void)
     g_assert_cmphex(qtest_readl(qts, SYSCFG + 0x400), ==, 0);
     qtest_writel(qts, CMU + 0x800, BIT(20));
     qtest_writel(qts, SYSCFG + 0x400, UINT32_MAX);
-    g_assert_cmphex(qtest_readl(qts, SYSCFG + 0x400), ==, 0x1f010000);
+    g_assert_cmphex(qtest_readl(qts, SYSCFG + 0x400), ==, 0x1f0dff31);
     g_assert_cmphex(qtest_readl(qts, WRI + 0xffc), ==, 0x201);
     g_assert_cmphex(qtest_readl(qts, WRI + 0x10c), ==, 0);
     qtest_writel(qts, WRI + 0x10c, 128);
@@ -205,6 +207,52 @@ static void test_rt_pwm(void)
     qtest_quit(qts);
 }
 
+static void test_usb_host(void)
+{
+    g_autofree char *path = NULL;
+    int fd = g_file_open_tmp("qemu-d33x-usb-XXXXXX", &path, NULL);
+    QTestState *qts;
+    const uint32_t host_gate = BIT(24) | BIT(21);
+    const uint32_t phy_gate = BIT(24) | BIT(16);
+
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(ftruncate(fd, 1 << 20), ==, 0);
+    close(fd);
+    qts = qtest_initf(MACHINE " -drive if=none,format=raw,id=stick,file=%s "
+                      "-device usb-storage,bus=usb-bus.0,drive=stick", path);
+    qtest_writel(qts, CMU + 0x420, host_gate);
+    g_assert_cmphex(qtest_readl(qts, USB_HOST0), ==, 0);
+    qtest_writel(qts, SYSCFG + 0x40c, 0);
+    g_assert_cmphex(qtest_readb(qts, USB_HOST0), ==, 0x10);
+    g_assert_cmphex(qtest_readl(qts, USB_HOST0 + 0x400), ==, 0x10);
+    qtest_writel(qts, CMU + 0x430, phy_gate);
+    qtest_writel(qts, USB_HOST0 + 0x800, 1);
+    g_assert_cmphex(qtest_readl(qts, USB_HOST0 + 0x800), ==, 0);
+    qtest_writel(qts, SYSCFG + 0x400, 0x08051400);
+    qtest_writel(qts, USB_HOST0 + 0x800, 1);
+    g_assert_cmphex(qtest_readl(qts, USB_HOST0 + 0x800), ==, 1);
+    qtest_writel(qts, CMU + 0x424, host_gate);
+    qtest_writel(qts, CMU + 0x434, BIT(24));
+    qtest_writel(qts, USB_HOST1 + 0x800, 1);
+    g_assert_cmphex(qtest_readl(qts, USB_HOST1 + 0x800), ==, 1);
+    qtest_writel(qts, CMU + 0x430, BIT(24));
+    g_assert_cmphex(qtest_readl(qts, USB_HOST1 + 0x800), ==, 0);
+    qtest_writel(qts, CMU + 0x430, phy_gate);
+
+    qtest_writel(qts, USB_HOST0 + 0x18, BIT(2));
+    qtest_writel(qts, USB_HOST0 + 0x10, BIT(0));
+    qtest_writel(qts, USB_HOST0 + 0x50, BIT(0));
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, USB_HOST0 + 0x14) & BIT(12), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, USB_HOST0 + 0x54) & BIT(0), ==, BIT(0));
+    g_assert_cmphex(qtest_readl(qts, PLIC + 0x1008) & BIT(5), ==, BIT(5));
+    qtest_writel(qts, CMU + 0x420, BIT(21));
+    qtest_writel(qts, CMU + 0x420, host_gate);
+    g_assert_cmphex(qtest_readl(qts, USB_HOST0 + 0x18), ==, 0);
+    qtest_quit(qts);
+    unlink(path);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -214,5 +262,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/sdmc", test_sdmc);
     qtest_add_func("/artinchip-d33x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d33x/rt-pwm", test_rt_pwm);
+    qtest_add_func("/artinchip-d33x/usb-host", test_usb_host);
     return g_test_run();
 }

@@ -16,6 +16,10 @@ typedef struct ArtInChipSyscfgReg {
     uint32_t reset;
 } ArtInChipSyscfgReg;
 
+#define SYSCFG_USB_PLL 0x400
+#define SYSCFG_USB0 0x40c
+#define SYSCFG_USB_PLL_ENABLE (BIT(18) | BIT(16))
+
 static const ArtInChipSyscfgReg syscfg_v10[] = {
     { 0x020, 0x0f77ff7f, 0x0006000c },
     { 0x024, 0x0f70ff0f, 0x00000009 },
@@ -46,13 +50,14 @@ QEMU_BUILD_BUG_ON(ARRAY_SIZE(syscfg_v11) > ARRAY_SIZE(syscfg_v10));
 
 static const ArtInChipSyscfgReg syscfg_v21[] = {
     { 0x020, 0x00000010, 0 },
-    { 0x400, 0x1f010000, 0 },
+    { SYSCFG_USB_PLL, 0x1f0dff31, 0x08041400 },
     { 0x410, 0x60820002, 0 },
     { 0x414, 0x00d10f70, 0 },
     { 0x418, 0x60820002, 0 },
     { 0x41c, 0x00d10f70, 0 },
     { 0x420, 0x60820002, 0 },
     { 0x424, 0x00d10f70, 0 },
+    { SYSCFG_USB0, 0x00000001, 0x00000001 },
 };
 
 QEMU_BUILD_BUG_ON(ARRAY_SIZE(syscfg_v21) > ARRAY_SIZE(syscfg_v10));
@@ -64,6 +69,7 @@ struct ArtInChipSyscfgState {
     MemoryRegion iomem;
     Clock *clock;
     qemu_irq usb_device;
+    qemu_irq usb_pll;
     uint32_t regs[ARRAY_SIZE(syscfg_v10)];
     bool v11;
     bool v21;
@@ -119,8 +125,11 @@ static void artinchip_syscfg_write(void *opaque, hwaddr offset, uint64_t value,
             uint32_t mask = regs[index].writable;
 
             s->regs[index] = (s->regs[index] & ~mask) | (value & mask);
-            if (offset == 0x40c) {
+            if (offset == SYSCFG_USB0) {
                 qemu_set_irq(s->usb_device, s->regs[index] & 1);
+            } else if (offset == SYSCFG_USB_PLL && s->v21) {
+                qemu_set_irq(s->usb_pll, (s->regs[index] &
+                             SYSCFG_USB_PLL_ENABLE) == SYSCFG_USB_PLL_ENABLE);
             }
             return;
         }
@@ -153,6 +162,7 @@ static void artinchip_syscfg_init(Object *obj)
     s->clock = qdev_init_clock_in(DEVICE(s), "clock", NULL, NULL, 0);
     qdev_init_gpio_in_named(DEVICE(s), artinchip_syscfg_reset_in, "reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->usb_device, "usb-device", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->usb_pll, "usb-pll", 1);
     memory_region_init_io(&s->iomem, obj, &artinchip_syscfg_ops, s,
                           TYPE_ARTINCHIP_SYSCFG, 0x1000);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->iomem);
@@ -168,6 +178,7 @@ static void artinchip_syscfg_reset(Object *obj, ResetType type)
         s->regs[index] = regs[index].reset;
     }
     qemu_set_irq(s->usb_device, 1);
+    qemu_set_irq(s->usb_pll, 0);
 }
 
 static const VMStateDescription vmstate_artinchip_syscfg = {
