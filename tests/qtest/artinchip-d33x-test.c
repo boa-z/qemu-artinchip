@@ -35,6 +35,8 @@
 #define AXICFG 0x184fe000
 #define I2C3 0x19223000
 #define RT_I2C0 0x08720000
+#define MBOX_APP 0x104f0000
+#define MBOX_RT 0x104f1000
 
 static void test_cmu(void)
 {
@@ -597,6 +599,44 @@ static void test_i2c(void)
     qtest_quit(qts);
 }
 
+static void test_mbox(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0xffc), ==, 0x101);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x04), ==, 0x10001000);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x0c), ==, 0x101);
+    qtest_writel(qts, MBOX_APP + 0x0c, 0x101);
+    qtest_writel(qts, MBOX_APP + 0x04, 0x02001000);
+    qtest_writel(qts, MBOX_APP + 0x08, BIT(11) | BIT(9));
+    qtest_writel(qts, MBOX_RT + 0x10, 0x01234567);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x0c), ==, 0);
+    qtest_writel(qts, MBOX_RT + 0x14, 0x89abcdef);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x0c), ==, BIT(11) | BIT(9));
+    g_assert_cmphex(qtest_readl(qts, PLIC_PENDING_80) & BIT(24), ==, BIT(24));
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x04), ==, 0x02021000);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x18), ==, 0x01234567);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x1c), ==, 0x89abcdef);
+    g_assert_cmphex(qtest_readl(qts, MBOX_RT + 0x0c) & BIT(3), ==, BIT(3));
+    qtest_writel(qts, MBOX_APP + 0x0c, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x0c), ==, 0);
+    qtest_writel(qts, MBOX_APP, BIT(1));
+    qtest_writel(qts, MBOX_APP + 0x14, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, MBOX_RT + 0x0c) & BIT(11), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, MBOX_RT + 0x1c), ==, 0x12345678);
+    qtest_readl(qts, MBOX_RT + 0x18);
+    g_assert_cmphex(qtest_readl(qts, MBOX_RT + 0x0c) & BIT(10), ==, BIT(10));
+    qtest_writel(qts, MBOX_APP + 0x04, 0x10005000);
+    for (uint32_t word = 0; word <= 32; word++) {
+        qtest_writel(qts, MBOX_APP + 0x10, word);
+    }
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x0c) & BIT(2), ==, BIT(2));
+    g_assert_cmphex(qtest_readl(qts, MBOX_RT + 0x18), ==, 0);
+    qtest_writel(qts, MBOX_RT + 0x04, BIT(31) | 0x10001000);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x04) & 0xff, ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_axicfg(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -655,5 +695,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/usb-host", test_usb_host);
     qtest_add_func("/artinchip-d33x/usb-device", test_usb_device);
     qtest_add_func("/artinchip-d33x/i2c", test_i2c);
+    qtest_add_func("/artinchip-d33x/mbox", test_mbox);
     return g_test_run();
 }

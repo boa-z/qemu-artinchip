@@ -16,6 +16,7 @@
 #include "hw/misc/artinchip_axicfg.h"
 #include "hw/misc/artinchip_cmu_v31.h"
 #include "hw/misc/artinchip_d33x_ddr.h"
+#include "hw/misc/artinchip_mbox.h"
 #include "hw/misc/artinchip_mtop.h"
 #include "hw/misc/artinchip_syscfg.h"
 #include "hw/misc/artinchip_wri.h"
@@ -43,6 +44,9 @@
 #define D33X_UART_CLOCK_HZ 60000000
 #define D33X_QSPI0_BASE 0x10400000
 #define D33X_QSPI0_IRQ 80
+#define D33X_MBOX_APP_BASE 0x104f0000
+#define D33X_MBOX_RT_BASE 0x104f1000
+#define D33X_MBOX_APP_IRQ 88
 #define D33X_DMA0_BASE 0x10000000
 #define D33X_DMA_STRIDE 0x1000
 #define D33X_DMA0_IRQ 64
@@ -152,6 +156,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
     DeviceState *axicfg = qdev_new(TYPE_ARTINCHIP_AXICFG);
     DeviceState *mtop = qdev_new(TYPE_ARTINCHIP_MTOP);
+    DeviceState *mbox = qdev_new(TYPE_ARTINCHIP_MBOX);
     DeviceState *udc = qdev_new(TYPE_ARTINCHIP_UDC);
     DeviceState *usb_role = qdev_new(TYPE_SPLIT_IRQ);
     DeviceState *prcm = qdev_new(TYPE_ARTINCHIP_CMU_V31);
@@ -244,6 +249,13 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(mtop), 0, D33X_MTOP_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(mtop), 0,
                        qdev_get_gpio_in(plic, D33X_MTOP_IRQ));
+
+    object_property_add_child(OBJECT(soc), "mbox", OBJECT(mbox));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(mbox), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(mbox), 0, D33X_MBOX_APP_BASE);
+    sysbus_mmio_map(SYS_BUS_DEVICE(mbox), 1, D33X_MBOX_RT_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(mbox), 0,
+                       qdev_get_gpio_in(plic, D33X_MBOX_APP_IRQ));
 
     for (unsigned index = 0; index < 3; index++) {
         DeviceState *dma = qdev_new(TYPE_ARTINCHIP_DMA);
