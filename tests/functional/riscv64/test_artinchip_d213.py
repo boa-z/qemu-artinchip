@@ -158,13 +158,13 @@ class ArtInChipD213StockNAND(QemuSystemTest):
 
     def test_stock_linux_pbp_entry(self):
         self._boot_stock('QEMU_TEST_D213_LINUX_NAND',
-                         ('Pre-Boot Program ...', 'SPINAND'),
+                         ('Pre-Boot Program ...', 'SPINAND', 'DDR3 128MB'),
                          failure_message='Enter upgrade mode by hardware PIN',
                          pbp=True)
 
     def test_stock_rtthread_pbp_entry(self):
         self._boot_stock('QEMU_TEST_D213_RTTHREAD_NAND',
-                         ('Pre-Boot Program ...', 'SPINAND'),
+                         ('Pre-Boot Program ...', 'SPINAND', 'DDR3 128MB'),
                          failure_message='Enter upgrade mode by hardware PIN',
                          pbp=True)
 
