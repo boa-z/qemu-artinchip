@@ -31,6 +31,7 @@
 #define DDR 0x40000000
 #define RT_UART0 0x08710000
 #define MTOP 0x184ff000
+#define AXICFG 0x184fe000
 
 static void test_cmu(void)
 {
@@ -519,6 +520,27 @@ static void test_dma(gconstpointer opaque)
     qtest_quit(qts);
 }
 
+static void test_axicfg(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    g_assert_cmphex(qtest_readl(qts, AXICFG + 0xffc), ==, 0x201);
+    qtest_writel(qts, AXICFG + 0xffc, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, AXICFG + 0xffc), ==, 0x201);
+    qtest_writel(qts, AXICFG + 0x020, UINT32_MAX);
+    qtest_writel(qts, AXICFG + 0x030, 0x04010000);
+    qtest_writel(qts, AXICFG + 0x100, 0x07010000);
+    g_assert_cmphex(qtest_readl(qts, AXICFG + 0x020), ==, 0x0f010000);
+    g_assert_cmphex(qtest_readl(qts, AXICFG + 0x030), ==, 0x04010000);
+    g_assert_cmphex(qtest_readl(qts, AXICFG + 0x100), ==, 0x07010000);
+    g_assert_cmphex(qtest_readl(qts, AXICFG + 0x040), ==, 0);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, AXICFG + 0x020), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AXICFG + 0x030), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AXICFG + 0x100), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_rt_uart(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -543,6 +565,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/adcim", test_adcim);
     qtest_add_func("/artinchip-d33x/nand-idma", test_nand_idma);
     qtest_add_func("/artinchip-d33x/board-registers", test_board_registers);
+    qtest_add_func("/artinchip-d33x/axicfg", test_axicfg);
     qtest_add_func("/artinchip-d33x/sdmc", test_sdmc);
     qtest_add_func("/artinchip-d33x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d33x/rt-pwm", test_rt_pwm);

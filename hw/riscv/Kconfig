@@ -129,6 +129,7 @@ config ARTINCHIP_D33X_DEMO132
     select ARTINCHIP_CMU_V31
     select ARTINCHIP_DMA
     select ARTINCHIP_GPIO
+    select ARTINCHIP_AXICFG
     select ARTINCHIP_MTOP
     select ARTINCHIP_QSPI
     select ARTINCHIP_RTC
