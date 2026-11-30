@@ -67,6 +67,7 @@
 #define D21X_CMU_BASE       0x18020000
 #define D21X_EPWM_BASE      0x18200000
 #define D21X_EPWM_GLB_BASE  0x1820f000
+#define D21X_EPWM_IRQ       25
 #define D21X_PSADC_BASE     0x18210000
 #define D21X_PSADC_IRQ      28
 #define D21X_PSADC_Q1_DMA   4
@@ -212,6 +213,8 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 0, D21X_EPWM_BASE);
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 1, D21X_EPWM_GLB_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(epwm), 0,
+                       qdev_get_gpio_in(plic, D21X_EPWM_IRQ));
 
     display = qdev_new(TYPE_ARTINCHIP_DE);
     object_property_add_child(OBJECT(soc), "de", OBJECT(display));
