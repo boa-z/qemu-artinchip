@@ -24,11 +24,15 @@
 #define AIC_ENCRYPTION 0x24
 #define AIC_PRIVATE_OFFSET 0x40
 #define AIC_PRIVATE_LENGTH 0x44
+#define AIC_PBP_OFFSET 0x48
+#define AIC_PBP_LENGTH 0x4c
 #define AIC_EXTENSION_OFFSET 0x50
 #define AIC_V1_HEADER_VERSION 0x00010001
 
 #define AIC_BOOT_SPINAND 5
 #define AIC_BOOT_SPI0 (4 << 4)
+#define PBP_HEADER_SIZE 32
+#define PBP_SRAM_BASE (D21X_SRAM_BASE + 0x3000)
 #define D21X_MTIMECMP (D21X_CLINT_BASE + RISCV_ACLINT_SWI_SIZE + \
                       RISCV_ACLINT_DEFAULT_MTIMECMP)
 
@@ -123,7 +127,60 @@ static bool artinchip_d21x_load_spl(const uint8_t *image, size_t image_len,
     return true;
 }
 
-bool artinchip_d21x_nand_boot(SSIBus *bus, uint64_t ram_size, Error **errp)
+static bool artinchip_d21x_load_pbp(const uint8_t *image, uint32_t length,
+                                    Error **errp)
+{
+    uint32_t offset = ldl_le_p(image + AIC_PBP_OFFSET);
+    uint32_t size = ldl_le_p(image + AIC_PBP_LENGTH);
+    uint32_t private = ldl_le_p(image + AIC_PRIVATE_OFFSET);
+    uint32_t private_size = ldl_le_p(image + AIC_PRIVATE_LENGTH);
+    uint32_t trampoline[] = {
+        cpu_to_le32(PBP_SRAM_BASE | 0x137),
+        cpu_to_le32(D21X_MTIMECMP | 0x2b7),
+        cpu_to_le32(0xfff00313),
+        cpu_to_le32(0x0062b023),
+        cpu_to_le32(0x00000297),
+        cpu_to_le32(0x00000513 | ((AIC_BOOT_SPINAND | AIC_BOOT_SPI0) << 20)),
+        cpu_to_le32(0x0242a583),
+        cpu_to_le32(0x0282a603),
+        cpu_to_le32(0x02c2a303),
+        cpu_to_le32(0x0000100f),
+        cpu_to_le32(0x000300e7),
+        cpu_to_le32(0x10500073),
+        cpu_to_le32(0xffdff06f),
+        cpu_to_le32(private_size ? PBP_SRAM_BASE + private : 0),
+        cpu_to_le32(private_size),
+        cpu_to_le32(PBP_SRAM_BASE + offset + PBP_HEADER_SIZE),
+    };
+
+    if (length > D21X_SRAM_BASE + D21X_SRAM_SIZE - PBP_SRAM_BASE ||
+        offset < AIC_HEADER_SIZE || (offset & 15) || offset > length ||
+        size <= PBP_HEADER_SIZE || size > length - offset ||
+        (private_size && (private < offset + size || private > length ||
+                          private_size > length - private))) {
+        error_setg(errp, "invalid PBP or private data SRAM range");
+        return false;
+    }
+    if (memcmp(image + offset, "PBP ", 4) ||
+        ldl_le_p(image + offset + AIC_VERSION) != AIC_V1_HEADER_VERSION ||
+        artinchip_boot_checksum(image + offset, size) != 0) {
+        error_setg(errp, "invalid legacy PBP header or checksum");
+        return false;
+    }
+    if (address_space_write_rom(&address_space_memory, PBP_SRAM_BASE,
+                                MEMTXATTRS_UNSPECIFIED, image,
+                                length) != MEMTX_OK ||
+        address_space_write_rom(&address_space_memory, D21X_BROM_BASE,
+                                MEMTXATTRS_UNSPECIFIED, trampoline,
+                                sizeof(trampoline)) != MEMTX_OK) {
+        error_setg(errp, "could not install PBP or its reset vector");
+        return false;
+    }
+    return true;
+}
+
+bool artinchip_d21x_nand_boot(SSIBus *bus, uint64_t ram_size, bool run_pbp,
+                             Error **errp)
 {
     DeviceState *nand = ssi_get_cs(bus, 0);
     uint8_t table[NAND_DATA_SIZE];
@@ -206,6 +263,9 @@ bool artinchip_d21x_nand_boot(SSIBus *bus, uint64_t ram_size, Error **errp)
         }
     }
 
+    if (run_pbp) {
+        return artinchip_d21x_load_pbp(image, first_length, errp);
+    }
     return artinchip_d21x_load_spl(image + spl_offset, spl_length, ram_size,
                                    errp);
 }

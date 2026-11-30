@@ -31,6 +31,7 @@ struct ArtInChipD213MachineState {
     ArtInChipD21xState soc;
     CanBusState *canbus[2];
     bool boot_nand;
+    bool boot_pbp;
 };
 
 static void artinchip_d213_create_fdt(MachineState *machine)
@@ -132,6 +133,10 @@ static void artinchip_d213_init(MachineState *machine)
         error_report("artinchip-d213-evb requires 128 MiB of DDR");
         exit(EXIT_FAILURE);
     }
+    if (board->boot_pbp && !board->boot_nand) {
+        error_report("boot-pbp requires boot-nand=on");
+        exit(EXIT_FAILURE);
+    }
     if (board->boot_nand &&
         (have_firmware || machine->kernel_filename || machine->dtb ||
          machine->initrd_filename || machine->kernel_cmdline[0])) {
@@ -223,7 +228,7 @@ static void artinchip_d213_reset(MachineState *machine, ResetType type)
         return;
     }
     if (!artinchip_d21x_nand_boot(board->soc.boot_spi, machine->ram_size,
-                                  &err)) {
+                                  board->boot_pbp, &err)) {
         address_space_write_rom(&address_space_memory, D21X_BROM_BASE,
                                 MEMTXATTRS_UNSPECIFIED, idle, sizeof(idle));
         error_prepend(&err, "D213 boot ROM: ");
@@ -240,6 +245,16 @@ static void artinchip_d213_set_boot_nand(Object *obj, bool enable,
                                        Error **errp)
 {
     ARTINCHIP_D213_MACHINE(obj)->boot_nand = enable;
+}
+
+static bool artinchip_d213_get_boot_pbp(Object *obj, Error **errp)
+{
+    return ARTINCHIP_D213_MACHINE(obj)->boot_pbp;
+}
+
+static void artinchip_d213_set_boot_pbp(Object *obj, bool enable, Error **errp)
+{
+    ARTINCHIP_D213_MACHINE(obj)->boot_pbp = enable;
 }
 
 static void artinchip_d213_instance_init(Object *obj)
@@ -283,6 +298,11 @@ static void artinchip_d213_class_init(ObjectClass *klass, const void *data)
                                     artinchip_d213_set_boot_nand);
     object_class_property_set_description(klass, "boot-nand",
                                           "Boot from SPI NAND on QSPI0 CS0");
+    object_class_property_add_bool(klass, "boot-pbp",
+                                    artinchip_d213_get_boot_pbp,
+                                    artinchip_d213_set_boot_pbp);
+    object_class_property_set_description(klass, "boot-pbp",
+                                          "Run NAND PBP for DDR diagnostics");
 }
 
 static const TypeInfo artinchip_d213_types[] = {

@@ -13,6 +13,7 @@
 #define CMU_PLL_FRA2    0x028
 #define CMU_PLL_FRA2_CFG 0x068
 #define CMU_PLL_FRA2_SDM 0x088
+#define CMU_DDR         0x210
 #define CMU_DISP        0x220
 #define CMU_DMA         0x410
 #define CMU_CE          0x418
@@ -62,6 +63,30 @@
 #define CMU_PLL_ENABLE  BIT(16)
 #define CMU_PLL_LOCK    BIT(17)
 #define CMU_PLL_OUT     BIT(20)
+#define CMU_PLL_REG_GATE BIT(31)
+#define CMU_PLL_POWER   (BIT(31) | BIT(0))
+#define CMU_DDR_MASK    0x1fff1f
+#define CMU_DDR_PHY_APB_RESET_N BIT(15)
+#define CMU_PLL_COMMON_INDEX 7
+
+static const struct {
+    hwaddr offset;
+    uint32_t reset;
+    uint32_t mask;
+} cmu_boot_registers[] = {
+    { 0x000, 0x88001400, 0x9f1dff31 },
+    { 0x004, 0x88003100, 0x9f1dff31 },
+    { 0x020, 0x88002900, 0x9f1dff31 },
+    { 0x040, 0x240c4040, 0x773f7f7f },
+    { 0x044, 0x240c4040, 0x773f7f7f },
+    { 0x060, 0, 0x0111ffff },
+    { 0x080, 0, 0xfff7ffff },
+    [CMU_PLL_COMMON_INDEX] = { 0x0a0, 0x80000009, 0x8000000f },
+    { 0x100, 0, 0x0000011f },
+    { 0x110, 0, 0x0000011f },
+    { 0x120, 0, 0x0000011f },
+    { 0x200, 0x00010000, 0x001f031f },
+};
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipCMUState, ARTINCHIP_CMU)
 
@@ -97,6 +122,7 @@ struct ArtInChipCMUState {
     Clock *qspi_clock[ARTINCHIP_D21X_QSPI_COUNT];
     qemu_irq gtc_reset;
     qemu_irq rtc_bus_enable;
+    qemu_irq ddr_phy_apb_reset;
     qemu_irq syscfg_reset;
     qemu_irq dma_reset;
     qemu_irq ce_reset;
@@ -143,6 +169,8 @@ struct ArtInChipCMUState {
     uint32_t can[2];
     uint32_t sdmc[3];
     uint32_t disp;
+    uint32_t ddr;
+    uint32_t boot_registers[ARRAY_SIZE(cmu_boot_registers)];
     uint32_t pll_fra2;
     uint32_t pll_fra2_cfg;
     uint32_t pll_fra2_sdm;
@@ -224,6 +252,8 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
         return s->pll_fra2_cfg;
     case CMU_PLL_FRA2_SDM:
         return s->pll_fra2_sdm;
+    case CMU_DDR:
+        return s->ddr;
     case CMU_DISP:
         return s->disp;
     case CMU_DVP:
@@ -279,6 +309,21 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
     case CMU_VERSION:
         return 0x100;
     default:
+        for (size_t index = 0; index < ARRAY_SIZE(cmu_boot_registers);
+             index++) {
+            if (offset == cmu_boot_registers[index].offset) {
+                uint32_t value = s->boot_registers[index];
+                uint32_t lock = CMU_PLL_REG_GATE | CMU_PLL_ENABLE;
+
+                uint32_t power = s->boot_registers[CMU_PLL_COMMON_INDEX];
+
+                if (offset <= 0x020 && (value & lock) == lock &&
+                    (power & CMU_PLL_POWER) == CMU_PLL_POWER) {
+                    value |= CMU_PLL_LOCK;
+                }
+                return value;
+            }
+        }
         qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
                       __func__, offset);
         return 0;
@@ -301,6 +346,11 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case CMU_PLL_FRA2_SDM:
         s->pll_fra2_sdm = value;
+        break;
+    case CMU_DDR:
+        s->ddr = value & CMU_DDR_MASK;
+        qemu_set_irq(s->ddr_phy_apb_reset,
+                     !(s->ddr & CMU_DDR_PHY_APB_RESET_N));
         break;
     case CMU_DISP:
         s->disp = value & 0x3df7;
@@ -532,6 +582,14 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
         }
         break;
     default:
+        for (size_t index = 0; index < ARRAY_SIZE(cmu_boot_registers);
+             index++) {
+            if (offset == cmu_boot_registers[index].offset) {
+                s->boot_registers[index] =
+                    value & cmu_boot_registers[index].mask;
+                return;
+            }
+        }
         qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
                       __func__, offset);
         break;
@@ -630,6 +688,8 @@ static void artinchip_cmu_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), &s->gpai_reset, "gpai-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->tsen_reset, "tsen-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->psadc_reset, "psadc-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->ddr_phy_apb_reset,
+                             "ddr-phy-apb-reset", 1);
     memory_region_init_io(&s->iomem, obj, &artinchip_cmu_ops, s,
                           TYPE_ARTINCHIP_CMU, CMU_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->iomem);
@@ -657,6 +717,11 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     s->codec = 0;
     artinchip_cmu_update_codec(s);
     s->disp = 0;
+    s->ddr = 0;
+    qemu_irq_raise(s->ddr_phy_apb_reset);
+    for (size_t index = 0; index < ARRAY_SIZE(cmu_boot_registers); index++) {
+        s->boot_registers[index] = cmu_boot_registers[index].reset;
+    }
     s->pll_fra2 = 0;
     s->pll_fra2_cfg = 0;
     s->pll_fra2_sdm = 0;
@@ -708,6 +773,7 @@ static int artinchip_cmu_post_load(void *opaque, int version_id)
 {
     ArtInChipCMUState *s = opaque;
 
+    qemu_set_irq(s->ddr_phy_apb_reset, !(s->ddr & CMU_DDR_PHY_APB_RESET_N));
     qemu_set_irq(s->rtc_bus_enable, s->rtc != 0);
     for (unsigned index = 0; index < ARTINCHIP_D21X_QSPI_COUNT; index++) {
         clock_set_hz(s->qspi_clock[index],
@@ -738,7 +804,7 @@ static const VMStateDescription vmstate_artinchip_cmu_gpai = {
 
 static const VMStateDescription vmstate_artinchip_cmu = {
     .name = TYPE_ARTINCHIP_CMU,
-    .version_id = 19,
+    .version_id = 20,
     .minimum_version_id = 1,
     .post_load = artinchip_cmu_post_load,
     .fields = (const VMStateField[]) {
@@ -802,6 +868,9 @@ static const VMStateDescription vmstate_artinchip_cmu = {
         VMSTATE_UINT32_V(usbd, ArtInChipCMUState, 19),
         VMSTATE_CLOCK_V(dvp_clock, ArtInChipCMUState, 19),
         VMSTATE_CLOCK_V(usbd_clock, ArtInChipCMUState, 19),
+        VMSTATE_UINT32_V(ddr, ArtInChipCMUState, 20),
+        VMSTATE_UINT32_ARRAY_V(boot_registers, ArtInChipCMUState,
+                              ARRAY_SIZE(cmu_boot_registers), 20),
         VMSTATE_END_OF_LIST()
     },
     .subsections = (const VMStateDescription * const []) {

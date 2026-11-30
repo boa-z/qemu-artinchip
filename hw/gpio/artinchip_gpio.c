@@ -26,6 +26,8 @@
 #define GPIO_FORCE_INPUT BIT(18)
 #define GPIO_PIN_MASK    0xfff7737f
 #define GPIO_GPIO_FUNC   1
+#define GPIO_PULL_SHIFT  8
+#define GPIO_PULL_UP     3
 
 enum {
     GPIO_FALLING,
@@ -41,6 +43,7 @@ typedef struct ArtInChipGPIOBank {
     uint32_t irq_enable;
     uint32_t irq_edges;
     uint32_t config[GPIO_PINS];
+    uint32_t driven;
 } ArtInChipGPIOBank;
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipGPIOState, ARTINCHIP_GPIO)
@@ -61,6 +64,14 @@ static bool gpio_is_input(uint32_t config)
            (config & GPIO_INPUT_EN);
 }
 
+static bool gpio_input_level(const ArtInChipGPIOBank *bank, unsigned int pin)
+{
+    if (bank->driven & BIT(pin)) {
+        return bank->inputs & BIT(pin);
+    }
+    return extract32(bank->config[pin], GPIO_PULL_SHIFT, 2) == GPIO_PULL_UP;
+}
+
 static uint32_t gpio_irq_status(const ArtInChipGPIOBank *bank)
 {
     uint32_t status = bank->irq_edges;
@@ -72,8 +83,8 @@ static uint32_t gpio_irq_status(const ArtInChipGPIOBank *bank)
 
         if (!gpio_is_input(config)) {
             status &= ~bit;
-        } else if ((mode == GPIO_LOW && !(bank->inputs & bit)) ||
-                   (mode == GPIO_HIGH && (bank->inputs & bit))) {
+        } else if ((mode == GPIO_LOW && !gpio_input_level(bank, pin)) ||
+                   (mode == GPIO_HIGH && gpio_input_level(bank, pin))) {
             status |= bit;
         }
     }
@@ -104,12 +115,15 @@ static void gpio_set_input(void *opaque, int line, int level)
     ArtInChipGPIOBank *bank = &s->banks[index];
     uint32_t bit = BIT(pin);
     uint32_t config = bank->config[pin];
-    bool old = bank->inputs & bit;
+    bool old = gpio_input_level(bank, pin);
+    bool current;
     unsigned int mode = extract32(config, 12, 3);
 
-    bank->inputs = deposit32(bank->inputs, pin, 1, !!level);
-    if (old != !!level && gpio_is_input(config) && (bank->irq_enable & bit) &&
-        (mode == GPIO_BOTH || mode == (level ? GPIO_RISING : GPIO_FALLING))) {
+    bank->driven = deposit32(bank->driven, pin, 1, level >= 0);
+    bank->inputs = deposit32(bank->inputs, pin, 1, level > 0);
+    current = gpio_input_level(bank, pin);
+    if (old != current && gpio_is_input(config) && (bank->irq_enable & bit) &&
+        (mode == GPIO_BOTH || mode == (current ? GPIO_RISING : GPIO_FALLING))) {
         bank->irq_edges |= bit;
     }
     qemu_set_irq(s->irqs[index], gpio_irq_status(bank) != 0);
@@ -143,12 +157,14 @@ static uint64_t artinchip_gpio_read(void *opaque, hwaddr addr, unsigned size)
         for (unsigned int pin = 0; pin < GPIO_PINS; pin++) {
             uint32_t config = bank->config[pin];
 
-            if (gpio_is_input(config) ||
-                (extract32(config, 0, 4) >= 2 && (config & GPIO_FORCE_INPUT))) {
+            if ((gpio_is_input(config) ||
+                 (extract32(config, 0, 4) >= 2 &&
+                  (config & GPIO_FORCE_INPUT))) &&
+                gpio_input_level(bank, pin)) {
                 mask |= BIT(pin);
             }
         }
-        return bank->inputs & mask;
+        return mask;
     case GPIO_OUTPUT:
         return bank->outputs;
     case GPIO_IRQ_ENABLE:
@@ -262,6 +278,9 @@ static int artinchip_gpio_post_load(void *opaque, int version_id)
     ArtInChipGPIOState *s = opaque;
 
     for (unsigned int index = 0; index < GPIO_BANKS; index++) {
+        if (version_id < 2) {
+            s->banks[index].driven = s->banks[index].inputs;
+        }
         gpio_update_outputs(s, index);
         qemu_set_irq(s->irqs[index], gpio_irq_status(&s->banks[index]) != 0);
     }
@@ -270,7 +289,7 @@ static int artinchip_gpio_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_artinchip_gpio_bank = {
     .name = "artinchip-gpio/bank",
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(inputs, ArtInChipGPIOBank),
@@ -278,13 +297,14 @@ static const VMStateDescription vmstate_artinchip_gpio_bank = {
         VMSTATE_UINT32(irq_enable, ArtInChipGPIOBank),
         VMSTATE_UINT32(irq_edges, ArtInChipGPIOBank),
         VMSTATE_UINT32_ARRAY(config, ArtInChipGPIOBank, GPIO_PINS),
+        VMSTATE_UINT32_V(driven, ArtInChipGPIOBank, 2),
         VMSTATE_END_OF_LIST()
     },
 };
 
 static const VMStateDescription vmstate_artinchip_gpio = {
     .name = TYPE_ARTINCHIP_GPIO,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = artinchip_gpio_post_load,
     .fields = (const VMStateField[]) {

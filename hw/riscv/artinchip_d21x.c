@@ -41,8 +41,6 @@
 #include "system/system.h"
 #include "target/riscv/cpu-qom.h"
 
-#define D21X_SRAM_BASE      0x00100000
-#define D21X_SRAM_SIZE      (96 * KiB)
 #define D21X_DMA_BASE       0x10000000
 #define D21X_DMA_IRQ        32
 #define D21X_UART0_DMA      16
@@ -121,6 +119,7 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *plic;
     DeviceState *cmu;
+    DeviceState *ddr_phy;
     DeviceState *display;
     DeviceState *lvds;
     DeviceState *ge;
@@ -174,6 +173,15 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(cmu), 0, D21X_CMU_BASE);
+
+    ddr_phy = qdev_new("artinchip-d21x-ddr-phy");
+    object_property_add_child(OBJECT(soc), "ddr-phy", OBJECT(ddr_phy));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(ddr_phy), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(ddr_phy), 0, 0x18500000);
+    qdev_connect_gpio_out_named(cmu, "ddr-phy-apb-reset", 0,
+                qdev_get_gpio_in_named(ddr_phy, "apb-reset", 0));
 
     display = qdev_new(TYPE_ARTINCHIP_DE);
     object_property_add_child(OBJECT(soc), "de", OBJECT(display));
