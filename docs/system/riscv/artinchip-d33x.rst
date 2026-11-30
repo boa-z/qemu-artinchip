@@ -80,6 +80,13 @@ GPAI v2.2 exposes 16 channels with timed sampling, FIFO accounting and
 PLIC interrupt 148. The ``input-code`` property sets the 12-bit sample
 value and defaults to zero. Analog input, threshold alarms and DMA
 handshakes are pending.
+The three application GMAC instances share the ArtInChip descriptor DMA
+model. Each has an independent CMU gate and reset and a separate PLIC
+interrupt (73 through 75). QTest transfers and compares Ethernet frames
+through GMAC0 in both directions using an explicit socket NIC. That
+configuration attaches the shared model's PHY at MDIO address 1. The SDK
+Demo132 device tree leaves the MAC nodes disabled. The MAC version register
+follows the published register manual's reset value ``0x101``.
 The audio codec reuses the v1.0 model with separate CMU APB and module
 clocks and reset. The D33x audio DMA routes are pending.
 The real-time global counter reuses GTC v1.0 at ``0x09050000``. The PRCM

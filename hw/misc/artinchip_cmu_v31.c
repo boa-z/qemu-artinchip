@@ -31,6 +31,9 @@
 #define CMU_USB_PHY0 0x430
 #define CMU_USB_PHY1 0x434
 #define CMU_USB_COUNT 2
+#define CMU_GMAC0 0x440
+#define CMU_GMAC_COUNT 3
+#define CMU_GMAC2 (CMU_GMAC0 + 4 * (CMU_GMAC_COUNT - 1))
 #define CMU_QSPI0 0x460
 #define CMU_SDMC0 0x470
 #define CMU_SDMC_COUNT 3
@@ -103,6 +106,7 @@ struct ArtInChipCMUV31State {
     Clock *usb_dev;
     Clock *usb_host[CMU_USB_COUNT];
     Clock *usb_phy[CMU_USB_COUNT];
+    Clock *gmac[CMU_GMAC_COUNT];
     Clock *sdmc[CMU_SDMC_COUNT];
     Clock *xpwm[CMU_XPWM_COUNT];
     Clock *syscfg;
@@ -129,6 +133,7 @@ struct ArtInChipCMUV31State {
     qemu_irq usb_dev_reset;
     qemu_irq usb_host_reset[CMU_USB_COUNT];
     qemu_irq usb_phy_reset[CMU_USB_COUNT];
+    qemu_irq gmac_reset[CMU_GMAC_COUNT];
     qemu_irq sdmc_reset[CMU_SDMC_COUNT];
     qemu_irq xpwm_reset[CMU_XPWM_COUNT];
     qemu_irq rtc_enable;
@@ -399,6 +404,12 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
         clock_update_hz(s->sdmc[index], cmu_v31_gated_rate(fra0, sdmc,
                         CMU_PRE | CMU_MODULE | CMU_AHB | CMU_RESET_N));
     }
+    for (unsigned index = 0; index < CMU_GMAC_COUNT; index++) {
+        uint32_t gmac = s->regs[CMU_GMAC0 / 4 + index];
+
+        clock_update_hz(s->gmac[index], cmu_v31_gated_rate(pll_int1, gmac,
+                        CMU_PRE | CMU_MODULE | CMU_AHB | CMU_RESET_N));
+    }
 }
 
 static void cmu_v31_usb_pll(void *opaque, int index, int level)
@@ -567,6 +578,14 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
             qemu_irq_pulse(s->sdmc_reset[index]);
         }
     }
+    if (!s->rt_domain && offset >= CMU_GMAC0 && offset <= CMU_GMAC2) {
+        unsigned index = (offset - CMU_GMAC0) / 4;
+
+        value &= CMU_PRE | CMU_MODULE | CMU_AHB | CMU_RESET_N | 0x1f;
+        if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+            qemu_irq_pulse(s->gmac_reset[index]);
+        }
+    }
     if (offset >= CMU_XPWM0 && offset <= CMU_XPWM3) {
         unsigned index = (offset - CMU_XPWM0) / 4;
 
@@ -600,7 +619,8 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         (offset >= CMU_USB_PHY0 && offset <= CMU_USB_PHY1) ||
         offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0 + 4 ||
         (offset >= CMU_I2C0 && offset <= CMU_I2C_LAST) ||
-        (offset >= CMU_SDMC0 && offset <= CMU_SDMC2)) {
+        (offset >= CMU_SDMC0 && offset <= CMU_SDMC2) ||
+        (!s->rt_domain && offset >= CMU_GMAC0 && offset <= CMU_GMAC2)) {
         cmu_v31_update(s);
     }
 }
@@ -671,6 +691,12 @@ static void cmu_v31_init(Object *obj)
         s->sdmc[index] = qdev_init_clock_out(dev, name);
     }
     qdev_init_gpio_out_named(dev, s->sdmc_reset, "sdmc-reset", CMU_SDMC_COUNT);
+    for (unsigned index = 0; index < CMU_GMAC_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("gmac%u", index);
+
+        s->gmac[index] = qdev_init_clock_out(dev, name);
+    }
+    qdev_init_gpio_out_named(dev, s->gmac_reset, "gmac-reset", CMU_GMAC_COUNT);
     for (unsigned index = 0; index < CMU_XPWM_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("xpwm%u", index);
 

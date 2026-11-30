@@ -52,6 +52,7 @@
 #define MII_DATA        0x94
 #define TX_BASE         0xb0
 #define RX_BASE         0xb4
+#define MAC_VERSION     0xffc
 
 #define DMA_ATDS        BIT(9)
 #define DMA_START       BIT(0)
@@ -79,6 +80,7 @@ struct ArtInChipGMAC {
     qemu_irq irq;
     NICConf conf;
     NICState *nic;
+    uint32_t version;
     uint8_t phy_addr;
     uint16_t phy_control;
     uint16_t phy_adv;
@@ -444,7 +446,13 @@ static uint64_t gmac_read(void *opaque, hwaddr offset, unsigned size)
 {
     ArtInChipGMAC *s = opaque;
 
-    if (clock_is_enabled(s->clock) && offset <= RX_BASE) {
+    if (!clock_is_enabled(s->clock)) {
+        return 0;
+    }
+    if (offset == MAC_VERSION) {
+        return s->version;
+    }
+    if (offset <= RX_BASE) {
         return s->regs[offset / 4];
     }
     return 0;
@@ -641,6 +649,7 @@ static const VMStateDescription vmstate_gmac = {
 
 static const Property gmac_properties[] = {
     DEFINE_NIC_PROPERTIES(ArtInChipGMAC, conf),
+    DEFINE_PROP_UINT32("version", ArtInChipGMAC, version, 0),
     DEFINE_PROP_UINT8("phy-addr", ArtInChipGMAC, phy_addr, UINT8_MAX),
 };
 
