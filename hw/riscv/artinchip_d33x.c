@@ -10,6 +10,8 @@
 #include "hw/core/split-irq.h"
 #include "hw/display/artinchip_artvg.h"
 #include "hw/display/artinchip_de_v20.h"
+#include "hw/display/artinchip_dphy.h"
+#include "hw/display/artinchip_dsi.h"
 #include "hw/display/artinchip_ve.h"
 #include "hw/dma/artinchip_dma.h"
 #include "hw/gpio/artinchip_gpio.h"
@@ -83,6 +85,9 @@
 #define D33X_DE_BASE 0x18a00000
 #define D33X_DE_TOP_IRQ 134
 #define D33X_DE_PORT0_IRQ 135
+#define D33X_DSI0_BASE 0x18820000
+#define D33X_DSI0_IRQ 130
+#define D33X_DPHY0_BASE 0x18828000
 #define D33X_I2C_BASE 0x19220000
 #define D33X_I2C_IRQ 140
 #define D33X_RT_I2C_BASE 0x08720000
@@ -208,6 +213,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *ve = qdev_new(TYPE_ARTINCHIP_VE);
     DeviceState *artvg = qdev_new(TYPE_ARTINCHIP_ARTVG);
     DeviceState *de = qdev_new(TYPE_ARTINCHIP_DE_V20);
+    DeviceState *dsi = qdev_new(TYPE_ARTINCHIP_DSI);
+    DeviceState *dphy = qdev_new(TYPE_ARTINCHIP_DPHY);
     DeviceState *rtc = qdev_new(TYPE_ARTINCHIP_RTC);
     DeviceState *gtc = qdev_new(TYPE_ARTINCHIP_GTC);
     DeviceState *wri = qdev_new(TYPE_ARTINCHIP_WRI);
@@ -326,6 +333,27 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                        qdev_get_gpio_in(plic, D33X_DE_TOP_IRQ));
     sysbus_connect_irq(SYS_BUS_DEVICE(de), 1,
                        qdev_get_gpio_in(plic, D33X_DE_PORT0_IRQ));
+
+    object_property_add_child(OBJECT(soc), "dsi0", OBJECT(dsi));
+    qdev_prop_set_bit(dsi, "external-phy", true);
+    qdev_connect_clock_in(dsi, "clock", qdev_get_clock_out(cmu, "dsi0"));
+    qdev_connect_gpio_out_named(cmu, "dsi0-reset", 0,
+                               qdev_get_gpio_in_named(dsi, "reset", 0));
+    qdev_connect_gpio_out_named(dsi, "video", 0,
+                               qdev_get_gpio_in_named(de, "output-enable", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dsi), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(dsi), 0, D33X_DSI0_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(dsi), 0,
+                       qdev_get_gpio_in(plic, D33X_DSI0_IRQ));
+
+    object_property_add_child(OBJECT(soc), "dphy0", OBJECT(dphy));
+    qdev_connect_clock_in(dphy, "clock", qdev_get_clock_out(cmu, "dphy0"));
+    qdev_connect_gpio_out_named(cmu, "dphy0-reset", 0,
+                               qdev_get_gpio_in_named(dphy, "reset", 0));
+    qdev_connect_gpio_out_named(dphy, "ready", 0,
+                               qdev_get_gpio_in_named(dsi, "phy-ready", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dphy), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(dphy), 0, D33X_DPHY0_BASE);
 
     object_property_add_child(OBJECT(soc), "epwm", OBJECT(epwm));
     qdev_connect_clock_in(epwm, "clock", qdev_get_clock_out(cmu, "pwmcs"));
