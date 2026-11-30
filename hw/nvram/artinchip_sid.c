@@ -18,6 +18,8 @@
 #define SID_SHADOW        0x200
 #define SID_BANK_SIZE     0x100
 #define SID_FEATURE       0x024
+#define SID_BOOT_CONFIG   0x030
+#define SID_SECURITY      0x038
 #define SID_IDLE          (2 << 8)
 #define SID_READ_START    BIT(4)
 #define SID_WRITE_START   BIT(0)
@@ -32,6 +34,8 @@ struct ArtInChipSIDState {
     Clock *bus_clock;
     Clock *module_clock;
     uint32_t feature_word;
+    uint32_t boot_config_word;
+    uint32_t security_word;
     uint32_t package_id;
     uint32_t address;
     uint32_t read_data;
@@ -40,7 +44,16 @@ struct ArtInChipSIDState {
 
 static uint32_t artinchip_sid_fuse_word(ArtInChipSIDState *s, unsigned offset)
 {
-    return offset == SID_FEATURE ? s->feature_word : 0;
+    switch (offset) {
+    case SID_FEATURE:
+        return s->feature_word;
+    case SID_BOOT_CONFIG:
+        return s->boot_config_word;
+    case SID_SECURITY:
+        return s->security_word;
+    default:
+        return 0;
+    }
 }
 
 static uint64_t artinchip_sid_read(void *opaque, hwaddr offset, unsigned size)
@@ -148,7 +161,7 @@ static void artinchip_sid_reset(Object *obj, ResetType type)
 
 static const VMStateDescription vmstate_artinchip_sid = {
     .name = TYPE_ARTINCHIP_SID,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(address, ArtInChipSIDState),
@@ -157,6 +170,8 @@ static const VMStateDescription vmstate_artinchip_sid = {
         VMSTATE_UINT32_EQUAL(feature_word, ArtInChipSIDState),
         VMSTATE_CLOCK(bus_clock, ArtInChipSIDState),
         VMSTATE_CLOCK(module_clock, ArtInChipSIDState),
+        VMSTATE_UINT32_EQUAL_V(boot_config_word, ArtInChipSIDState, 2),
+        VMSTATE_UINT32_EQUAL_V(security_word, ArtInChipSIDState, 2),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -164,6 +179,9 @@ static const VMStateDescription vmstate_artinchip_sid = {
 static const Property artinchip_sid_properties[] = {
     DEFINE_PROP_UINT32("package-id", ArtInChipSIDState, package_id, 0),
     DEFINE_PROP_UINT32("feature-word", ArtInChipSIDState, feature_word, 0),
+    DEFINE_PROP_UINT32("boot-config-word", ArtInChipSIDState,
+                       boot_config_word, 0),
+    DEFINE_PROP_UINT32("security-word", ArtInChipSIDState, security_word, 0),
 };
 
 static void artinchip_sid_class_init(ObjectClass *klass, const void *data)
