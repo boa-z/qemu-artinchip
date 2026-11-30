@@ -11,6 +11,7 @@
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/sifive_plic.h"
 #include "hw/misc/artinchip_adcim.h"
+#include "hw/misc/artinchip_axicfg.h"
 #include "hw/misc/artinchip_cmu_v31.h"
 #include "hw/misc/artinchip_d33x_ddr.h"
 #include "hw/misc/artinchip_mtop.h"
@@ -54,6 +55,7 @@
 #define D33X_RT_GPIO_BASE 0x01700000
 #define D33X_SYSCFG_BASE 0x18000000
 #define D33X_DDRC_BASE 0x18400000
+#define D33X_AXICFG_BASE 0x184fe000
 #define D33X_MTOP_BASE 0x184ff000
 #define D33X_MTOP_IRQ 111
 #define D33X_DDR_PHY_BASE 0x18500000
@@ -112,6 +114,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *qspi = qdev_new(TYPE_ARTINCHIP_QSPI);
     DeviceState *cmu = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
+    DeviceState *axicfg = qdev_new(TYPE_ARTINCHIP_AXICFG);
     DeviceState *mtop = qdev_new(TYPE_ARTINCHIP_MTOP);
     DeviceState *prcm = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *syscfg = qdev_new(TYPE_ARTINCHIP_SYSCFG);
@@ -194,6 +197,9 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                                qdev_get_gpio_in_named(mtop, "axi-enable", 0));
     qdev_connect_gpio_out_named(cmu, "mtop-reset", 0,
                                qdev_get_gpio_in_named(mtop, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(axicfg), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(axicfg), 0, D33X_AXICFG_BASE);
+
     sysbus_realize_and_unref(SYS_BUS_DEVICE(mtop), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(mtop), 0, D33X_MTOP_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(mtop), 0,

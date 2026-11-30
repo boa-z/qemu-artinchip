@@ -39,6 +39,8 @@ MTOP v4.0 samples descriptor reads and RAM transfers by these three DMA
 masters in periodic or software-triggered windows and raises the update
 interrupt through the PLIC. CPU and other bus masters are outside the
 accounting model.
+AXICFG v2.1 stores the documented read and write QoS selections and values
+for each master port. AXI arbitration and bandwidth limiting are pending.
 The application UART0 and RT UART0 use DW8250 at the 60 MHz rate in the
 SDK device tree. RT UART0 uses the second serial backend. The model does
 not yet connect UART clock and reset controls or DMA requests.
@@ -87,14 +89,15 @@ interrupt routing, SDMC reset, watchdog expiry, RT XPWM and EPWM output
 timing, USB host role, reset and device connection detection, and ADCIM
 access gating and reset. The DMA tests copy data from SRAM to DDR on
 each instance and check completion interrupts, gates and resets. They
-also check MTOP sample counts, IRQ delivery, acknowledgement and reset. The RT
-UART test checks data loopback and delivery of the receive interrupt.
+also check MTOP sample counts, IRQ delivery, acknowledgement and reset.
+The AXICFG test checks the version, per-channel configuration and reset.
+The RT UART test checks data loopback and delivery of the receive interrupt.
 
 An independent SPL diagnostic loads the vendor SPL into DDR and supplies
 the initial QSPI clock state. In that run, SPL loads the NAND FIT, OpenSBI
 enters U-Boot. U-Boot reads its environment, kernel and device tree from
 SPI NAND and enters the original Linux kernel. ADCIM v1.3, EPWM, all three
-DMA controllers, RT UART0 and MTOP probe. Linux then faults on the AXICFG
-version read at ``0x184feffc``.
+DMA controllers, RT UART0, MTOP and AXICFG probe. Linux detects the SPI
+NAND chip and enumerates its partitions.
 DDR training, secondary-hart release, the E907 real-time core and boot
 through to a Linux shell remain outstanding.
