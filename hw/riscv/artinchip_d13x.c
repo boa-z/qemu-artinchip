@@ -136,6 +136,14 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     DeviceState *rtc, *wdt, *wri;
     RISCVCPU *cpu;
 
+    clic = qdev_new(TYPE_RISCV_CLIC);
+    object_property_add_child(OBJECT(soc), "clic", OBJECT(clic));
+    qdev_prop_set_uint16(clic, "num-sources", D13X_CLIC_SOURCES);
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(clic), errp)) {
+        return;
+    }
+    object_property_set_link(OBJECT(&soc->cpus), "clic", OBJECT(clic),
+                             &error_abort);
     if (!sysbus_realize(SYS_BUS_DEVICE(&soc->cpus), errp)) {
         return;
     }
@@ -148,13 +156,6 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
                            D13X_SRAM_SIZE, &error_fatal);
     memory_region_add_subregion(sysmem, D13X_SRAM_BASE, &soc->sram);
 
-    clic = qdev_new(TYPE_RISCV_CLIC);
-    object_property_add_child(OBJECT(soc), "clic", OBJECT(clic));
-    qdev_prop_set_uint16(clic, "num-sources", D13X_CLIC_SOURCES);
-    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(clic), errp)) {
-        return;
-    }
-    cpu->clic = RISCV_CLIC(clic);
     sysbus_mmio_map(SYS_BUS_DEVICE(clic), 0, D13X_CLIC_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(clic), 0,
                        qdev_get_gpio_in_named(DEVICE(cpu), "clic", 0));

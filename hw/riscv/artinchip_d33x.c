@@ -240,15 +240,15 @@ static DeviceState *artinchip_d33x_rt_init(ArtInChipD33xState *soc,
                              &error_abort);
     qdev_prop_set_string(hart, "cpu-type", TYPE_RISCV_CPU_THEAD_E907F);
     qdev_prop_set_uint32(hart, "hartid-base", D33X_RT_HARTID);
+    object_property_add_child(OBJECT(soc), "rt-clic", OBJECT(clic));
+    qdev_prop_set_uint16(clic, "num-sources", D33X_RT_CLIC_SOURCES);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(clic), &error_fatal);
+    object_property_set_link(OBJECT(hart), "clic", OBJECT(clic), &error_abort);
     sysbus_realize(SYS_BUS_DEVICE(hart), &error_fatal);
     cpu = &soc->rt_cpu.harts[0];
     CPU(cpu)->start_powered_off = true;
     object_property_set_link(OBJECT(prcm), "cpu1", OBJECT(cpu), &error_abort);
 
-    object_property_add_child(OBJECT(soc), "rt-clic", OBJECT(clic));
-    qdev_prop_set_uint16(clic, "num-sources", D33X_RT_CLIC_SOURCES);
-    sysbus_realize_and_unref(SYS_BUS_DEVICE(clic), &error_fatal);
-    cpu->clic = RISCV_CLIC(clic);
     clic_mmio = sysbus_mmio_get_region(SYS_BUS_DEVICE(clic), 0);
     memory_region_add_subregion(&soc->rt_memory, D33X_RT_CLIC_BASE, clic_mmio);
     sysbus_connect_irq(SYS_BUS_DEVICE(clic), 0,

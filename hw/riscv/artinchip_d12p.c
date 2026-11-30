@@ -175,6 +175,13 @@ static void d12p_realize(DeviceState *dev, Error **errp)
     DeviceState *clic, *coret, *cmu, *dma, *role;
     RISCVCPU *cpu;
 
+    clic = soc_device(soc, "clic", TYPE_RISCV_CLIC);
+    qdev_prop_set_uint16(clic, "num-sources", 128);
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(clic), errp)) {
+        return;
+    }
+    object_property_set_link(OBJECT(&soc->cpus), "clic", OBJECT(clic),
+                             &error_abort);
     if (!sysbus_realize(SYS_BUS_DEVICE(&soc->cpus), errp)) {
         return;
     }
@@ -189,12 +196,6 @@ static void d12p_realize(DeviceState *dev, Error **errp)
                           "artinchip-d12p.axicfg", 4 * KiB);
     memory_region_add_subregion(sysmem, 0x184fe000, &soc->axicfg);
 
-    clic = soc_device(soc, "clic", TYPE_RISCV_CLIC);
-    qdev_prop_set_uint16(clic, "num-sources", 128);
-    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(clic), errp)) {
-        return;
-    }
-    cpu->clic = RISCV_CLIC(clic);
     sysbus_mmio_map(SYS_BUS_DEVICE(clic), 0, 0x20800000);
     sysbus_connect_irq(SYS_BUS_DEVICE(clic), 0,
                        qdev_get_gpio_in_named(DEVICE(cpu), "clic", 0));
