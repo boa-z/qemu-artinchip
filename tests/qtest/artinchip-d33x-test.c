@@ -1230,6 +1230,76 @@ static void test_mbox(void)
     qtest_quit(qts);
 }
 
+static void test_mbox_completion_queue(const void *opaque)
+{
+    bool replay = GPOINTER_TO_INT(opaque);
+    const uint32_t complete = BIT(11);
+    const uint32_t thresholds = 0x10001000;
+    QTestState *qts = qtest_initf(MACHINE " -global driver=artinchip-mbox-v1.1,"
+        "property=experimental-replay-completions,value=%s",
+        replay ? "on" : "off");
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/mbox", "sysbus-irq");
+    qtest_writel(qts, MBOX_APP + 8, complete);
+    for (unsigned batch = 0; batch < 8; batch++) {
+        for (unsigned word = 0; word < 5; word++) {
+            qtest_writel(qts, MBOX_RT + 0x14, batch * 5 + word);
+        }
+        for (unsigned word = 0; word < 4; word++) {
+            g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x18), ==,
+                            batch * 5 + word);
+        }
+        qtest_writel(qts, MBOX_APP + 0xc, complete);
+        g_assert_cmphex(qtest_readl(qts, MBOX_APP + 4), ==,
+                        thresholds | BIT(16));
+        g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0xc) & complete, ==,
+                        replay ? complete : 0);
+        g_assert_cmpint(qtest_get_irq(qts, 0), ==, replay);
+        g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x1c), ==, batch * 5 + 4);
+        qtest_writel(qts, MBOX_APP + 0xc, complete);
+        g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0xc) & complete, ==, 0);
+    }
+
+    qtest_writel(qts, MBOX_RT + 0x14, 0x11223344);
+    qtest_writel(qts, MBOX_RT + 0x10, 0x55667788);
+    qtest_writel(qts, MBOX_RT, BIT(1));
+    qtest_writel(qts, MBOX_RT + 0x14, 0x99aabbcc);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x18), ==, 0x11223344);
+    qtest_writel(qts, MBOX_APP + 0xc, complete);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0xc) & complete, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x18), ==, 0x55667788);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x18), ==, 0x99aabbcc);
+    qtest_writel(qts, MBOX_RT, 0);
+
+    qtest_writel(qts, MBOX_RT + 0x14, UINT32_MAX);
+    for (unsigned word = 0; word < 32; word++) {
+        qtest_writel(qts, MBOX_RT + 0x10, word);
+    }
+    qtest_writel(qts, MBOX_APP + 0xc, complete);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0xc) & complete, ==, 0);
+    for (unsigned word = 0; word < 32; word++) {
+        g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x18), ==, word);
+    }
+
+    qtest_writel(qts, MBOX_RT + 0x14, 0xaabbccdd);
+    qtest_writel(qts, MBOX_APP + 4, thresholds | BIT(31));
+    qtest_writel(qts, MBOX_APP + 0xc, complete);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 4), ==, thresholds);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0xc) & complete, ==, 0);
+
+    qtest_writel(qts, MBOX_RT + 0x14, 0xd00dfeed);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 4), ==, thresholds);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 8), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0xc), ==, 0x101);
+    qtest_writel(qts, MBOX_APP + 8, complete);
+    qtest_writel(qts, MBOX_RT + 0x14, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0x1c), ==, 0x12345678);
+    qtest_writel(qts, MBOX_APP + 0xc, complete);
+    g_assert_cmphex(qtest_readl(qts, MBOX_APP + 0xc) & complete, ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_axicfg(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -2048,6 +2118,10 @@ int main(int argc, char **argv)
                         test_codec_dma_capture);
     qtest_add_func("/artinchip-d33x/gtc", test_gtc);
     qtest_add_func("/artinchip-d33x/mbox", test_mbox);
+    qtest_add_data_func("/artinchip-d33x/mbox-completion-default",
+                        GINT_TO_POINTER(false), test_mbox_completion_queue);
+    qtest_add_data_func("/artinchip-d33x/mbox-completion-replay",
+                        GINT_TO_POINTER(true), test_mbox_completion_queue);
     qtest_add_func("/artinchip-d33x/mcan-message-ram", test_mcan_message_ram);
 #ifndef _WIN32
     qtest_add_func("/artinchip-d33x/gmac-packets", test_gmac_packets);

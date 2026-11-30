@@ -280,6 +280,12 @@ The I2C test checks independent domain gating, a write and repeated-start
 read of an EEPROM, the STOP interrupt and CMU reset.
 The mailbox test exchanges data between both apertures and checks completion
 and watermark status, the application interrupt and FIFO error handling.
+It also checks W1C after a partial drain, FIFO wraparound, overwrite,
+notification suppression and reset. The downstream option ``-global
+driver=artinchip-mbox-v1.1,property=experimental-replay-completions,value=on``
+keeps receiver completion asserted after W1C while the FIFO still contains
+a word that generated completion. This option defaults to off pending
+hardware confirmation of W1C behavior.
 The RT UART test checks data loopback and delivery of the receive interrupt.
 The GPAI test checks a channel 15 conversion, FIFO consumption, interrupt
 delivery, interrupt acknowledgement and CMU reset.
@@ -322,3 +328,8 @@ its first store. Initializing ``mscratch`` in a debugger before enabling
 interrupts allowed the stock Linux ``rsh help`` command and the RT-Thread
 response to traverse RPMsg. The real board's initial interrupt stack setup
 still needs to be verified.
+With this debugger intervention, ten consecutive ``rsh help`` commands
+completed in each Mailbox mode. Linux reported FIFO backlogs beyond the
+driver's four-word ISR limit in both runs. The experiment covers end-to-end
+command delivery and response, with RT-core reset and RPMsg reattachment
+still to be verified.
