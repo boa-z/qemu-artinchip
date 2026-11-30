@@ -5,6 +5,11 @@ This experimental machine models the Luban ``d33x_demo132_nand_defconfig``
 configuration with two RV64 T-Head C907FD harts, 128 MiB of DDR3 and a
 W25N01GV-compatible SPI NAND interface. The SoC maps ROM and SRAM at
 ``0x30000000`` and ``0x30040000``. The board exposes the SPI bus as ``qspi0``.
+Hart 1 starts held in reset. The CMU implements the protected CPU1 reset
+control and the reset entry address used by the SDK OpenSBI HSM driver.
+The stock Demo132 kernel has SMP disabled. In direct boot, an SDK kernel
+built with ``CONFIG_SMP=y`` reported both harts online with the SDK DTB
+and OpenSBI.
 
 The NAND boot ROM reads the ArtInChip AICP page table through the QSPI
 controller, verifies the PBP2 and PDAT data, and passes control to the vendor
@@ -204,4 +209,4 @@ at ``0x40060100``. With ``QEMU_TEST_D33X_NAND`` set, the shell test checks
 the read-write UBIFS root mount, an IIO conversion on GPAI channel 15 and
 GTC MMIO.
 Default NAND cold boot still requires a validated DDR training model.
-Secondary-hart release and the E907 real-time core remain outstanding.
+The E907 real-time core remains outstanding.

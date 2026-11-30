@@ -14,7 +14,7 @@ from qemu_test import (QemuSystemTest, exec_command_and_wait_for_pattern,
 class ArtInChipD33x(QemuSystemTest):
     timeout = 90
 
-    def build_boot_rom(self):
+    def build_boot_rom(self, hart_test=False):
         gcc = (os.getenv('QEMU_TEST_RISCV64_GCC') or
                shutil.which('riscv64-unknown-elf-gcc') or
                shutil.which('riscv64-linux-gnu-gcc'))
@@ -26,15 +26,80 @@ class ArtInChipD33x(QemuSystemTest):
         source = Path(self.data_file()).parents[1] / 'roms' / 'artinchip-demo88'
         elf = self.scratch_file('d33x-rom.elf')
         rom = self.scratch_file('d33x-rom.bin')
+        if hart_test:
+            asm = self.scratch_file('hart-start.S')
+            Path(asm).write_text('''
+.section .text.entry, "ax"
+.globl _start
+_start:
+    csrr t0, mhartid
+    bnez t0, failed
+    li t0, 0x18020000
+    li t1, 0x30040000
+    li t2, 0xa1c00190
+    li t3, 0x18020fe8
+    la a0, first_entry
+    sw a0, 0x194(t0)
+    li a0, 0x01010000
+    sw a0, 0x190(t0)
+    lw a1, 0x190(t0)
+    bnez a1, failed
+    sw t2, 0(t3)
+    sw a0, 0x190(t0)
+wait_first:
+    lw a1, 0(t1)
+    beqz a1, wait_first
+    li a2, 1
+    bne a1, a2, failed
+    sw t2, 0(t3)
+    sw zero, 0x190(t0)
+    la a1, second_entry
+    sw a1, 0x194(t0)
+    sw t2, 0(t3)
+    sw a0, 0x190(t0)
+    j park
+first_entry:
+    li t1, 0x30040000
+    csrr t0, mhartid
+    sw t0, 0(t1)
+    j park
+second_entry:
+    csrr t0, mhartid
+    li t1, 1
+    bne t0, t1, failed
+    li a0, 49
+    j report
+failed:
+    li a0, 70
+report:
+    li t0, 0x18710000
+    sb a0, 0(t0)
+    li a0, 10
+    sb a0, 0(t0)
+park:
+    wfi
+    j park
+''')
+            sources = [asm]
+        else:
+            sources = [source / 'start.S', source / 'boot.c']
         subprocess.run([gcc, '-DARTINCHIP_D33X_ROM',
                         '-march=rv64imac_zicsr_zifencei',
                         '-mabi=lp64', '-Os', '-ffreestanding', '-fno-pie',
                         '-fno-stack-protector', '-nostdlib', '-static',
                         '-Wl,--build-id=none', '-T', source / 'demo88.ld',
-                        source / 'start.S', source / 'boot.c', '-o', elf],
+                        *sources, '-o', elf],
                        check=True)
         subprocess.run([objcopy, '-O', 'binary', elf, rom], check=True)
         return rom
+
+    def test_secondary_hart_reset_entry(self):
+        self.set_machine('artinchip-d33x-demo132-nand')
+        self.require_accelerator('tcg')
+        self.vm.set_console()
+        self.vm.add_args('-bios', self.build_boot_rom(hart_test=True))
+        self.vm.launch()
+        wait_for_console_pattern(self, '1', failure_message='F')
 
     def launch_with_nand(self, image, rom, *args):
         self.set_machine('artinchip-d33x-demo132-nand')

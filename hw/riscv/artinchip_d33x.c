@@ -226,6 +226,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     qdev_prop_set_uint32(DEVICE(&soc->cpus), "num-harts", D33X_HARTS);
     qdev_prop_set_uint64(DEVICE(&soc->cpus), "resetvec", soc->resetvec);
     sysbus_realize(SYS_BUS_DEVICE(&soc->cpus), &error_fatal);
+    CPU(&soc->cpus.harts[1])->start_powered_off = true;
 
     memory_region_init_ram(&soc->sram, OBJECT(soc), "d33x.sram",
                            D33X_SRAM_SIZE, &error_fatal);
@@ -252,6 +253,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     soc->boot_strap = qdev_get_gpio_in_named(rt_gpio, "pin-in", 4);
 
     object_property_add_child(OBJECT(soc), "cmu", OBJECT(cmu));
+    object_property_set_link(OBJECT(cmu), "cpu1", OBJECT(&soc->cpus.harts[1]),
+                             &error_abort);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(cmu), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(cmu), 0, D33X_CMU_BASE);
     object_property_add_child(OBJECT(soc), "prcm", OBJECT(prcm));
