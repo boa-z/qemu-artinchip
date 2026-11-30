@@ -182,6 +182,13 @@ class ArtInChipD13x(QemuSystemTest):
         sample = wait_for_console_pattern(self, 'aic />',
                                           failure_message='Read timeout!')
         self.assertIn(b'1335', sample.split())
+        self.vm.cmd('qom-set', path='/machine/soc/psadc',
+                    property='channel6-sample-code', value=1973)
+        exec_command_and_wait_for_pattern(self, 'test_psadc -n 1',
+                                          'Ch0_ADC', failure_message='timeout')
+        sample = wait_for_console_pattern(self, 'aic />',
+                                          failure_message='Read timeout!')
+        self.assertIn(b'1973', sample.split())
         self.vm.cmd('system_reset')
         self._check_vendor_nor_shell()
         exec_command_and_wait_for_pattern(self, 'reboot', 'Restarting system')

@@ -257,7 +257,16 @@ temporary snapshot::
 The D13x SoC shares the existing CAN, ADCIM, TSEN and PSADC models.
 The stock NOR functional test runs ``test_psadc -n 1`` from RT-Thread
 and checks that an interrupt-driven conversion returns the configured
-12-bit PSADC sample code.
+12-bit PSADC sample code. Use QMP to change an individual channel while
+the guest runs. For example, set the reference board's PSADC6 input::
+
+  {"execute":"qom-set","arguments":{"path":"/machine/soc/psadc",
+  "property":"channel6-sample-code","value":1973}}
+
+The next conversion selects the input by its queue node. Channels
+without an override use the ``sample-code`` device property. QTest
+checks that both PSADC queues deliver distinct channel tags and sample
+codes through DMA to PSRAM, with PSADC and DMA interrupts at the CLIC.
 The GPAI V1.0 model handles CPU-driven single and periodic sampling,
 FIFO counts and interrupt delivery to CLIC. It supplies deterministic
 midscale samples and uses a nominal 24 MHz clock for acquisition timing.
