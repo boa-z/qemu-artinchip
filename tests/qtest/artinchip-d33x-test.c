@@ -1267,6 +1267,27 @@ static void test_ve_avc(void)
     g_assert_cmpmem(predicted, sizeof(luma), luma, sizeof(luma));
     qtest_memread(qts, predicted_chroma, predicted, sizeof(chroma));
     g_assert_cmpmem(predicted, sizeof(chroma), chroma, sizeof(chroma));
+    qtest_writel(qts, VE + 0x1008, 1);
+    qtest_writel(qts, PLIC + 0x200004, VE_IRQ);
+
+    qtest_writel(qts, VE + 0x1024, BIT(4));
+    qtest_writel(qts, VE + 0x103c, (1 << 4) | 2);
+    qtest_writel(qts, VE + 0x1040, 0xc0000211);
+    qtest_writel(qts, VE + 0x1040, 0x80000280);
+    qtest_writel(qts, VE + 0x1040, 0xc2000400);
+    qtest_writel(qts, VE + 0x1040, 0xc40004f5);
+    qtest_writel(qts, VE + 0x1010, 2);
+    qtest_writel(qts, VE + 0x121c, 0x80000003);
+    g_assert_cmphex(qtest_readl(qts, VE + 0x1008), ==, 1);
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, VE_IRQ);
+    qtest_memread(qts, predicted_luma, predicted, sizeof(luma));
+    for (unsigned index = 0; index < sizeof(luma); index++) {
+        g_assert_cmpuint(predicted[index], ==, luma[index] + 17);
+    }
+    qtest_memread(qts, predicted_chroma, predicted, sizeof(chroma));
+    for (unsigned index = 0; index < sizeof(chroma); index++) {
+        g_assert_cmpuint(predicted[index], ==, index % 2 ? 0x58 : 0x95);
+    }
     qtest_writel(qts, VE + 0x10c0, 0);
     g_assert_cmphex(qtest_readl(qts, VE + 0x10c0), ==, 0);
     qtest_quit(qts);
