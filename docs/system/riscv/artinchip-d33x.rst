@@ -140,6 +140,11 @@ source color keying. Completion and error interrupts report command execution.
 Affine sampling truncates the inverse matrix coordinates to select a source
 pixel. Explicit background fill supports a fixed color or a replicated edge
 pixel. Hardware interpolation and edge blending are pending.
+The projective path fetches the SDK's packed and separate-coordinate LUT
+formats and bilinearly interpolates the inverse coordinates between grid
+points. It uses the same packed RGB sampling and explicit edge fill as the
+affine path. Silicon interpolation precision and cropped LUT layouts need
+separate validation.
 DE v2.0 port 0 fetches its command
 descriptors and scanout buffer from guest RAM. The display clock drives
 vblank and the pending buffer becomes active at the frame boundary. The
@@ -174,6 +179,10 @@ The SDK ``artvg_affine_drm`` application was verified with a translated
 image and both fixed-color and replicated-edge fills. A separate Linux DRM
 test submitted an NV12 framebuffer and compared all 614,400 converted
 scanout pixels across four different luma and chroma combinations.
+The native SDK ``artvg_projective_drm`` application produced a matching
+full scanout with a perspective transform and 16 by 16 LUT cells. A Linux
+diagnostic also imported the SDK AVC decoder's NV12 DMA-BUFs into DRM and
+compared the resulting 16 by 16 image and full scanout against reference YUV.
 The SDK DRM helper submitted two distinct framebuffer IDs in sequence.
 Each vblank-completed submission produced the expected 614,400 pixels.
 

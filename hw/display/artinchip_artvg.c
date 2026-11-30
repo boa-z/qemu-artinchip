@@ -17,6 +17,8 @@
 #define VG_SRC 0x010
 #define VG_SRC_FUNC 0x01c
 #define VG_FILL_COLOR 0x030
+#define VG_LUT_BASE 0x048
+#define VG_LUT_HIGH 0x04c
 #define VG_AFFINE_MATRIX 0x058
 #define VG_DST 0x0b0
 #define VG_BLEND 0x0d0
@@ -34,6 +36,8 @@
 #define VG_ERROR BIT(1)
 #define VG_SOLID_FILL BIT(14)
 #define VG_AFFINE BIT(16)
+#define VG_PROJECTIVE BIT(17)
+#define VG_LUT_CONFIG_MASK MAKE_64BIT_MASK(27, 5)
 #define VG_AFFINE_PAD_MASK (BIT(13) | BIT(12))
 #define VG_AFFINE_PAD_REPLICATE BIT(12)
 #define VG_AFFINE_FILL_BG BIT(11)
@@ -66,6 +70,72 @@ typedef struct VGAffineAxis {
     int32_t row_step;
     int64_t origin;
 } VGAffineAxis;
+
+typedef struct VGProjectiveLUT {
+    unsigned block;
+    unsigned columns;
+    unsigned frac_bits;
+    unsigned point_bytes;
+} VGProjectiveLUT;
+
+static uint8_t *vg_projective_read(ArtInChipARTVGState *s, uint32_t func,
+                                  unsigned width, unsigned height,
+                                  VGProjectiveLUT *lut)
+{
+    static const unsigned fractions[] = { 6, 5, 4, 3, 2, 8, 6, 4 };
+    const MemTxAttrs attrs = { .memory = true };
+    hwaddr base = s->regs[VG_LUT_BASE / 4] |
+                  (uint64_t)(s->regs[VG_LUT_HIGH / 4] & 0xff) << 32;
+    unsigned mode = extract32(func, 29, 3);
+    unsigned alignment, rows, length;
+    g_autofree uint8_t *table = NULL;
+
+    lut->block = 8 << extract32(func, 27, 2);
+    alignment = MAX(16, lut->block);
+    lut->columns = ROUND_UP(width, alignment) / lut->block + 1;
+    lut->frac_bits = fractions[mode];
+    lut->point_bytes = mode < 5 ? 4 : 8;
+    rows = ROUND_UP(height, alignment) / lut->block + 1;
+    length = rows * lut->columns * lut->point_bytes;
+    if (base & 3 || !artinchip_graphics_ram(base, length, false)) {
+        return NULL;
+    }
+    table = g_try_malloc(length);
+    if (!table || dma_memory_read(&address_space_memory, base, table, length,
+                                  attrs) != MEMTX_OK) {
+        return NULL;
+    }
+    return g_steal_pointer(&table);
+}
+
+static int vg_projective_point(const VGProjectiveLUT *lut,
+                               const uint8_t *point, unsigned axis)
+{
+    if (lut->point_bytes == 4) {
+        return sextract32(ldl_le_p(point), axis * 16, 16);
+    }
+    return sextract32(ldl_le_p(point + axis * 4), 0, 24);
+}
+
+static int vg_projective_coord(const VGProjectiveLUT *lut, const uint8_t *data,
+                               unsigned col, unsigned row, unsigned axis)
+{
+    unsigned block = lut->block;
+    unsigned x = col % block;
+    unsigned y = row % block;
+    unsigned pitch = lut->columns * lut->point_bytes;
+    const uint8_t *top = data + row / block * pitch +
+                         col / block * lut->point_bytes;
+    const uint8_t *bottom = top + pitch;
+    int64_t lhs = vg_projective_point(lut, top, axis) * (int)(block - y) +
+                  vg_projective_point(lut, bottom, axis) * (int)y;
+    int64_t rhs = vg_projective_point(lut, top + lut->point_bytes, axis) *
+                  (int)(block - y) + vg_projective_point(lut, bottom +
+                  lut->point_bytes, axis) * (int)y;
+
+    return (lhs * (block - x) + rhs * x) >>
+           (lut->frac_bits + 2 * ctz32(block));
+}
 
 static void vg_affine_axis(const uint32_t *regs, VGAffineAxis *axis)
 {
@@ -183,6 +253,8 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     uint32_t key = s->regs[VG_COLOR_KEY / 4] & 0xffffff;
     bool affine = (func & ~(VG_AFFINE_PAD_MASK | VG_AFFINE_FILL_BG)) ==
                   VG_AFFINE;
+    bool projective = (func & ~(VG_AFFINE_PAD_MASK | VG_AFFINE_FILL_BG |
+                                VG_LUT_CONFIG_MASK)) == VG_PROJECTIVE;
     bool pad = func & VG_AFFINE_FILL_BG;
     uint32_t pad_mode = func & VG_AFFINE_PAD_MASK;
     unsigned width = extract32(out[1], 0, 14);
@@ -192,13 +264,15 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     unsigned src_height = rotation & 1 ? width : height;
     VGSurface input, background, output;
     VGAffineAxis horizontal = { 0 }, vertical = { 0 };
+    VGProjectiveLUT lut = { 0 };
+    g_autofree uint8_t *lut_data = NULL;
     g_autofree uint8_t *src_pixels = NULL;
     g_autofree uint8_t *dst_pixels = NULL;
     g_autofree uint8_t *line = NULL;
 
     if (!width || !height || width * height > *budget || width > 4096 ||
         height > 4096 ||
-        (fill ? func != VG_SOLID_FILL : !affine &&
+        (fill ? func != VG_SOLID_FILL : !affine && !projective &&
          (func & ~(VG_ROTATION_MASK | VG_H_FLIP | VG_V_FLIP))) ||
         (out[0] & ~(MAKE_64BIT_MASK(8, 7) | MAKE_64BIT_MASK(2, 2))) ||
         (blend & ~(BIT(16) | MAKE_64BIT_MASK(8, 6) | BIT(1) | BIT(0))) ||
@@ -209,22 +283,34 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
         return false;
     }
     *budget -= width * height;
-    if (affine) {
-        const uint32_t *matrix = s->regs + VG_AFFINE_MATRIX / 4;
-
+    if (affine || projective) {
         src_width = extract32(src[1], 0, 14);
         src_height = extract32(src[1], 16, 14);
-        vg_affine_axis(matrix, &horizontal);
-        vg_affine_axis(matrix + 3, &vertical);
         if (!src_width || !src_height || src_width > 4096 ||
             src_height > 4096 || src_width * src_height > *budget ||
-            (pad ? alpha || pad_mode > VG_AFFINE_PAD_REPLICATE :
-             pad_mode || !vg_affine_inside(&horizontal, width, height,
-                                           src_width) ||
-             !vg_affine_inside(&vertical, width, height, src_height))) {
+            (pad ? alpha || pad_mode > VG_AFFINE_PAD_REPLICATE : pad_mode)) {
             return false;
         }
         *budget -= src_width * src_height;
+    }
+    if (affine) {
+        const uint32_t *matrix = s->regs + VG_AFFINE_MATRIX / 4;
+
+        vg_affine_axis(matrix, &horizontal);
+        vg_affine_axis(matrix + 3, &vertical);
+        if (!pad && (!vg_affine_inside(&horizontal, width, height, src_width) ||
+                     !vg_affine_inside(&vertical, width, height, src_height))) {
+            return false;
+        }
+    }
+    if (projective) {
+        if (!pad) {
+            return false;
+        }
+        lut_data = vg_projective_read(s, func, width, height, &lut);
+        if (!lut_data) {
+            return false;
+        }
     }
     if (!fill) {
         if (!(src[0] & BIT(0)) || (src[0] & (BIT(1) | BIT(6))) ||
@@ -260,9 +346,13 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
                 unsigned src_row = row;
                 bool sample = true;
 
-                if (affine) {
-                    int x = vg_affine_coord(&horizontal, col, row);
-                    int y = vg_affine_coord(&vertical, col, row);
+                if (affine || projective) {
+                    int x = projective ? vg_projective_coord(&lut, lut_data,
+                                                              col, row, 0) :
+                                         vg_affine_coord(&horizontal, col, row);
+                    int y = projective ? vg_projective_coord(&lut, lut_data,
+                                                              col, row, 1) :
+                                         vg_affine_coord(&vertical, col, row);
 
                     src_col = CLAMP(x, 0, (int)src_width - 1);
                     src_row = CLAMP(y, 0, (int)src_height - 1);

@@ -1457,6 +1457,7 @@ static void test_artvg(void)
     QTestState *qts = qtest_init(MACHINE);
     const uint32_t output = DDR + 0x1000;
     const uint32_t input = DDR + 0x2000;
+    const uint32_t lut = DDR + 0x3000;
     const uint32_t gate = BIT(16) | BIT(17) | BIT(20) | BIT(22) | BIT(24);
     const uint32_t fill[] = {
         0x00300004, 0xff0000ff,
@@ -1507,6 +1508,15 @@ static void test_artvg(void)
     };
     const uint32_t affine_replicate[] = {
         0x001c0004, BIT(16) | BIT(12) | BIT(11),
+        0x00d00005, 0,
+    };
+    const uint32_t projective[] = {
+        0x001c0004, BIT(17) | BIT(11),
+        0x00480008, lut, 0,
+        0x00d00005, 0, 0,
+    };
+    const uint32_t projective_invalid[] = {
+        0x00480004, CMU,
         0x00d00005, 0,
     };
 
@@ -1590,6 +1600,24 @@ static void test_artvg(void)
     g_assert_cmphex(qtest_readl(qts, output + 20), ==, 0xff000004);
     g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xff000005);
     g_assert_cmphex(qtest_readl(qts, output + 28), ==, 0x5a5a5a5a);
+    for (unsigned row = 0; row < 3; row++) {
+        for (unsigned col = 0; col < 3; col++) {
+            uint16_t x = 512 * col - 64;
+            uint16_t y = 512 * row;
+
+            qtest_writel(qts, lut + (row * 3 + col) * 4,
+                         ((uint32_t)y << 16) | x);
+        }
+    }
+    artvg_submit(qts, projective, ARRAY_SIZE(projective), 0);
+    artvg_complete(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff123456);
+    g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff000001);
+    g_assert_cmphex(qtest_readl(qts, output + 20), ==, 0xff123456);
+    g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xff000004);
+    artvg_submit(qts, projective_invalid, ARRAY_SIZE(projective_invalid), 0);
+    artvg_complete(qts, 2);
+    g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xff000004);
     qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(22));
     g_assert_cmphex(qtest_readl(qts, ARTVG + 0xffc), ==, 0);
     qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(24));
