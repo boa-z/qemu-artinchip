@@ -232,4 +232,5 @@ artinchip_ge_render(uint32_t src, uint32_t dst, uint32_t out, uint32_t blend, ui
 artinchip_ge_finish(bool queued, bool success) "queued=%d success=%d"
 
 # artinchip_ve.c
+artinchip_ve_png_finish(unsigned status, uint32_t address, uint32_t bytes) "status=0x%x address=0x%x bytes=%u"
 artinchip_ve_avc_finish(unsigned macroblocks, unsigned slot, uint32_t layout, uint32_t size, uint32_t luma, uint32_t chroma) "macroblocks=%u slot=%u layout=0x%x size=0x%x luma=0x%x chroma=0x%x"
