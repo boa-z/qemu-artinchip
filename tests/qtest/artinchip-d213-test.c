@@ -578,6 +578,44 @@ static void test_ddr_phy_apb(void)
     qtest_quit(qts);
 }
 
+static void test_ddr_phy_bit_delay(void)
+{
+    const uint32_t clk_ddr = 0x18020210;
+    const uint32_t phy = 0x18500000;
+    const uint32_t apb_enable = BIT(14);
+    const uint32_t apb_reset_n = BIT(15);
+    const uint16_t offsets[] = {
+        0x034,
+        0x1cc, 0x1d0, 0x1d4, 0x1d8, 0x1dc,
+        0x20c, 0x210, 0x214, 0x218, 0x21c,
+    };
+    QTestState *qts = qtest_init("-M artinchip-d213-evb");
+
+    qtest_writel(qts, clk_ddr, apb_enable | apb_reset_n);
+    for (unsigned index = 0; index < ARRAY_SIZE(offsets); index++) {
+        qtest_writel(qts, phy + offsets[index], 0x12345 + index);
+    }
+    qtest_writel(qts, phy + 0x1e0, 0x1122);
+    qtest_writel(qts, phy + 0x220, 0x3344);
+
+    qtest_writel(qts, clk_ddr, apb_reset_n);
+    qtest_writel(qts, phy + 0x1cc, 0x22334);
+    qtest_writel(qts, clk_ddr, apb_enable | apb_reset_n);
+    for (unsigned index = 0; index < ARRAY_SIZE(offsets); index++) {
+        g_assert_cmphex(qtest_readl(qts, phy + offsets[index]), ==,
+                        0x12345 + index);
+    }
+    g_assert_cmphex(qtest_readl(qts, phy + 0x1e0), ==, 0x1122);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x220), ==, 0x3344);
+
+    qtest_writel(qts, clk_ddr, apb_enable);
+    qtest_writel(qts, clk_ddr, apb_enable | apb_reset_n);
+    for (unsigned index = 0; index < ARRAY_SIZE(offsets); index++) {
+        g_assert_cmphex(qtest_readl(qts, phy + offsets[index]), ==, 0);
+    }
+    qtest_quit(qts);
+}
+
 static void test_ddr_controller_apb(void)
 {
     const uint32_t clk_ddr = 0x18020210;
@@ -3909,6 +3947,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/ddr-phy-lane-delay",
                    test_ddr_phy_lane_delay);
     qtest_add_func("/artinchip/d213/ddr-phy-apb", test_ddr_phy_apb);
+    qtest_add_func("/artinchip/d213/ddr-phy-bit-delay", test_ddr_phy_bit_delay);
     qtest_add_func("/artinchip/d213/ddr-phy-pir-pending",
                    test_ddr_phy_pir_pending);
     qtest_add_func("/artinchip-d213/ddr-controller-apb",
