@@ -94,15 +94,16 @@ Model coverage
        completion IRQ and bad link ID
      - Memset, writeback and 40-bit addresses are unsupported
    * - GPIO, PINMUX, I2C
-     - PF.0 backlight, GT911 initialization and host touch through
-       PA.10/PA.11
+     - PF.0 backlight, GT911 initialization, and host touch coordinates
+       read through I2C0 with PA.11 interrupt delivery to CLIC. Separate
+       CMU gates and resets for I2C0 and I2C1
      - Other board I2C targets including the audio codec are unmodeled
    * - DE, GE, DSI
      - DCS sleep/display state and 1024x600 scanout of the stock LVGL UI
      - GE dithering and some DE v1.1 registers are unsupported. The VE
        v3.0 compatibility path covers a subset of the SDK's v3.1 IP
    * - SDMC1
-     - FAT mount, write and read back following a new QEMU process
+     - FAT mount, host-to-guest read and guest-to-host persistent write
      - SDMC0 and alternate pin routing have limited coverage
    * - USB
      - EHCI port-change IRQ, mass-storage enumeration and FAT mount with
@@ -129,4 +130,7 @@ build directory::
 The functional test builds the ROM from source. With the stock NOR fixture
 set, it checks cold boot, a file read, pixel output, RTC time setting
 and retention across QMP reset, and a watchdog reset from the stock
-firmware. The malformed-header test uses a generated fixture.
+firmware. With ``mformat`` and ``mcopy`` from mtools available, the SDMC1
+test also boots the stock firmware with a temporary FAT image and verifies
+file transfers in both directions. The malformed-header test uses a
+generated fixture.
