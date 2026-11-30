@@ -1419,6 +1419,16 @@ static void test_artvg(void)
         0xff000005, 0xff000002,
         0xff000004, 0xff000001,
     };
+    const uint32_t affine[] = {
+        0x00100020, 1, 0x00020003, 12, BIT(16), input, 0, 0, 0,
+        0x00580018, 0x03fe0000, 0, 0x200, 0, 0x10000, 0,
+        0x01000020, 0, 0x00020002, 16, 1, output, 0, 0, 0,
+        0x00d00005, 0, 0,
+    };
+    const uint32_t affine_outside[] = {
+        0x00600004, 0x1fffff00,
+        0x00d00005, 0,
+    };
 
     qtest_memset(qts, output, 0x5a, 32);
     qtest_writel(qts, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
@@ -1478,6 +1488,15 @@ static void test_artvg(void)
         g_assert_cmphex(qtest_readl(qts, addr + 8), ==, rotated[row * 2 + 1]);
         g_assert_cmphex(qtest_readl(qts, addr + 12), ==, 0x5a5a5a5a);
     }
+    artvg_submit(qts, affine, ARRAY_SIZE(affine), 0);
+    artvg_complete(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff000003);
+    g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff000001);
+    g_assert_cmphex(qtest_readl(qts, output + 20), ==, 0xff000006);
+    g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xff000004);
+    artvg_submit(qts, affine_outside, ARRAY_SIZE(affine_outside), 0);
+    artvg_complete(qts, 2);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff000003);
     qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(22));
     g_assert_cmphex(qtest_readl(qts, ARTVG + 0xffc), ==, 0);
     qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(24));
