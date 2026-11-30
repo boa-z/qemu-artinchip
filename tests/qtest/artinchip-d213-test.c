@@ -105,6 +105,7 @@
 #define CMU_PWMCS      0x18020814
 #define EPWM_BASE      0x18200000
 #define EPWM_GLOBAL    0x1820f000
+#define EPWM_IRQ       25
 #define CMU_PSADC      0x18020818
 #define PSADC_BASE     0x18210000
 #define PSADC_MCR      (PSADC_BASE + 0x000)
@@ -1579,6 +1580,81 @@ static void test_epwm(void)
     g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL), ==, 0);
     g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL + 0x14), ==, 0);
     g_assert_cmphex(qtest_readl(qts, EPWM_BASE + 0x0c), ==, 0x83);
+    qtest_quit(qts);
+}
+
+static void test_epwm_irq(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d213-evb");
+    const uint32_t clock_enable = BIT(13) | BIT(12) | BIT(8) | 5;
+    const uint32_t pll_enable = BIT(31) | BIT(20) | BIT(18) | BIT(16);
+    const uint32_t event_flags = 0x60;
+    const uint32_t event_clear = 0x64;
+    const uint32_t channel1 = EPWM_BASE + 0x100;
+    const uint32_t global_status = EPWM_GLOBAL + 4;
+    const uint32_t claim = PLIC_BASE + PLIC_M_CLAIM;
+
+    qtest_writel(qts, PLIC_BASE + EPWM_IRQ * 4, 1);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE, BIT(EPWM_IRQ));
+    qtest_writel(qts, CMU_PLL_INT1, pll_enable | (24 << 8));
+    qtest_writel(qts, CMU_PWMCS, clock_enable);
+
+    qtest_writel(qts, EPWM_BASE, 9);
+    qtest_writel(qts, EPWM_BASE + 0x14, 3);
+    qtest_writel(qts, EPWM_BASE + 0x0c, 0);
+    qtest_writel(qts, EPWM_BASE + 0x58, 0xa0a);
+    qtest_writel(qts, EPWM_BASE + 0x5c, 0x10e);
+    g_assert_cmphex(qtest_readl(qts, EPWM_BASE + 0x5c), ==, 0x102);
+
+    qtest_writel(qts, channel1, 9);
+    qtest_writel(qts, channel1 + 0x18, 4);
+    qtest_writel(qts, channel1 + 0x0c, 0);
+    qtest_writel(qts, channel1 + 0x58, 0xc);
+    qtest_writel(qts, channel1 + 0x5c, 2);
+    qtest_writel(qts, EPWM_GLOBAL, 3);
+    qtest_writel(qts, EPWM_GLOBAL + 0x14, 1);
+
+    qtest_clock_step(qts, 41);
+    g_assert_cmphex(qtest_readl(qts, EPWM_BASE + 0x5c), ==, 0x106);
+    g_assert_cmphex(qtest_readl(qts, channel1 + 0x5c), ==, 6);
+    g_assert_cmphex(qtest_readl(qts, EPWM_BASE + event_flags), ==, BIT(2));
+    g_assert_cmphex(qtest_readl(qts, global_status), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+
+    qtest_clock_step(qts, 90);
+    g_assert_cmphex(qtest_readl(qts, EPWM_BASE + 0x5c), ==, 0x102);
+    g_assert_cmphex(qtest_readl(qts, global_status), ==, BIT(0));
+    qtest_clock_step(qts, 10);
+    g_assert_cmphex(qtest_readl(qts, channel1 + 0x5c), ==, 2);
+    g_assert_cmphex(qtest_readl(qts, global_status), ==, BIT(0) | BIT(1));
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, EPWM_IRQ);
+
+    qtest_writel(qts, EPWM_BASE + event_clear, BIT(0));
+    g_assert_cmphex(qtest_readl(qts, EPWM_BASE + event_clear), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, EPWM_BASE + event_flags), ==, BIT(2));
+    g_assert_cmphex(qtest_readl(qts, global_status), ==, BIT(1));
+    qtest_writel(qts, claim, EPWM_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, EPWM_IRQ);
+    qtest_writel(qts, channel1 + event_clear, BIT(0));
+    qtest_writel(qts, claim, EPWM_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+
+    qtest_writel(qts, EPWM_BASE + 0x5c, 0x100);
+    qtest_writel(qts, channel1 + 0x58, 4);
+    qtest_clock_step(qts, 300);
+    g_assert_cmphex(qtest_readl(qts, global_status), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+
+    qtest_writel(qts, channel1 + 0x58, 0xe);
+    qtest_writel(qts, channel1 + 0x5c, 2);
+    qtest_clock_step(qts, 100);
+    g_assert_cmphex(qtest_readl(qts, global_status), ==, BIT(1));
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, EPWM_IRQ);
+    qtest_writel(qts, CMU_PWMCS, clock_enable & ~BIT(13));
+    qtest_writel(qts, CMU_PWMCS, clock_enable);
+    qtest_writel(qts, claim, EPWM_IRQ);
+    g_assert_cmphex(qtest_readl(qts, global_status), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
     qtest_quit(qts);
 }
 
@@ -3746,6 +3822,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/adcim", test_adcim);
     qtest_add_func("/artinchip-d213/tsen", test_tsen);
     qtest_add_func("/artinchip-d213/epwm", test_epwm);
+    qtest_add_func("/artinchip-d213/epwm-irq", test_epwm_irq);
     qtest_add_func("/artinchip-d213/epwm-psadc", test_epwm_psadc);
     qtest_add_func("/artinchip-d213/psadc", test_psadc);
     qtest_add_func("/artinchip-d213/psadc-dma", test_psadc_dma);
