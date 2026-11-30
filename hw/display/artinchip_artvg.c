@@ -48,6 +48,7 @@
 #define VG_H_FLIP BIT(7)
 #define VG_V_FLIP BIT(6)
 #define VG_MASK_ENABLE BIT(8)
+#define VG_SRC_CSC3 BIT(6)
 #define VG_ROTATION_MASK (BIT(5) | BIT(4))
 #define VG_PIXEL_BUDGET (32 * MiB)
 
@@ -207,6 +208,51 @@ static uint8_t *vg_read_rows(hwaddr base, unsigned stride,
     return g_steal_pointer(&pixels);
 }
 
+static bool vg_read_csc3(const uint32_t *regs, unsigned width, unsigned height,
+                         const ArtInChipYUVLayout *layout, uint8_t **y,
+                         uint8_t **uv)
+{
+    unsigned luma_stride = extract32(regs[2], 0, 16);
+    unsigned chroma_stride = extract32(regs[2], 16, 16);
+    hwaddr luma = regs[4] | (uint64_t)extract32(regs[7], 0, 8) << 32;
+    hwaddr chroma = regs[5] | (uint64_t)extract32(regs[7], 8, 8) << 32;
+    unsigned chroma_bytes = 2 * DIV_ROUND_UP(width, layout->hsub);
+    unsigned chroma_rows = DIV_ROUND_UP(height, layout->vsub);
+
+    if (extract32(regs[1], 0, 14) != width ||
+        extract32(regs[1], 16, 14) != height || width > luma_stride ||
+        chroma_bytes > chroma_stride ||
+        !artinchip_graphics_ram(luma, (height - 1) * (hwaddr)luma_stride +
+                                width, false) ||
+        !artinchip_graphics_ram(chroma, (chroma_rows - 1) *
+                                (hwaddr)chroma_stride + chroma_bytes, false)) {
+        return false;
+    }
+    *y = vg_read_rows(luma, luma_stride, width, height);
+    *uv = vg_read_rows(chroma, chroma_stride, chroma_bytes, chroma_rows);
+    return *y && *uv;
+}
+
+static void vg_csc3_matrix(int matrix[3][4], unsigned mode)
+{
+    static const int chroma[4][3][2] = {
+        { { 0, 1634 }, { -401, -832 }, { 2066, 0 } },
+        { { 0, 1836 }, { -218, -546 }, { 2163, 0 } },
+        { { 0, 1436 }, { -352, -731 }, { 1815, 0 } },
+        { { 0, 1613 }, { -192, -479 }, { 1900, 0 } },
+    };
+    bool full_range = mode & 2;
+    int luma = full_range ? 1024 : 1192;
+
+    for (unsigned channel = 0; channel < 3; channel++) {
+        matrix[channel][0] = luma;
+        matrix[channel][1] = chroma[mode][channel][0];
+        matrix[channel][2] = chroma[mode][channel][1];
+        matrix[channel][3] = -(full_range ? 0 : 16 * luma) -
+            128 * (matrix[channel][1] + matrix[channel][2]);
+    }
+}
+
 static uint32_t vg_blend(uint32_t src, uint32_t dst, uint32_t src_ctrl,
                          uint32_t dst_ctrl, uint32_t blend)
 {
@@ -270,6 +316,10 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     VGProjectiveLUT lut = { 0 };
     g_autofree uint8_t *lut_data = NULL;
     g_autofree uint8_t *src_pixels = NULL;
+    g_autofree uint8_t *src_chroma = NULL;
+    const ArtInChipYUVLayout *src_yuv = NULL;
+    unsigned chroma_width = 0;
+    int csc3[3][4];
     g_autofree uint8_t *dst_pixels = NULL;
     g_autofree uint8_t *mask_pixels = NULL;
     g_autofree uint8_t *line = NULL;
@@ -319,12 +369,23 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
         }
     }
     if (!fill) {
-        if (!(src[0] & BIT(0)) || (src[0] & (BIT(1) | BIT(6))) ||
-            !vg_surface(src, true, false, src_width, src_height, &input)) {
+        if (!(src[0] & BIT(0)) || (src[0] & BIT(1))) {
             return false;
         }
-        src_pixels = vg_read_rows(input.base, input.stride,
-                                   src_width * input.bpp, src_height);
+        if (src[0] & VG_SRC_CSC3) {
+            src_yuv = artinchip_yuv_layout(extract32(src[0], 8, 7));
+            if (!src_yuv || src_yuv->chroma_planes != 1 ||
+                !vg_read_csc3(src, src_width, src_height, src_yuv,
+                              &src_pixels, &src_chroma)) {
+                return false;
+            }
+            chroma_width = DIV_ROUND_UP(src_width, src_yuv->hsub);
+            vg_csc3_matrix(csc3, extract32(src[0], 2, 2));
+        } else if (vg_surface(src, true, false, src_width, src_height,
+                              &input)) {
+            src_pixels = vg_read_rows(input.base, input.stride,
+                                      src_width * input.bpp, src_height);
+        }
         if (!src_pixels) {
             return false;
         }
@@ -393,8 +454,18 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
                 if (sample) {
                     unsigned src_index = src_row * src_width + src_col;
 
-                    pixel = artinchip_rgb_load(src_pixels + src_index *
-                                              input.bpp, input.format);
+                    if (src_yuv) {
+                        unsigned chroma_index = src_row / src_yuv->vsub *
+                            chroma_width + src_col / src_yuv->hsub;
+                        const uint8_t *pair = src_chroma + 2 * chroma_index;
+
+                        pixel = 0xff000000 | artinchip_yuv_rgb(
+                            csc3, src_pixels[src_index], pair[src_yuv->swap_uv],
+                            pair[!src_yuv->swap_uv]);
+                    } else {
+                        pixel = artinchip_rgb_load(src_pixels + src_index *
+                                                  input.bpp, input.format);
+                    }
                 }
             }
 
