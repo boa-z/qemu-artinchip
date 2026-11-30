@@ -1152,8 +1152,11 @@ static void test_ve_avc(void)
 {
     const uint32_t luma_addr = DDR + 0x1000;
     const uint32_t chroma_addr = DDR + 0x2000;
+    const uint32_t predicted_luma = DDR + 0x3000;
+    const uint32_t predicted_chroma = DDR + 0x4000;
     uint8_t slice[2 + 256 + 128 + 1] = { 0x01, 0xa0 };
     uint8_t luma[256], chroma[128];
+    uint8_t predicted[256];
     QTestState *qts = qtest_init(MACHINE);
 
     for (unsigned index = 0; index < sizeof(luma); index++) {
@@ -1216,6 +1219,50 @@ static void test_ve_avc(void)
     g_assert_cmphex(qtest_readl(qts, VE + 0x1008), ==, 2);
     g_assert_cmpuint(qtest_readl(qts, VE + 0x14e0), ==, 0);
     g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, VE_IRQ);
+    qtest_writel(qts, VE + 0x1008, 2);
+    qtest_writel(qts, PLIC + 0x200004, VE_IRQ);
+
+    qtest_writeb(qts, DDR, 0x50);
+    qtest_writel(qts, VE_PIC, BIT(16) | 16);
+    qtest_writel(qts, VE_PIC + 4, (16 << 16) | 16);
+    qtest_writel(qts, VE_PIC + 8, predicted_luma);
+    qtest_writel(qts, VE_PIC + 12, predicted_chroma);
+    qtest_writel(qts, VE + 0x1208, 0);
+    qtest_writel(qts, VE + 0x120c, DDR);
+    qtest_writel(qts, VE + 0x1214, 0);
+    qtest_writel(qts, VE + 0x1218, 8);
+    qtest_writel(qts, VE + 0x1028, BIT(12));
+    qtest_writel(qts, VE + 0x1034, 1);
+    qtest_writel(qts, VE + 0x1038, 0x100);
+    qtest_writel(qts, VE + 0x1c50, 0);
+    qtest_writel(qts, VE + 0x1054, BIT(31) | BIT(1));
+    qtest_writel(qts, VE + 0x1010, 2);
+    qtest_writel(qts, VE + 0x121c, 0x80000003);
+    g_assert_cmphex(qtest_readl(qts, VE + 0x1008), ==, 2);
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, VE_IRQ);
+    qtest_writel(qts, VE + 0x1008, 2);
+    qtest_writel(qts, PLIC + 0x200004, VE_IRQ);
+
+    qtest_writel(qts, VE + 0x1054, BIT(31) | BIT(30) | BIT(1));
+    qtest_writel(qts, VE + 0x1054, 0);
+    qtest_writel(qts, VE + 0x10c0, 1);
+    g_assert_cmphex(qtest_readl(qts, VE + 0x10c0), ==, 0x01);
+    qtest_writel(qts, VE + 0x10c4, 0x42143213);
+    qtest_writel(qts, VE + 0x10c8, 0x00401010);
+    qtest_writel(qts, VE + 0x10cc, BIT(16) | BIT(4) | BIT(2));
+    qtest_writel(qts, VE + 0x10c0, 1);
+    g_assert_cmphex(qtest_readl(qts, VE + 0x10c0), ==, 0x21);
+    qtest_writel(qts, VE + 0x1010, 2);
+    qtest_writel(qts, VE + 0x121c, 0x80000003);
+    g_assert_cmphex(qtest_readl(qts, VE + 0x1008), ==, 1);
+    g_assert_cmpuint(qtest_readl(qts, VE + 0x14e0), ==, 1);
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, VE_IRQ);
+    qtest_memread(qts, predicted_luma, predicted, sizeof(luma));
+    g_assert_cmpmem(predicted, sizeof(luma), luma, sizeof(luma));
+    qtest_memread(qts, predicted_chroma, predicted, sizeof(chroma));
+    g_assert_cmpmem(predicted, sizeof(chroma), chroma, sizeof(chroma));
+    qtest_writel(qts, VE + 0x10c0, 0);
+    g_assert_cmphex(qtest_readl(qts, VE + 0x10c0), ==, 0);
     qtest_quit(qts);
 }
 #endif

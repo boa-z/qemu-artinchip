@@ -110,11 +110,16 @@ AXI gates. The stock Luban Linux driver and SDK ``mpp_test`` have decoded
 a PNG and a grayscale JPEG through ``/dev/aic_ve``. The decoded ARGB and
 luma buffers match their reference pixels. QTest also checks strided PNG
 pixel writes, AXI clock gating, interrupt acknowledgment and reset. With
-libavcodec enabled, the v5.1 AVC register interface also decodes progressive
-single-slice I frames. The SDK ``mpp_test`` compared a decoded 16 by 16
-I_PCM frame against reference YUV with no differences. QTest checks NV21
-DMA, completion and error interrupts. P and B frames, multi-slice pictures,
-VLD consumption offsets and AVC post-processing are pending.
+libavcodec enabled, the v5.1 AVC register interface decodes progressive
+single-slice I frames and unweighted P frames. P frames use the programmed
+reference list and read the reference planes from guest RAM. The single
+reference cache command validates its configuration and frame addresses.
+The decode backend reads the planes directly from RAM. The SDK ``mpp_test``
+compared a 16 by 16 I_PCM frame and a following CAVLC P frame against
+reference YUV with no differences. QTest checks NV21 DMA, reference-list
+write enable, cache command validation, and completion and error interrupts.
+Weighted P and B frames, multi-slice pictures, VLD consumption offsets and
+AVC post-processing are pending.
 
 Display and graphics
 --------------------
@@ -144,6 +149,8 @@ check all 614,400 pixels of the 1024 by 600 QMP screen dump, including
 28,800-pixel image against the SDK source asset. The SDK
 ``artvg_ge_blit_drm`` test also compares the entire scanout after a
 90-degree rotation and horizontal mirroring of a 240 by 120 source image.
+The SDK DRM helper submitted two distinct framebuffer IDs in sequence.
+Each vblank-completed submission produced the expected 614,400 pixels.
 
 Building and running the boot ROM
 --------------------------------
