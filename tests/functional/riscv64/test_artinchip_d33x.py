@@ -61,11 +61,40 @@ rt_entry:
     srli t0, t0, 30
     li t1, 1
     bne t0, t1, failed_rv32
+    li t0, 0x2ffff000
+    li t1, 0x40200
+    sw t1, 0(t0)
+    lw t2, 0(t0)
+    bne t1, t2, failed_rv32
+    li t1, 0x18
+    sw t1, 4(t0)
+    lw t2, 4(t0)
+    bne t1, t2, failed_rv32
     li t0, 0x2000bff8
     lw t1, 0(t0)
 wait_tick:
     lw t2, 0(t0)
     beq t1, t2, wait_tick
+    la t0, rt_mailbox_trap
+    ori t0, t0, 3
+    csrw mtvec, t0
+    li t0, 0x20801164
+    li t1, 0xff
+    sb t1, 3(t0)
+    li t1, 1
+    sb t1, 1(t0)
+    li t4, 0x104f1000
+    li t1, 0x800
+    sw t1, 8(t4)
+    csrsi mstatus, 8
+    j park
+    .balign 64
+rt_mailbox_trap:
+    csrr t0, mcause
+    bgez t0, failed_rv32
+    andi t0, t0, 0xff
+    li t1, 89
+    bne t0, t1, failed_rv32
     li t4, 0x104f1000
     lw t1, 0x1c(t4)
     addi t1, t1, 1

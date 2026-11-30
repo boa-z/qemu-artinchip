@@ -70,9 +70,9 @@ gates and resets, and PLIC interrupts. I2C DMA and board-specific slaves
 are pending.
 Mailbox v1.1 exposes both application and real-time apertures and their
 paired 32-word FIFOs. The application interrupt is routed to PLIC 88.
-With ``-smp 3``, an experimental E907F can exchange messages with the
-application CPU through the two apertures. Real-time Mailbox interrupt
-delivery and debug loopback are pending.
+With ``-smp 3``, the real-time interrupt is routed to E907F CLIC 89. A
+functional test runs an interrupt handler on the E907F and verifies its
+FIFO reply on the C907. Debug loopback is pending.
 ADCIM v1.3 has CMU-controlled APB access and reset, module enable, calibration
 configuration and version registers. Analog calibration and conversion
 are pending.
@@ -217,8 +217,9 @@ GTC MMIO.
 Default NAND cold boot still requires a validated DDR training model.
 The experimental ``-smp 3`` configuration includes an E907F held at reset
 until the PRCM enables its clock and releases reset. The core uses a private
-CLIC and timer address space over shared RAM and peripheral mappings. A
-functional test executes RV32 code on the E907F and checks the timer and a
-bidirectional Mailbox exchange with the C907. This configuration assigns
-the E907F hart ID 2. The SDK real-time image starts at its configured entry
-and reaches an unmapped store at ``0x2ffff000`` during initialization.
+CLIC, timer and SYSMAP over shared RAM and peripheral mappings. SYSMAP
+stores region boundaries and attributes without simulating cache policy.
+This configuration assigns the E907F hart ID 2. The SDK real-time image
+programs SYSMAP and reaches its first timer interrupt. The interrupt
+currently exchanges its stack pointer with a zero ``mscratch``, producing
+a store fault before the first handler completes.
