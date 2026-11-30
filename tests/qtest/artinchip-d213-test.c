@@ -1658,6 +1658,104 @@ static void test_epwm_irq(void)
     qtest_quit(qts);
 }
 
+static void test_epwm_count_modes(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d213-evb "
+                                "-global artinchip-psadc-v10.sample-code=0x5a5");
+    const uint32_t clock_enable = BIT(13) | BIT(12) | BIT(8) | 5;
+    const uint32_t pll_enable = BIT(31) | BIT(20) | BIT(18) | BIT(16);
+    const uint32_t down = EPWM_BASE;
+    const uint32_t up_down = EPWM_BASE + 0x100;
+    const uint32_t claim = PLIC_BASE + PLIC_M_CLAIM;
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/epwm", "pwm");
+    qtest_writel(qts, CMU_PSADC, 0x3100);
+    qtest_writel(qts, PSADC_NODE1, 6);
+    qtest_writel(qts, PSADC_MCR, BIT(20) | BIT(18) | 1);
+    qtest_writel(qts, PLIC_BASE + EPWM_IRQ * 4, 1);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE, BIT(EPWM_IRQ));
+    qtest_writel(qts, CMU_PLL_INT1, pll_enable | (24 << 8));
+    qtest_writel(qts, CMU_PWMCS, clock_enable);
+
+    qtest_writel(qts, down, 6);
+    qtest_writel(qts, down + 0x14, 4);
+    qtest_writel(qts, down + 0x20, (2 << 2) | (1 << 6));
+    qtest_writel(qts, down + 0x58, BIT(3) | 3);
+    qtest_writel(qts, down + 0x5c, 1);
+    qtest_writel(qts, down + 0x0c, 1);
+
+    qtest_writel(qts, up_down, 6);
+    qtest_writel(qts, up_down + 0x14, 3);
+    qtest_writel(qts, up_down + 0x18, 6);
+    qtest_writel(qts, up_down + 0x20, (2 << 4) | (1 << 6));
+    qtest_writel(qts, up_down + 0x58,
+                 BIT(15) | (5 << 12) | BIT(11) | (3 << 8) | BIT(3) | 3);
+    qtest_writel(qts, up_down + 0x5c, BIT(12) | BIT(8) | 1);
+    qtest_writel(qts, up_down + 0x0c, 2);
+    qtest_writel(qts, EPWM_GLOBAL, 3);
+    qtest_writel(qts, EPWM_GLOBAL + 0x14, 1);
+
+    g_assert_cmpuint(qtest_readl(qts, down + 0x08), ==, 6);
+    g_assert_cmpuint(qtest_readl(qts, down + 0x10), ==, 0);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x08), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x10), ==, 1);
+
+    qtest_clock_step(qts, 21);
+    g_assert_cmpuint(qtest_readl(qts, down + 0x08), ==, 4);
+    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL + 4), ==, BIT(0));
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, EPWM_IRQ);
+    qtest_writel(qts, down + 0x64, BIT(0));
+    qtest_writel(qts, claim, EPWM_IRQ);
+
+    qtest_clock_step(qts, 10);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x08), ==, 3);
+    g_assert_true(qtest_get_irq(qts, 2));
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x60), ==, 0);
+
+    qtest_clock_step(qts, 30);
+    g_assert_cmpuint(qtest_readl(qts, down + 0x08), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x08), ==, 6);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x10), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, up_down + 0x60), ==, BIT(3));
+    qtest_writel(qts, up_down + 0x64, BIT(3));
+    qtest_clock_step(qts, 10);
+    g_assert_cmpuint(qtest_readl(qts, down + 0x08), ==, 6);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x08), ==, 5);
+    qtest_writel(qts, up_down, 8);
+    qtest_writel(qts, up_down + 0x14, 2);
+
+    qtest_writel(qts, CMU_PWMCS, clock_enable & ~BIT(8));
+    qtest_clock_step(qts, 300);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x08), ==, 5);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x10), ==, 0);
+    qtest_writel(qts, CMU_PWMCS, clock_enable);
+    qtest_clock_step(qts, 20);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x08), ==, 3);
+    g_assert_false(qtest_get_irq(qts, 2));
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL + 4), ==, BIT(0) | BIT(1));
+    g_assert_cmphex(qtest_readl(qts, up_down + 0x60), ==, BIT(2) | BIT(0));
+
+    qtest_writel(qts, EPWM_GLOBAL, BIT(1));
+    qtest_writel(qts, EPWM_GLOBAL + 0x14, 0);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, PSADC_FDR1), ==, 0x65a5);
+    g_assert_cmphex(qtest_readl(qts, PSADC_FDR1), ==, 0);
+
+    qtest_writel(qts, EPWM_GLOBAL + 0x14, 1);
+    qtest_clock_step(qts, 30);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x08), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x10), ==, 1);
+    qtest_clock_step(qts, 20);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x08), ==, 2);
+    g_assert_true(qtest_get_irq(qts, 2));
+    qtest_clock_step(qts, 60);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x08), ==, 8);
+    g_assert_cmpuint(qtest_readl(qts, up_down + 0x10), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_psadc(void)
 {
     const uint32_t trigger = 0x442f03;
@@ -3823,6 +3921,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/tsen", test_tsen);
     qtest_add_func("/artinchip-d213/epwm", test_epwm);
     qtest_add_func("/artinchip-d213/epwm-irq", test_epwm_irq);
+    qtest_add_func("/artinchip-d213/epwm-count-modes", test_epwm_count_modes);
     qtest_add_func("/artinchip-d213/epwm-psadc", test_epwm_psadc);
     qtest_add_func("/artinchip-d213/psadc", test_psadc);
     qtest_add_func("/artinchip-d213/psadc-dma", test_psadc_dma);

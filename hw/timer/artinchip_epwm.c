@@ -14,6 +14,7 @@
 #define EPWM_PRD 0x00
 #define EPWM_COUNT 0x08
 #define EPWM_CONFIG 0x0c
+#define EPWM_COUNT_STATUS 0x10
 #define EPWM_COMPARE_A 0x14
 #define EPWM_COMPARE_B 0x18
 #define EPWM_COMPARE_UPDATE 0x1c
@@ -36,8 +37,12 @@
 #define EPWM_STOP_INITIAL BIT(21)
 #define EPWM_STOP_RANGE BIT(22)
 #define EPWM_MODE_MASK 3
+#define EPWM_MODE_UP 0
+#define EPWM_MODE_DOWN 1
+#define EPWM_MODE_UP_DOWN 2
 #define EPWM_MODE_STOP 3
 #define EPWM_CONFIG_MASK (EPWM_STOP_INITIAL | EPWM_STOP_RANGE | 0x1f8b)
+#define EPWM_DOWN_WRAP UINT32_MAX
 #define EPWM_CHANNEL_MASK MAKE_64BIT_MASK(0, EPWM_CHANNELS)
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipEPWM, ARTINCHIP_EPWM)
@@ -61,6 +66,7 @@ typedef struct ArtInChipEPWMChannel {
     uint32_t next_count;
     uint8_t levels;
     bool start_pending;
+    bool descending;
 } ArtInChipEPWMChannel;
 
 struct ArtInChipEPWM {
@@ -87,10 +93,11 @@ static bool epwm_bus_enabled(ArtInChipEPWM *s)
 static bool epwm_running(ArtInChipEPWMChannel *channel)
 {
     ArtInChipEPWM *s = channel->parent;
+    unsigned mode = channel->config & EPWM_MODE_MASK;
 
     return clock_is_enabled(s->clock) && s->global_enable &&
            (s->global_clock & s->global_reset & BIT(channel->index)) &&
-           (channel->config & EPWM_MODE_MASK) == 0;
+           (mode == EPWM_MODE_UP || (s->v10 && mode != EPWM_MODE_STOP));
 }
 
 static void epwm_drive(ArtInChipEPWMChannel *channel)
@@ -110,7 +117,10 @@ static void epwm_drive(ArtInChipEPWMChannel *channel)
 
 static uint32_t epwm_count(ArtInChipEPWMChannel *channel)
 {
-    return channel->next_count - ptimer_get_count(channel->timer);
+    uint32_t remaining = ptimer_get_count(channel->timer);
+
+    return channel->descending ? channel->next_count + remaining :
+                                 channel->next_count - remaining;
 }
 
 static void epwm_latch(ArtInChipEPWMChannel *channel)
@@ -171,6 +181,7 @@ static bool epwm_event_due(ArtInChipEPWMChannel *channel, unsigned sources,
 static void epwm_events(ArtInChipEPWMChannel *channel, uint32_t count)
 {
     unsigned sources = 0;
+    unsigned direction = channel->descending;
 
     if (count == 0) {
         epwm_apply_action(channel, 0);
@@ -181,12 +192,12 @@ static void epwm_events(ArtInChipEPWMChannel *channel, uint32_t count)
         sources |= BIT(1) | BIT(6);
     }
     if (count == channel->active_compare[0]) {
-        epwm_apply_action(channel, 4);
-        sources |= BIT(2);
+        epwm_apply_action(channel, 4 + 2 * direction);
+        sources |= BIT(2 + direction);
     }
     if (count == channel->active_compare[1]) {
-        epwm_apply_action(channel, 8);
-        sources |= BIT(4);
+        epwm_apply_action(channel, 8 + 2 * direction);
+        sources |= BIT(4 + direction);
     }
     if (epwm_event_due(channel, sources, 0)) {
         channel->event_flags |= EPWM_INT_FLAG;
@@ -200,38 +211,71 @@ static void epwm_events(ArtInChipEPWMChannel *channel, uint32_t count)
     }
 }
 
+static void epwm_update_direction(ArtInChipEPWMChannel *channel, uint32_t count)
+{
+    if ((channel->config & EPWM_MODE_MASK) == EPWM_MODE_UP_DOWN) {
+        if (count == 0) {
+            channel->descending = false;
+        } else if (count >= channel->active_period) {
+            channel->descending = true;
+        }
+    }
+}
+
+static uint32_t epwm_next_count(ArtInChipEPWMChannel *channel, uint32_t count)
+{
+    uint32_t period = channel->active_period;
+    bool descending = channel->descending;
+    uint32_t next = count < period ? period : MAX(count, period) + 1;
+
+    if (descending) {
+        if (!count) {
+            return EPWM_DOWN_WRAP;
+        }
+        next = 0;
+    }
+    for (unsigned output = 0; output < 2; output++) {
+        uint32_t compare = channel->active_compare[output];
+
+        if (descending ? compare < count && compare > next :
+                         compare > count && compare < next) {
+            next = compare;
+        }
+    }
+    return next;
+}
+
 static void epwm_schedule(ArtInChipEPWMChannel *channel, uint32_t count)
 {
     static const unsigned div1[] = { 1, 2, 4, 6, 8, 10, 12, 14 };
     unsigned divisor = div1[extract32(channel->config, 7, 3)] <<
                        extract32(channel->config, 10, 3);
-    uint32_t period;
     ptimer_state *timer = channel->timer;
 
     ptimer_stop(timer);
-    channel->next_count = count;
     ptimer_set_count(timer, 0);
     if (epwm_running(channel) && channel->start_pending && count == 0) {
         epwm_latch(channel);
         if (channel->active_period) {
             channel->start_pending = false;
+            if (channel->descending) {
+                count = channel->active_period;
+            }
             epwm_events(channel, count);
         }
     }
-    period = channel->active_period;
-    if (epwm_running(channel) && period) {
-        uint32_t next = count < period ? period : MAX(count, period) + 1;
+    channel->next_count = count;
+    if (epwm_running(channel) && channel->active_period) {
+        uint32_t next, ticks;
 
-        for (unsigned output = 0; output < 2; output++) {
-            uint32_t compare = channel->active_compare[output];
+        epwm_update_direction(channel, count);
+        next = epwm_next_count(channel, count);
+        ticks = next == EPWM_DOWN_WRAP ? 1 :
+                (channel->descending ? count - next : next - count);
 
-            if (compare > count && compare < next) {
-                next = compare;
-            }
-        }
         ptimer_set_period_from_clock(timer, channel->parent->clock, divisor);
         channel->next_count = next;
-        ptimer_set_count(timer, next - count);
+        ptimer_set_count(timer, ticks);
         ptimer_run(timer, 1);
     }
     epwm_drive(channel);
@@ -242,11 +286,17 @@ static void epwm_tick(void *opaque)
     ArtInChipEPWMChannel *channel = opaque;
     uint32_t count = channel->next_count;
 
-    if (count > channel->active_period) {
+    if (count == EPWM_DOWN_WRAP) {
+        count = channel->active_period;
+    } else if (channel->descending && count == 0) {
+        epwm_latch(channel);
+        channel->start_pending = !channel->active_period;
+    } else if (!channel->descending && count > channel->active_period) {
         epwm_latch(channel);
         count = 0;
         channel->start_pending = !channel->active_period;
     }
+    epwm_update_direction(channel, count);
     epwm_events(channel, count);
     epwm_schedule(channel, count);
 }
@@ -288,6 +338,9 @@ static uint64_t epwm_read(void *opaque, hwaddr offset, unsigned size)
         return channel->config;
     case EPWM_COUNT:
         return epwm_count(channel);
+    case EPWM_COUNT_STATUS:
+        return s->v10 && (channel->config & EPWM_MODE_MASK) != EPWM_MODE_STOP &&
+               !channel->descending;
     case EPWM_PRD:
         return channel->period;
     case EPWM_COMPARE_A:
@@ -330,14 +383,21 @@ static void epwm_write(void *opaque, hwaddr offset, uint64_t value,
     channel = &s->channels[index];
     count = epwm_count(channel);
     switch (offset % EPWM_STRIDE) {
-    case EPWM_CONFIG:
+    case EPWM_CONFIG: {
+        unsigned old_mode = channel->config & EPWM_MODE_MASK;
+        unsigned mode = value & EPWM_MODE_MASK;
+
         if ((value & ~EPWM_CONFIG_MASK) ||
-            ((value & 1) != ((value >> 1) & 1))) {
+            (!s->v10 && mode != EPWM_MODE_UP && mode != EPWM_MODE_STOP)) {
             qemu_log_mask(LOG_UNIMP, "artinchip-epwm: counter mode 0x%"
                           PRIx64 "\n", value);
         }
         channel->config = value & EPWM_CONFIG_MASK;
+        if (s->v10 && mode != old_mode && mode != EPWM_MODE_STOP) {
+            channel->descending = mode == EPWM_MODE_DOWN;
+        }
         break;
+    }
     case EPWM_COUNT:
         count = value & UINT16_MAX;
         break;
@@ -426,6 +486,7 @@ static void epwm_channel_reset(ArtInChipEPWMChannel *channel)
     channel->event_flags = 0;
     channel->levels = 0;
     channel->start_pending = true;
+    channel->descending = false;
     epwm_latch(channel);
     epwm_reschedule(channel, 0);
 }
@@ -591,10 +652,37 @@ static const VMStateDescription vmstate_epwm_events = {
     },
 };
 
+static bool epwm_descending_needed(void *opaque)
+{
+    ArtInChipEPWMChannel *channel = opaque;
+
+    return channel->descending;
+}
+
+static const VMStateDescription vmstate_epwm_direction = {
+    .name = "artinchip-epwm-channel/direction",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = epwm_descending_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(descending, ArtInChipEPWMChannel),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static int epwm_channel_pre_load(void *opaque)
+{
+    ArtInChipEPWMChannel *channel = opaque;
+
+    channel->descending = false;
+    return 0;
+}
+
 static const VMStateDescription vmstate_epwm_channel = {
     .name = "artinchip-epwm-channel",
     .version_id = 1,
     .minimum_version_id = 1,
+    .pre_load = epwm_channel_pre_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(config, ArtInChipEPWMChannel),
         VMSTATE_UINT32(period, ArtInChipEPWMChannel),
@@ -613,6 +701,7 @@ static const VMStateDescription vmstate_epwm_channel = {
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_epwm_events,
+        &vmstate_epwm_direction,
         NULL,
     },
 };
