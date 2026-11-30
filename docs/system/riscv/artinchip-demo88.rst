@@ -421,9 +421,11 @@ Support status
        four I2C controllers are mapped. I2C2 is tested with the GT911.
    * - Audio codec
      - The shared codec models the v1.1 PCM playback and digital input
-       paths at ``0x18610000``. The stock RT-Thread initialization was
-       exercised. Guest playback and capture on the Demo88 board remain
-       unverified.
+       paths at ``0x18610000``. On stock Demo88 NOR RT-Thread, playing a
+       WAV file from SD after the system settled produced the complete
+       source PCM through QEMU's WAV backend. Stereo DMIC capture at 16 kHz
+       preserved distinct test tones on the left and right channels.
+       Playback run immediately after cold boot showed intermittent silence.
    * - Other peripherals
      - Unimplemented.
 
