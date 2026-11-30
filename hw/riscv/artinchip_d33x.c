@@ -30,6 +30,7 @@
 #include "hw/misc/artinchip_syscfg.h"
 #include "hw/misc/artinchip_wri.h"
 #include "hw/riscv/artinchip_d33x.h"
+#include "hw/riscv/riscv_thead_sysmap.h"
 #include "hw/rtc/artinchip_rtc.h"
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
@@ -52,6 +53,7 @@
 #define D33X_RT_CLIC_SOURCES 156
 #define D33X_RT_CORET_BASE 0x20004000
 #define D33X_RT_CORET_MTIME 0x7ff8
+#define D33X_RT_SYSMAP_BASE 0x2ffff000
 #define D33X_RT_HARTID D33X_HARTS
 #define D33X_UART0_BASE 0x18710000
 #define D33X_UART0_IRQ 120
@@ -63,6 +65,7 @@
 #define D33X_MBOX_APP_BASE 0x104f0000
 #define D33X_MBOX_RT_BASE 0x104f1000
 #define D33X_MBOX_APP_IRQ 88
+#define D33X_MBOX_RT_IRQ 89
 #define D33X_DMA0_BASE 0x10000000
 #define D33X_DMA_STRIDE 0x1000
 #define D33X_DMA0_IRQ 64
@@ -203,8 +206,10 @@ static DeviceState *artinchip_d33x_rt_init(ArtInChipD33xState *soc,
 {
     DeviceState *hart = DEVICE(&soc->rt_cpu);
     DeviceState *clic = qdev_new(TYPE_RISCV_CLIC);
+    DeviceState *sysmap = qdev_new(TYPE_RISCV_THEAD_SYSMAP);
     DeviceState *coret;
     MemoryRegion *clic_mmio;
+    MemoryRegion *sysmap_mmio;
     RISCVCPU *cpu;
 
     memory_region_init(&soc->rt_memory, OBJECT(soc), "d33x.rt-memory", 4 * GiB);
@@ -234,6 +239,11 @@ static DeviceState *artinchip_d33x_rt_init(ArtInChipD33xState *soc,
                                       D33X_RT_CORET_MTIME, D33X_TIMEBASE_HZ,
                                       true);
     qdev_connect_gpio_out(coret, 0, qdev_get_gpio_in(clic, IRQ_M_TIMER));
+    object_property_add_child(OBJECT(soc), "rt-sysmap", OBJECT(sysmap));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(sysmap), &error_fatal);
+    sysmap_mmio = sysbus_mmio_get_region(SYS_BUS_DEVICE(sysmap), 0);
+    memory_region_add_subregion(&soc->rt_memory, D33X_RT_SYSMAP_BASE,
+                                sysmap_mmio);
     return clic;
 }
 
@@ -276,6 +286,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_realize(SYS_BUS_DEVICE(&soc->cpus), &error_fatal);
     CPU(&soc->cpus.harts[1])->start_powered_off = true;
     if (soc->experimental_rt) {
+        object_initialize_child(OBJECT(soc), "rt-cpu", &soc->rt_cpu,
+                                TYPE_RISCV_HART_ARRAY);
         rt_clic = artinchip_d33x_rt_init(soc, prcm);
     }
 
@@ -437,6 +449,10 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(mbox), 1, D33X_MBOX_RT_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(mbox), 0,
                        qdev_get_gpio_in(plic, D33X_MBOX_APP_IRQ));
+    if (rt_clic) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(mbox), 1,
+                           qdev_get_gpio_in(rt_clic, D33X_MBOX_RT_IRQ));
+    }
 
     for (unsigned index = 0; index < 3; index++) {
         DeviceState *dma = qdev_new(TYPE_ARTINCHIP_DMA);
@@ -592,7 +608,6 @@ static void artinchip_d33x_init(Object *obj)
     ArtInChipD33xState *soc = ARTINCHIP_D33X(obj);
 
     object_initialize_child(obj, "cpus", &soc->cpus, TYPE_RISCV_HART_ARRAY);
-    object_initialize_child(obj, "rt-cpu", &soc->rt_cpu, TYPE_RISCV_HART_ARRAY);
 }
 
 static const Property artinchip_d33x_properties[] = {
