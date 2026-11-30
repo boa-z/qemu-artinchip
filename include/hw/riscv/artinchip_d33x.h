@@ -4,6 +4,7 @@
 #define HW_RISCV_ARTINCHIP_D33X_H
 
 #include "hw/core/sysbus.h"
+#include "hw/cpu/cluster.h"
 #include "hw/riscv/riscv_hart.h"
 
 #define TYPE_ARTINCHIP_D33X "artinchip-d33x-soc"
@@ -18,6 +19,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD33xState, ARTINCHIP_D33X)
 
 struct ArtInChipD33xState {
     SysBusDevice parent_obj;
+    CPUClusterState app_cluster;
+    CPUClusterState rt_cluster;
     RISCVHartArrayState cpus;
     RISCVHartArrayState rt_cpu;
     MemoryRegion sram;
