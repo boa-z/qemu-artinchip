@@ -47,6 +47,8 @@ typedef struct ArtInChipVEAVC {
 } ArtInChipVEAVC;
 
 #ifdef CONFIG_ARTINCHIP_VE_AVC
+unsigned artinchip_ve_decode_pcm_slice(uint32_t sps, const uint32_t *input,
+                                      const uint32_t *pic, unsigned first);
 unsigned artinchip_ve_decode_avc(const ArtInChipVEAVC *avc,
                                 const uint32_t *input, uint32_t control,
                                 const uint32_t *pic);

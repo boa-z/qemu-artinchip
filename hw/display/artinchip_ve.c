@@ -58,6 +58,7 @@
 #define AVC_V51_MB_COUNT    0x14e0
 #define AVC_V51_SLICE_MASK  (0x1f00 | BIT(3) | BIT(4))
 #define AVC_V51_FIRST_SLICE BIT(31)
+#define AVC_V51_MB_ADDR_MASK 0x00ff00ff
 #define AVC_V51_VLD_RAW     BIT(0)
 #define VE_JPEG_TABLE_EN    BIT(6)
 #define VE_V30_JPEG_TABLE_EN BIT(5)
@@ -116,6 +117,11 @@ struct ArtInChipVEState {
     uint32_t avc_mb_count;
     uint8_t avc_v51_unsupported;
     uint32_t avc_v51_cache[AVC_V51_CACHE_WORDS];
+    uint32_t avc_v51_first_mb;
+    uint32_t avc_pcm_next;
+    uint32_t avc_pcm_sps;
+    uint32_t avc_pcm_slot;
+    uint32_t avc_pcm_pic[5];
     ArtInChipVEAVC avc;
     ArtInChipVEJPEG jpeg;
     uint32_t jpeg_rgb;
@@ -440,6 +446,55 @@ static void ve_update_irq(ArtInChipVEState *s)
     qemu_set_irq(s->irq, s->top[VE_IRQ / 4] && (png || jpeg || avc));
 }
 
+#ifdef CONFIG_ARTINCHIP_VE_AVC
+static unsigned ve_avc_v51_pcm(ArtInChipVEState *s)
+{
+    const ArtInChipVEAVC *avc = &s->avc;
+    uint32_t sps = avc->params[0] & ~BIT(31);
+    uint32_t pps = avc->params[(AVC_PPS - AVC_SPS) / 4];
+    uint32_t header = avc->params[(AVC_SLICE - AVC_SPS) / 4];
+    uint32_t deblock = avc->params[(AVC_DEBLOCK - AVC_SPS) / 4];
+    uint32_t first_mb = s->avc_v51_first_mb;
+    unsigned width = extract32(sps, 8, 7) + 1;
+    unsigned height = extract32(sps, 0, 7) + 1;
+    unsigned x = extract32(first_mb, 16, 8);
+    unsigned y = extract32(first_mb, 0, 8);
+    unsigned first = y * width + x;
+    unsigned offset_reg = (AVC_INPUT_OFFSET - AVC_INPUT_VALID) / 4;
+    uint32_t length = s->avc_input[(AVC_INPUT_BITS - AVC_INPUT_VALID) / 4];
+    const uint32_t *pic;
+    unsigned count;
+
+    if ((s->avc_input[0] & AVC_FIRST_LAST) != AVC_FIRST_LAST ||
+        (s->avc_control & AVC_EPTB) || (pps & BIT(5)) ||
+        !(sps & BIT(18)) || extract32(sps, 21, 2) != 1 ||
+        extract32(header, 8, 4) != 2 || extract32(header, 3, 2) ||
+        extract32(deblock, 8, 2) != 1 || x >= width || y >= height ||
+        !!(first_mb & AVC_V51_FIRST_SLICE) != !first ||
+        avc->output_config != (BIT(8) | (extract32(sps, 19, 2) << 2)) ||
+        avc->output_frame >= VE_PIC_WORDS / 5 ||
+        length > UINT32_MAX - s->avc_input[offset_reg]) {
+        return 0;
+    }
+    pic = &s->jpeg.pic[avc->output_frame * 5];
+    if (first && (first != s->avc_pcm_next || sps != s->avc_pcm_sps ||
+                  avc->output_frame != s->avc_pcm_slot ||
+                  memcmp(pic, s->avc_pcm_pic, sizeof(s->avc_pcm_pic)))) {
+        return 0;
+    }
+    count = artinchip_ve_decode_pcm_slice(sps, s->avc_input, pic, first);
+    if (!count) {
+        return 0;
+    }
+    s->avc_input[offset_reg] += length;
+    s->avc_pcm_next = first + count < width * height ? first + count : 0;
+    s->avc_pcm_sps = sps;
+    s->avc_pcm_slot = avc->output_frame;
+    memcpy(s->avc_pcm_pic, pic, sizeof(s->avc_pcm_pic));
+    return first + count;
+}
+#endif
+
 static void ve_avc_try_start(ArtInChipVEState *s)
 {
     unsigned count = 0;
@@ -460,8 +515,16 @@ static void ve_avc_try_start(ArtInChipVEState *s)
                                 s->avc_v51_unsupported);
 #ifdef CONFIG_ARTINCHIP_VE_AVC
     if (!s->avc_v51_unsupported) {
-        count = artinchip_ve_decode_avc(&s->avc, s->avc_input,
-                                       s->avc_control, s->jpeg.pic);
+        if (s->version == 0x501) {
+            if (s->avc_v51_first_mb & AVC_V51_FIRST_SLICE) {
+                s->avc_pcm_next = 0;
+            }
+            count = ve_avc_v51_pcm(s);
+        }
+        if (!count) {
+            count = artinchip_ve_decode_avc(&s->avc, s->avc_input,
+                                           s->avc_control, s->jpeg.pic);
+        }
     }
 #else
     qemu_log_mask(LOG_UNIMP, "artinchip-ve: AVC requires libavcodec\n");
@@ -471,6 +534,8 @@ static void ve_avc_try_start(ArtInChipVEState *s)
     if (count) {
         s->avc_mb_count = count;
         picture = &s->jpeg.pic[s->avc.output_frame * 5];
+    } else {
+        s->avc_pcm_next = 0;
     }
     s->avc_status |= count ? AVC_DONE : AVC_ERROR;
     trace_artinchip_ve_avc_finish(count, s->avc.output_frame,
@@ -486,6 +551,11 @@ static void ve_avc_reset(ArtInChipVEState *s)
     s->avc_status = 0;
     s->avc_mb_count = 0;
     s->avc_v51_unsupported = 0;
+    s->avc_v51_first_mb = 0;
+    s->avc_pcm_next = 0;
+    s->avc_pcm_sps = 0;
+    s->avc_pcm_slot = 0;
+    memset(s->avc_pcm_pic, 0, sizeof(s->avc_pcm_pic));
     memset(s->avc_v51_cache, 0, sizeof(s->avc_v51_cache));
     memset(&s->avc, 0, sizeof(s->avc));
     memset(s->avc_input, 0, sizeof(s->avc_input));
@@ -824,9 +894,11 @@ static bool ve_v51_avc_write(ArtInChipVEState *s, hwaddr offset, uint32_t value)
         return true;
     case AVC_V51_FIRST_MB:
         trace_artinchip_ve_avc_v51_first_mb(value);
+        s->avc_v51_first_mb = value & (AVC_V51_FIRST_SLICE |
+                                      AVC_V51_MB_ADDR_MASK);
         *sps = (*sps & ~BIT(31)) | (value & AVC_V51_FIRST_SLICE);
         *slice = deposit32(*slice, 5, 1, value >> 31);
-        *slice = deposit32(*slice, 16, 1, (value & 0x00ff00ff) != 0);
+        *slice = deposit32(*slice, 16, 1, (value & AVC_V51_MB_ADDR_MASK) != 0);
         return true;
     case AVC_V51_REF_COUNT:
         *deblock = deposit32(*deblock, 12, 1, value & BIT(0));
@@ -1197,7 +1269,7 @@ static int ve_post_load(void *opaque, int version_id)
     return 0;
 }
 
-static bool ve_v51_cache_needed(void *opaque)
+static bool ve_v51_needed(void *opaque)
 {
     ArtInChipVEState *s = opaque;
 
@@ -1208,10 +1280,25 @@ static const VMStateDescription ve_v51_cache_vmstate = {
     .name = TYPE_ARTINCHIP_VE "/v51-cache",
     .version_id = 1,
     .minimum_version_id = 1,
-    .needed = ve_v51_cache_needed,
+    .needed = ve_v51_needed,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(avc_v51_cache, ArtInChipVEState,
                              AVC_V51_CACHE_WORDS),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static const VMStateDescription ve_v51_pcm_vmstate = {
+    .name = TYPE_ARTINCHIP_VE "/v51-pcm",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = ve_v51_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(avc_v51_first_mb, ArtInChipVEState),
+        VMSTATE_UINT32(avc_pcm_next, ArtInChipVEState),
+        VMSTATE_UINT32(avc_pcm_sps, ArtInChipVEState),
+        VMSTATE_UINT32(avc_pcm_slot, ArtInChipVEState),
+        VMSTATE_UINT32_ARRAY(avc_pcm_pic, ArtInChipVEState, 5),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -1259,6 +1346,7 @@ static const VMStateDescription ve_vmstate = {
     },
     .subsections = (const VMStateDescription * const []) {
         &ve_v51_cache_vmstate,
+        &ve_v51_pcm_vmstate,
         NULL,
     },
 };

@@ -1378,6 +1378,59 @@ static void test_ve_avc(void)
     }
     qtest_writel(qts, VE + 0x10c0, 0);
     g_assert_cmphex(qtest_readl(qts, VE + 0x10c0), ==, 0);
+    qtest_writel(qts, VE + 0x1008, 1);
+    qtest_writel(qts, PLIC + 0x200004, VE_IRQ);
+
+    qtest_memset(qts, luma_addr, 0xde, 32 * 16);
+    qtest_memset(qts, chroma_addr, 0xad, 32 * 8);
+    qtest_writel(qts, VE_PIC + 20, BIT(16) | 32);
+    qtest_writel(qts, VE_PIC + 24, (32 << 16) | 16);
+    qtest_writel(qts, VE + 0x1020, 0x003d0100);
+    qtest_writel(qts, VE + 0x1024, 0);
+    qtest_writel(qts, VE + 0x1028, 0x1200);
+    qtest_writel(qts, VE + 0x1c50, 1);
+    qtest_writel(qts, VE + 0x14e0, 0);
+    qtest_memwrite(qts, DDR, slice, sizeof(slice));
+
+    for (unsigned column = 0; column < 2; column++) {
+        uint8_t row_pixels[32];
+
+        qtest_writel(qts, VE + 0x102c, column ? BIT(16) : BIT(31));
+        qtest_writel(qts, VE + 0x120c, DDR + sizeof(slice) - 1);
+        qtest_writel(qts, VE + 0x1214, 3);
+        qtest_writel(qts, VE + 0x1218, sizeof(slice) * 8 - 3);
+        qtest_writel(qts, VE + 0x1010, 2);
+        qtest_writel(qts, VE + 0x121c, 0x80000003);
+        g_assert_cmphex(qtest_readl(qts, VE + 0x1008), ==, 1);
+        g_assert_cmpuint(qtest_readl(qts, VE + 0x14e0), ==, column + 1);
+        g_assert_cmpuint(qtest_readl(qts, VE + 0x1214), ==, sizeof(slice) * 8);
+        g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, VE_IRQ);
+        qtest_writel(qts, VE + 0x1008, 1);
+        qtest_writel(qts, PLIC + 0x200004, VE_IRQ);
+
+        for (unsigned row = 0; row < 16; row++) {
+            qtest_memread(qts, luma_addr + row * 32, row_pixels, 32);
+            g_assert_cmpmem(row_pixels, 16, luma + row * 16, 16);
+            for (unsigned index = 16; index < 32; index++) {
+                g_assert_cmphex(row_pixels[index], ==, column ? 0x88 : 0xde);
+            }
+        }
+        for (unsigned row = 0; row < 8; row++) {
+            qtest_memread(qts, chroma_addr + row * 32, row_pixels, 32);
+            g_assert_cmpmem(row_pixels, 16, chroma + row * 16, 16);
+            for (unsigned index = 16; index < 32; index++) {
+                g_assert_cmphex(row_pixels[index], ==, column ? 0x66 : 0xad);
+            }
+        }
+        memset(slice + 2, 0x88, sizeof(luma));
+        memset(slice + 2 + sizeof(luma), 0x66, sizeof(chroma));
+        qtest_memwrite(qts, DDR, slice, sizeof(slice));
+    }
+    qtest_writel(qts, VE + 0x1214, 3);
+    qtest_writel(qts, VE + 0x1010, 2);
+    qtest_writel(qts, VE + 0x121c, 0x80000003);
+    g_assert_cmphex(qtest_readl(qts, VE + 0x1008), ==, 2);
+    g_assert_cmpuint(qtest_readl(qts, VE + 0x14e0), ==, 2);
     qtest_quit(qts);
 }
 #endif
