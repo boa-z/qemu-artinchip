@@ -362,6 +362,10 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(psadc), 0, D21X_PSADC_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(psadc), 0,
                        qdev_get_gpio_in(plic, D21X_PSADC_IRQ));
+    for (unsigned trigger = 0; trigger < 2; trigger++) {
+        qdev_connect_gpio_out_named(epwm, "adc-trigger", trigger,
+            qdev_get_gpio_in_named(psadc, "adc-trigger", trigger));
+    }
     artinchip_dma_set_port(dma, D21X_PSADC_Q1_DMA,
                           D21X_PSADC_BASE + ARTINCHIP_PSADC_Q1FDR, 0);
     artinchip_dma_set_port(dma, D21X_PSADC_Q2_DMA,
