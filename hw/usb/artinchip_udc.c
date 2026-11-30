@@ -31,6 +31,8 @@
 #define UDC_RX_STATUS 0x01c
 #define UDC_TX_SIZE 0x020
 #define UDC_TX_STATUS 0x024
+#define UDC_PERIODIC_TX_SIZE 0x028
+#define UDC_V10_TX_FIFOS 3
 #define UDC_RX_POP 0x030
 #define UDC_POWER 0x040
 #define UDC_TX_SIZE_EP1 0x060
@@ -112,20 +114,50 @@ static unsigned udc_num_eps(const ArtInChipUDC *s)
     return s->v30 ? UDC_EPS : UDC_LEGACY_EPS;
 }
 
+static unsigned udc_tx_fifo_number(const ArtInChipUDC *s, unsigned ep)
+{
+    if (s->np_tx_fifo && ep) {
+        return extract32(s->regs[UDC_IN_CONF / 4 + ep], 22, 4);
+    }
+    return ep;
+}
+
+static unsigned udc_v10_tx_used(const ArtInChipUDC *s, unsigned fifo)
+{
+    unsigned used = 0;
+
+    for (unsigned ep = 0; ep < udc_num_eps(s); ep++) {
+        if (udc_tx_fifo_number(s, ep) == fifo) {
+            used += s->tx_used[ep];
+        }
+    }
+    return used;
+}
+
 static unsigned udc_tx_free(const ArtInChipUDC *s, unsigned ep)
 {
     unsigned offset = ep ? UDC_TX_SIZE_EP1 + (ep - 1) * 4 : UDC_TX_SIZE;
-    unsigned depth = s->regs[offset / 4] >> 16;
-    bool programmed = s->v30 || (s->np_tx_fifo && !ep && depth);
-    unsigned bytes = programmed ? depth * 4 : UDC_FIFO_BYTES;
-    unsigned capacity = MIN(bytes, UDC_FIFO_BYTES);
+    unsigned capacity = UDC_FIFO_BYTES;
+    unsigned used = s->tx_used[ep];
 
-    return capacity > s->tx_used[ep] ? (capacity - s->tx_used[ep]) / 4 : 0;
+    if (s->np_tx_fifo) {
+        unsigned fifo = udc_tx_fifo_number(s, ep);
+
+        if (fifo >= UDC_V10_TX_FIFOS) {
+            return 0;
+        }
+        offset = fifo ? UDC_PERIODIC_TX_SIZE + (fifo - 1) * 4 : UDC_TX_SIZE;
+        capacity = (s->regs[offset / 4] >> 16) * 4;
+        used = udc_v10_tx_used(s, fifo);
+    } else if (s->v30) {
+        capacity = MIN((s->regs[offset / 4] >> 16) * 4, UDC_FIFO_BYTES);
+    }
+    return capacity > used ? (capacity - used) / 4 : 0;
 }
 
 static bool udc_np_tx_empty(const ArtInChipUDC *s)
 {
-    unsigned used = s->tx_used[0];
+    unsigned used = udc_v10_tx_used(s, 0);
 
     if (s->regs[UDC_INIT / 4] & UDC_NP_FIFO_EMPTY_THRESHOLD) {
         return !used;
@@ -200,6 +232,11 @@ static void udc_clear(ArtInChipUDC *s, bool disconnect)
     uint32_t function = s->regs[UDC_FUNC / 4];
 
     memset(s->regs, 0, sizeof(s->regs));
+    if (s->np_tx_fifo) {
+        s->regs[UDC_TX_SIZE / 4] = 0x04000400;
+        s->regs[UDC_PERIODIC_TX_SIZE / 4] = 0x03000800;
+        s->regs[UDC_PERIODIC_TX_SIZE / 4 + 1] = 0x03000b00;
+    }
     memset(s->transferred, 0, sizeof(s->transferred));
     memset(s->tx_used, 0, sizeof(s->tx_used));
     udc_flush_rx(s);
@@ -594,12 +631,17 @@ static void udc_write(void *opaque, hwaddr offset, uint64_t value,
             udc_flush_rx(s);
         }
         if (value & BIT(2)) {
-            unsigned ep = extract32(value, 3, 5);
+            unsigned fifo = extract32(value, 3, 5);
 
-            if (ep < udc_num_eps(s)) {
-                s->tx_used[ep] = 0;
-            } else if (ep == 16) {
+            if (fifo == 16) {
                 memset(s->tx_used, 0, sizeof(s->tx_used));
+            } else if (fifo < (s->np_tx_fifo ? UDC_V10_TX_FIFOS :
+                               udc_num_eps(s))) {
+                for (unsigned ep = 0; ep < udc_num_eps(s); ep++) {
+                    if (udc_tx_fifo_number(s, ep) == fifo) {
+                        s->tx_used[ep] = 0;
+                    }
+                }
             }
         }
         s->regs[offset / 4] = value & 0xfe00;
@@ -639,7 +681,7 @@ static void udc_write(void *opaque, hwaddr offset, uint64_t value,
     case UDC_OUT_MASK:
     case UDC_EP_IMR:
     case UDC_TX_SIZE:
-    case UDC_TX_SIZE + 8 ... UDC_TX_SIZE + 0x0c:
+    case UDC_PERIODIC_TX_SIZE ... UDC_PERIODIC_TX_SIZE + 4:
         s->regs[offset / 4] = value;
         break;
     case UDC_IN_SIZE ... UDC_IN_SIZE + (UDC_EPS - 1) * 4:
@@ -653,7 +695,8 @@ static void udc_write(void *opaque, hwaddr offset, uint64_t value,
     case UDC_FIFO ... UDC_FIFO * (UDC_EPS + 1) - 1: {
         unsigned ep = offset / UDC_FIFO - 1;
 
-        if (ep < udc_num_eps(s) && udc_tx_free(s, ep)) {
+        if (ep < udc_num_eps(s) && udc_tx_free(s, ep) &&
+            s->tx_used[ep] <= UDC_FIFO_BYTES - 4) {
             stl_le_p(s->tx_fifo + ep * UDC_FIFO_BYTES + s->tx_used[ep], value);
             s->tx_used[ep] += 4;
         }
