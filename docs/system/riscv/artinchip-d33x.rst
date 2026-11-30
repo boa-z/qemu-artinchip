@@ -89,8 +89,12 @@ newer register layout, CMU clock and reset controls, and PLIC interrupt
 AXI gates. The stock Luban Linux driver and SDK ``mpp_test`` have decoded
 a PNG and a grayscale JPEG through ``/dev/aic_ve``. The decoded ARGB and
 luma buffers match their reference pixels. QTest also checks strided PNG
-pixel writes, AXI clock gating, interrupt acknowledgment and reset. The
-v5.1 AVC register interface remains unimplemented.
+pixel writes, AXI clock gating, interrupt acknowledgment and reset. With
+libavcodec enabled, the v5.1 AVC register interface also decodes progressive
+single-slice I frames. The SDK ``mpp_test`` compared a decoded 16 by 16
+I_PCM frame against reference YUV with no differences. QTest checks NV21
+DMA, completion and error interrupts. P and B frames, multi-slice pictures,
+VLD consumption offsets and AVC post-processing are pending.
 
 Display and graphics
 --------------------
