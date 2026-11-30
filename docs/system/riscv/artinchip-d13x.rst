@@ -352,6 +352,12 @@ PHY clocks. The `D13x USB register manual
 <https://aicdoc.artinchip.com/topics/ic/usb-device/usbdev-register-d13x.html>`__
 describes the register layout. QTest checks clock gating, UDC reset and
 role switching. Device-mode transfers on Demo88 remain to be validated.
+The D13x `address map
+<https://aicdoc.artinchip.com/topics/product/memory-maps-d13x-d13x.html>`__
+and `CMU register list
+<https://aicdoc.artinchip.com/topics/ic/cmu/cmu-register-list-v1-d13x.html>`__
+identify one USB host and PHY. The SDK SoC header additionally defines a
+Host1 address and interrupts. Demo88 follows the published address map.
 
 Support status
 --------------
@@ -456,7 +462,9 @@ Support status
      - The D133CBV NOR board uses the shared ArtInChip GMAC with a 100 Mbit/s
        RTL8201F at MDIO address 1. QTest reads the PHY IDs and checks TX and
        RX DMA between PSRAM and a socket backend, with interrupts at CLIC
-       source 39. With libslirp enabled, use ``-nic user,model=artinchip-gmac``
+       source 39. Receive tests also cover enabled address slots, unicast
+       hash filtering, hash-or-perfect matching and inverse source filtering.
+       With libslirp enabled, use ``-nic user,model=artinchip-gmac``
        for user networking.
        The reference NOR firmware configuration leaves Ethernet disabled.
        The `board documentation
