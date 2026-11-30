@@ -38,6 +38,8 @@
 #define CMU_PLL_FRA0 0x18020f80
 #define CMU_PLL_FRA0_STATUS 0x18020f8c
 #define WRI_BOOT_INFO 0x0900f100
+#define WRI_DDR_SIZE 0x0900f10c
+#define DDR_MB_BYTES (1024 * 1024)
 #elif defined(ARTINCHIP_D126_ROM)
 #define PSRAM_END 0x41000000
 #define PBP_ENTRY 0x30043000
@@ -320,6 +322,8 @@ static void d33x_nand_boot(void)
     uint32_t *private = (uint32_t *)PRIVATE_ADDR;
     void (*init_ddr)(uint32_t, void *) = (void *)PBP_ENTRY;
     ImageHeader *image;
+    uint32_t ddr_mb;
+    uintptr_t ddr_end;
 
     MMIO32(CMU_PLL_FRA0) |= 1U << 16;
     MMIO32(CMU_PLL_FRA0_STATUS) = 0x0c;
@@ -360,12 +364,21 @@ static void d33x_nand_boot(void)
         return;
     }
     MMIO32(WRI_BOOT_INFO) = BOOT_SPI0_NAND & 0xf;
+    MMIO32(WRI_DDR_SIZE) = 0;
     boot_print("D33x boot ROM: SPI NAND PBP2\r\n");
     asm volatile ("fence.i" : : : "memory");
     init_ddr(BOOT_SPI0_NAND, private);
 
+    ddr_mb = MMIO32(WRI_DDR_SIZE);
+    if (!ddr_mb || ddr_mb > (PSRAM_END - PSRAM_BASE) / DDR_MB_BYTES) {
+        boot_print("D33x boot ROM: PBP2 did not report a usable DDR size\r\n");
+        return;
+    }
+    ddr_end = PSRAM_BASE + ddr_mb * DDR_MB_BYTES;
     image = (ImageHeader *)(uintptr_t)header.load_address;
-    if (!d33x_read_image(table, header.image_len, 0, image, header.image_len) ||
+    if (header.load_address >= ddr_end ||
+        header.image_len > ddr_end - header.load_address ||
+        !d33x_read_image(table, header.image_len, 0, image, header.image_len) ||
         !spl_valid(image, header.image_len) ||
         image->load_address != (uintptr_t)image) {
         boot_print("D33x boot ROM: invalid NAND SPL\r\n");
