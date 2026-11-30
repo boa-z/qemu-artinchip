@@ -6,6 +6,9 @@ config ARTINCHIP_QSPI
     bool
     select SSI
 
+config ARTINCHIP_XSPI
+    bool
+
 config SIFIVE_SPI
     bool
     select SSI

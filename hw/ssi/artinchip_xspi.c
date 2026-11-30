@@ -1,0 +1,328 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "qemu/bitops.h"
+#include "qemu/fifo8.h"
+#include "qemu/log.h"
+#include "hw/core/clock.h"
+#include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
+#include "hw/core/sysbus.h"
+#include "hw/ssi/artinchip_xspi.h"
+#include "migration/vmstate.h"
+#include "qapi/error.h"
+
+#define XSPI_CTL 0x00
+#define XSPI_STATUS 0x0c
+#define XSPI_FIFO_CONTROL 0x28
+#define XSPI_FIFO_STATUS 0x2c
+#define XSPI_START 0x30
+#define XSPI_ADDR 0x34
+#define XSPI_LUT_LOCK 0x54
+#define XSPI_LUT_UPDATE 0x58
+#define XSPI_LUT 0x100
+#define XSPI_TX 0x200
+#define XSPI_RX 0x300
+#define XSPI_VERSION 0xffc
+#define XSPI_EN BIT(0)
+#define XSPI_XIP BIT(2)
+#define XSPI_RX_RESET BIT(15)
+#define XSPI_TX_RESET BIT(31)
+#define LUT_WORDS 32
+#define FIFO_BYTES 64
+
+OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipXSPIState, ARTINCHIP_XSPI)
+
+struct ArtInChipXSPIState {
+    SysBusDevice parent_obj;
+    MemoryRegion mmio;
+    MemoryRegion *psram;
+    Clock *clock;
+    Fifo8 tx;
+    Fifo8 rx;
+    uint32_t regs[0x90 / 4];
+    uint32_t lut[LUT_WORDS];
+    uint32_t active_lut[LUT_WORDS];
+    uint8_t mode[16][2];
+    uint32_t device_id;
+    bool lut_locked;
+};
+
+static void xspi_update_window(ArtInChipXSPIState *s)
+{
+    unsigned wr = extract32(s->active_lut[1], 10, 6);
+    unsigned rd = extract32(s->active_lut[17], 10, 6);
+    bool enabled = (s->regs[XSPI_CTL / 4] & (XSPI_EN | XSPI_XIP)) ==
+                   (XSPI_EN | XSPI_XIP);
+
+    memory_region_set_enabled(s->psram, enabled && clock_is_enabled(s->clock) &&
+                              (wr == 0x04 || wr == 0x14) &&
+                              (rd == 0x05 || rd == 0x15));
+}
+
+static void xspi_clock_changed(void *opaque, ClockEvent event)
+{
+    xspi_update_window(opaque);
+}
+
+static void xspi_transfer(ArtInChipXSPIState *s, unsigned sequence)
+{
+    unsigned address = s->regs[XSPI_ADDR / 4];
+    unsigned command = 0;
+    unsigned receive = 0;
+    unsigned send = 0;
+
+    if (!(s->regs[XSPI_CTL / 4] & XSPI_EN) || !clock_is_enabled(s->clock)) {
+        return;
+    }
+    for (unsigned slot = sequence * 8; slot < sequence * 8 + 8; slot++) {
+        uint32_t word = s->lut[slot / 2] >> ((1 - (slot & 1)) * 16);
+        unsigned operand = extract32(word, 0, 8);
+        unsigned opcode = extract32(word, 10, 6);
+
+        if (opcode == 0) {
+            break;
+        }
+        switch (opcode) {
+        case 0x01:
+        case 0x11:
+            command = operand;
+            break;
+        case 0x04:
+        case 0x14:
+            send = operand + 1;
+            break;
+        case 0x05:
+        case 0x15:
+            receive = operand + 1;
+            break;
+        }
+    }
+
+    switch (command) {
+    case 0xff:
+        memset(s->mode, 0, sizeof(s->mode));
+        fifo8_reset(&s->tx);
+        break;
+    case 0xc0:
+        for (unsigned index = 0; index < send && !fifo8_is_empty(&s->tx);
+             index++) {
+            uint8_t value = fifo8_pop(&s->tx);
+
+            if (address < ARRAY_SIZE(s->mode) && index < 2) {
+                s->mode[address][index] = value;
+            }
+        }
+        break;
+    case 0x40:
+        for (unsigned index = 0; index < receive && !fifo8_is_full(&s->rx);
+             index++) {
+            uint8_t value = 0xff;
+
+            if (address == 1 && index < 4) {
+                value = s->device_id >> (index * 8);
+            } else if (address < ARRAY_SIZE(s->mode) && index < 2) {
+                value = s->mode[address][index];
+            }
+            fifo8_push(&s->rx, value);
+        }
+        break;
+    default:
+        qemu_log_mask(LOG_UNIMP, "artinchip-xspi: PSRAM command 0x%02x\n",
+                      command);
+        break;
+    }
+}
+
+static uint64_t xspi_read(void *opaque, hwaddr offset, unsigned size)
+{
+    ArtInChipXSPIState *s = opaque;
+    uint32_t value = 0;
+
+    switch (offset) {
+    case XSPI_STATUS:
+        return 0;
+    case XSPI_FIFO_STATUS:
+        return fifo8_num_used(&s->rx) | (fifo8_num_used(&s->tx) << 16);
+    case XSPI_LUT ... XSPI_LUT + (LUT_WORDS - 1) * 4:
+        return s->lut[(offset - XSPI_LUT) / 4];
+    case XSPI_RX:
+        for (unsigned byte = 0; byte < size && !fifo8_is_empty(&s->rx);
+             byte++) {
+            value |= (uint32_t)fifo8_pop(&s->rx) << (byte * 8);
+        }
+        return value;
+    case XSPI_VERSION:
+        return 0x101;
+    default:
+        return offset < sizeof(s->regs) ? s->regs[offset / 4] : 0;
+    }
+}
+
+static void xspi_write(void *opaque, hwaddr offset, uint64_t value,
+                       unsigned size)
+{
+    ArtInChipXSPIState *s = opaque;
+
+    switch (offset) {
+    case XSPI_CTL:
+        s->regs[offset / 4] = value;
+        xspi_update_window(s);
+        break;
+    case XSPI_FIFO_CONTROL:
+        if (value & XSPI_TX_RESET) {
+            fifo8_reset(&s->tx);
+        }
+        if (value & XSPI_RX_RESET) {
+            fifo8_reset(&s->rx);
+        }
+        s->regs[offset / 4] = value & ~(XSPI_TX_RESET | XSPI_RX_RESET);
+        break;
+    case XSPI_START:
+        xspi_transfer(s, value & 7);
+        break;
+    case XSPI_LUT_LOCK:
+        if (value == 1 || value == 2) {
+            s->lut_locked = value == 1;
+        }
+        break;
+    case XSPI_LUT_UPDATE:
+        if (value & 1) {
+            memcpy(s->active_lut, s->lut, sizeof(s->lut));
+            xspi_update_window(s);
+        }
+        break;
+    case XSPI_LUT ... XSPI_LUT + (LUT_WORDS - 1) * 4:
+        if (!s->lut_locked) {
+            s->lut[(offset - XSPI_LUT) / 4] = value;
+        }
+        break;
+    case XSPI_TX:
+        for (unsigned byte = 0; byte < size && !fifo8_is_full(&s->tx);
+             byte++, value >>= 8) {
+            fifo8_push(&s->tx, value);
+        }
+        break;
+    case XSPI_STATUS:
+    case XSPI_FIFO_STATUS:
+    case XSPI_RX:
+    case XSPI_VERSION:
+        break;
+    default:
+        if (offset < sizeof(s->regs)) {
+            s->regs[offset / 4] = value;
+        }
+        break;
+    }
+}
+
+static const MemoryRegionOps xspi_ops = {
+    .read = xspi_read,
+    .write = xspi_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 1,
+    .valid.max_access_size = 4,
+};
+
+static void xspi_reset(Object *obj, ResetType type)
+{
+    ArtInChipXSPIState *s = ARTINCHIP_XSPI(obj);
+
+    memset(s->regs, 0, sizeof(s->regs));
+    memset(s->lut, 0, sizeof(s->lut));
+    memset(s->active_lut, 0, sizeof(s->active_lut));
+    memset(s->mode, 0, sizeof(s->mode));
+    s->lut_locked = false;
+    fifo8_reset(&s->tx);
+    fifo8_reset(&s->rx);
+    xspi_update_window(s);
+}
+
+static void xspi_reset_input(void *opaque, int line, int level)
+{
+    if (level) {
+        device_cold_reset(opaque);
+    }
+}
+
+static void xspi_init(Object *obj)
+{
+    ArtInChipXSPIState *s = ARTINCHIP_XSPI(obj);
+
+    fifo8_create(&s->rx, FIFO_BYTES);
+    fifo8_create(&s->tx, FIFO_BYTES);
+    s->clock = qdev_init_clock_in(DEVICE(s), "clock", xspi_clock_changed,
+                                 s, ClockUpdate);
+    qdev_init_gpio_in_named(DEVICE(s), xspi_reset_input, "reset", 1);
+    memory_region_init_io(&s->mmio, obj, &xspi_ops, s, TYPE_ARTINCHIP_XSPI,
+                          0x1000);
+    sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->mmio);
+}
+
+static void xspi_finalize(Object *obj)
+{
+    ArtInChipXSPIState *s = ARTINCHIP_XSPI(obj);
+
+    fifo8_destroy(&s->rx);
+    fifo8_destroy(&s->tx);
+}
+
+static void xspi_realize(DeviceState *dev, Error **errp)
+{
+    ArtInChipXSPIState *s = ARTINCHIP_XSPI(dev);
+
+    if (!s->psram || !clock_has_source(s->clock)) {
+        error_setg(errp, "ArtInChip XSPI requires PSRAM and a clock");
+    }
+}
+
+static int xspi_post_load(void *opaque, int version)
+{
+    xspi_update_window(opaque);
+    return 0;
+}
+
+static const VMStateDescription vmstate_xspi = {
+    .name = TYPE_ARTINCHIP_XSPI,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .post_load = xspi_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_ARRAY(regs, ArtInChipXSPIState, 0x90 / 4),
+        VMSTATE_UINT32_ARRAY(lut, ArtInChipXSPIState, LUT_WORDS),
+        VMSTATE_UINT32_ARRAY(active_lut, ArtInChipXSPIState, LUT_WORDS),
+        VMSTATE_UINT8_2DARRAY(mode, ArtInChipXSPIState, 16, 2),
+        VMSTATE_BOOL(lut_locked, ArtInChipXSPIState),
+        VMSTATE_FIFO8(rx, ArtInChipXSPIState),
+        VMSTATE_FIFO8(tx, ArtInChipXSPIState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static const Property xspi_properties[] = {
+    DEFINE_PROP_LINK("psram", ArtInChipXSPIState, psram, TYPE_MEMORY_REGION,
+                     MemoryRegion *),
+    DEFINE_PROP_UINT32("device-id", ArtInChipXSPIState, device_id, 0),
+};
+
+static void xspi_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+
+    dc->realize = xspi_realize;
+    dc->vmsd = &vmstate_xspi;
+    dc->user_creatable = false;
+    device_class_set_props(dc, xspi_properties);
+    RESETTABLE_CLASS(klass)->phases.hold = xspi_reset;
+}
+
+static const TypeInfo xspi_types[] = {{
+    .name = TYPE_ARTINCHIP_XSPI,
+    .parent = TYPE_SYS_BUS_DEVICE,
+    .instance_size = sizeof(ArtInChipXSPIState),
+    .instance_init = xspi_init,
+    .instance_finalize = xspi_finalize,
+    .class_init = xspi_class_init,
+} };
+
+DEFINE_TYPES(xspi_types)
