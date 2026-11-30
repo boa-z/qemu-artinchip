@@ -24,6 +24,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD33xDDR, ARTINCHIP_D33X_DDR)
 #define DDRC_DFI_INIT_START BIT(5)
 #define DDRC_DFI_INIT_COMPLETE BIT(0)
 #define DDRC_STAT_NORMAL 1
+#define DDR_PHY_RW_TRAINING_STATUS 0x158
 #define DDR_PHY_READY 0x15c
 #define DDR_PHY_READY_BIT BIT(0)
 #define DDR_PHY_ZQ_CONTROL 0x094
@@ -31,6 +32,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD33xDDR, ARTINCHIP_D33X_DDR)
 #define DDR_PHY_ZQ_REFERENCE0 0x098
 #define DDR_PHY_ZQ_REFERENCE1 0x09c
 #define DDR_PHY_ZQ_STATUS 0x164
+#define DDR_PHY_WL_DQS_STATUS 0x174
 #define DDR_PHY_INIT_PROBE 0x288
 
 struct ArtInChipD33xDDR {
@@ -177,6 +179,8 @@ static bool phy_config_register(hwaddr offset)
     case 0x000 ... 0x014:
     case 0x01c:
     case 0x020:
+    case 0x04c:
+    case 0x054:
     case 0x088:
     case 0x08c:
     case DDR_PHY_ZQ_CONTROL:
@@ -184,16 +188,22 @@ static bool phy_config_register(hwaddr offset)
     case DDR_PHY_ZQ_REFERENCE1:
     case 0x0a0:
     case 0x0a4:
+    case 0x0b0:
     case 0x0b8:
     case 0x0c0:
+    case 0x0c4:
     case 0x0c8:
     case 0x0cc:
     case 0x200:
     case 0x204:
     case 0x210:
+    case 0x218 ... 0x234:
+    case 0x258:
     case 0x300:
     case 0x304:
     case 0x310:
+    case 0x318 ... 0x334:
+    case 0x358:
         return true;
     default:
         return false;
@@ -204,6 +214,7 @@ static MemTxResult phy_read(void *opaque, hwaddr offset, uint64_t *value,
                            unsigned size, MemTxAttrs attrs)
 {
     ArtInChipD33xDDR *s = opaque;
+    hwaddr reg = offset & ~3;
 
     if (offset == DDR_PHY_INIT_PROBE) {
         *value = 0;
@@ -213,11 +224,13 @@ static MemTxResult phy_read(void *opaque, hwaddr offset, uint64_t *value,
         *value = s->normal_mode ? DDR_PHY_READY_BIT : 0;
         return MEMTX_OK;
     }
-    if (!s->phy_reset && (offset & ~3) == DDR_PHY_ZQ_STATUS) {
+    if (!s->phy_reset && (reg == DDR_PHY_ZQ_STATUS ||
+                         reg == DDR_PHY_RW_TRAINING_STATUS ||
+                         reg == DDR_PHY_WL_DQS_STATUS)) {
         *value = 0;
         return MEMTX_OK;
     }
-    if (!s->phy_reset && phy_config_register(offset & ~3)) {
+    if (!s->phy_reset && phy_config_register(reg)) {
         *value = extract32(s->phy_config[offset / 4], (offset & 3) * 8,
                            size * 8);
         return MEMTX_OK;
