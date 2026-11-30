@@ -268,6 +268,7 @@ static void d12p_realize(DeviceState *dev, Error **errp)
             soc_clock(cmu, "sid-module", device, "module-clock");
             break;
         case 0x19030000:
+            qdev_prop_set_bit(device, "v121", true);
             soc_connect(cmu, "rtc-enable", device, "bus-enable", 0);
             break;
         }
