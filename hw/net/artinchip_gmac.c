@@ -30,6 +30,9 @@
 #define DMA_RX          0x28
 #define MAC_FLOW        0x34
 #define MAC_VLAN        0x38
+#define MAC_VLAN_S_TAG  BIT(19)
+#define MAC_VLAN_OVERRIDE BIT(18)
+#define MAC_VLAN_MASK   0x000fffff
 #define MAC_VLAN_FILTER 0x3c
 #define VLAN_FILTER_HASH BIT(19)
 #define VLAN_FILTER_S_TAG BIT(18)
@@ -73,11 +76,19 @@
 #define DMA_NIS         BIT(16)
 #define DESC_OWN        BIT(31)
 #define DESC_ERROR      BIT(15)
+#define TX_DESC_VLAN    BIT(7)
 #define RX_DESC_VLAN    BIT(10)
 #define RX_DESC_FIRST   BIT(9)
 #define RX_DESC_LAST    BIT(8)
 #define DESC_BUDGET     1024
 #define FRAME_MAX       9216
+
+enum GMACVlanOperation {
+    GMAC_VLAN_NONE,
+    GMAC_VLAN_REMOVE,
+    GMAC_VLAN_INSERT,
+    GMAC_VLAN_REPLACE,
+};
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipGMAC, ARTINCHIP_GMAC)
 
@@ -99,6 +110,7 @@ struct ArtInChipGMAC {
     uint32_t rx_desc;
     uint32_t tx_len;
     uint8_t tx_checksum;
+    uint8_t tx_vlan;
     bool tx_active;
     uint8_t tx_frame[FRAME_MAX];
 };
@@ -222,8 +234,58 @@ static unsigned gmac_desc_stride(const ArtInChipGMAC *s)
     return ((config & DMA_ATDS ? 8 : 4) + extract32(config, 4, 5)) * 4;
 }
 
+static bool gmac_vlan_tagged(const ArtInChipGMAC *s, const uint8_t *buf,
+                             size_t len)
+{
+    uint32_t vlan_filter = s->regs[MAC_VLAN_FILTER / 4];
+    uint16_t type;
+
+    if (len < ETH_HLEN + sizeof(struct vlan_header)) {
+        return false;
+    }
+    type = lduw_be_p(buf + offsetof(struct eth_header, h_proto));
+    return type == ETH_P_VLAN ||
+           ((vlan_filter & VLAN_FILTER_S_TAG) && type == ETH_P_DVLAN);
+}
+
+static unsigned gmac_tx_vlan_frame(const ArtInChipGMAC *s, uint8_t *frame)
+{
+    const unsigned proto = offsetof(struct eth_header, h_proto);
+    uint32_t ctrl = s->regs[MAC_VLAN / 4];
+    unsigned operation = ctrl & MAC_VLAN_OVERRIDE ? extract32(ctrl, 16, 2) :
+                         s->tx_vlan;
+    unsigned add = 0, remove = 0;
+
+    switch (operation) {
+    case GMAC_VLAN_REPLACE:
+    case GMAC_VLAN_REMOVE:
+        if (!gmac_vlan_tagged(s, s->tx_frame, s->tx_len)) {
+            return 0;
+        }
+        remove = sizeof(struct vlan_header);
+        add = operation == GMAC_VLAN_REPLACE ? remove : 0;
+        break;
+    case GMAC_VLAN_INSERT:
+        add = sizeof(struct vlan_header);
+        break;
+    default:
+        return 0;
+    }
+
+    memcpy(frame, s->tx_frame, proto);
+    if (add) {
+        stw_be_p(frame + proto, ctrl & MAC_VLAN_S_TAG ? ETH_P_DVLAN :
+                 ETH_P_VLAN);
+        stw_be_p(frame + proto + sizeof(uint16_t), ctrl);
+    }
+    memcpy(frame + proto + add, s->tx_frame + proto + remove,
+           s->tx_len - proto - remove);
+    return s->tx_len + add - remove;
+}
+
 static void gmac_transmit(ArtInChipGMAC *s)
 {
+    uint8_t vlan_frame[FRAME_MAX + sizeof(struct vlan_header)];
     bool enhanced = s->enhanced_descriptors ||
                     (s->regs[DMA_CONFIG / 4] & DMA_ATDS);
 
@@ -237,6 +299,8 @@ static void gmac_transmit(ArtInChipGMAC *s)
         uint32_t status, lengths, control, buffer, next;
         unsigned len1, len2, checksum;
         bool first, last, chained, end, interrupt, valid;
+        uint8_t *frame = s->tx_frame;
+        unsigned frame_len;
 
         if (!gmac_dma_read(addr, desc, sizeof(desc))) {
             gmac_raise(s, DMA_FBI);
@@ -264,6 +328,7 @@ static void gmac_transmit(ArtInChipGMAC *s)
         if (first) {
             s->tx_len = 0;
             s->tx_checksum = checksum;
+            s->tx_vlan = enhanced ? extract32(control, 18, 2) : GMAC_VLAN_NONE;
             s->tx_active = true;
         }
         valid = s->tx_active && len1 + len2 <= FRAME_MAX - s->tx_len;
@@ -278,9 +343,20 @@ static void gmac_transmit(ArtInChipGMAC *s)
             s->tx_len += len1 + len2;
         }
         valid = valid && (!last || s->tx_len >= ETH_HLEN);
+        frame_len = s->tx_len;
         status &= enhanced ? MAKE_64BIT_MASK(20, 11) : 0;
         if (!valid || (last && !gmac_link_up(s))) {
             status |= DESC_ERROR;
+        } else if (last) {
+            unsigned vlan_len = gmac_tx_vlan_frame(s, vlan_frame);
+
+            if (vlan_len) {
+                frame = vlan_frame;
+                frame_len = vlan_len;
+            }
+            if (gmac_vlan_tagged(s, frame, frame_len)) {
+                status |= TX_DESC_VLAN;
+            }
         }
         desc[0] = cpu_to_le32(status);
         if (!gmac_dma_write(addr, desc, sizeof(desc[0]))) {
@@ -291,11 +367,11 @@ static void gmac_transmit(ArtInChipGMAC *s)
                                     s->regs[TX_BASE / 4], next, chained, end);
         if (valid && last && gmac_link_up(s)) {
             if (s->tx_checksum) {
-                net_checksum_calculate(s->tx_frame, s->tx_len,
+                net_checksum_calculate(frame, frame_len,
                     s->tx_checksum == 1 ? CSUM_IP : CSUM_ALL);
             }
-            qemu_send_packet(qemu_get_queue(s->nic), s->tx_frame, s->tx_len);
-            trace_artinchip_gmac_packet(true, addr, s->tx_len);
+            qemu_send_packet(qemu_get_queue(s->nic), frame, frame_len);
+            trace_artinchip_gmac_packet(true, addr, frame_len);
         }
         if (!valid || last) {
             s->tx_active = false;
@@ -367,20 +443,6 @@ static bool gmac_accept(const ArtInChipGMAC *s, const uint8_t *buf)
         }
     }
     return gmac_address_match(s, buf, false) != !!(filter & FILTER_INV_DST);
-}
-
-static bool gmac_vlan_tagged(const ArtInChipGMAC *s, const uint8_t *buf,
-                             size_t len)
-{
-    uint32_t vlan_filter = s->regs[MAC_VLAN_FILTER / 4];
-    uint16_t type;
-
-    if (len < ETH_HLEN + sizeof(struct vlan_header)) {
-        return false;
-    }
-    type = lduw_be_p(buf + offsetof(struct eth_header, h_proto));
-    return type == ETH_P_VLAN ||
-           ((vlan_filter & VLAN_FILTER_S_TAG) && type == ETH_P_DVLAN);
 }
 
 static bool gmac_vlan_accept(const ArtInChipGMAC *s, const uint8_t *buf)
@@ -489,6 +551,7 @@ static void gmac_mac_reset(ArtInChipGMAC *s)
     s->tx_len = 0;
     s->tx_active = false;
     s->tx_checksum = 0;
+    s->tx_vlan = GMAC_VLAN_NONE;
     memset(s->tx_frame, 0, sizeof(s->tx_frame));
     gmac_update_irq(s);
 }
@@ -553,6 +616,9 @@ static void gmac_write(void *opaque, hwaddr offset, uint64_t value,
         s->regs[offset / 4] = value & 0x1ffff;
         gmac_update_irq(s);
         break;
+    case MAC_VLAN:
+        s->regs[offset / 4] = value & MAC_VLAN_MASK;
+        break;
     case MAC_VLAN_FILTER:
         if (value & VLAN_FILTER_HASH) {
             qemu_log_mask(LOG_UNIMP, "%s: VLAN hash filtering\n",
@@ -594,7 +660,6 @@ static void gmac_write(void *opaque, hwaddr offset, uint64_t value,
     case MAC_TX:
     case MAC_FILTER:
     case MAC_FLOW:
-    case MAC_VLAN:
     case MAC_HASH_HIGH:
     case MAC_HASH_LOW:
     case MAC_ADDR_HIGH ... MAC_ADDR_LOW + (MAC_ADDR_COUNT - 1) * 8:
@@ -676,7 +741,11 @@ static int gmac_post_load(void *opaque, int version)
 {
     ArtInChipGMAC *s = opaque;
 
+    if (version < 2) {
+        s->tx_vlan = GMAC_VLAN_NONE;
+    }
     if (s->tx_len > FRAME_MAX || s->tx_checksum > 3 ||
+        s->tx_vlan > GMAC_VLAN_REPLACE ||
         ((s->tx_desc | s->rx_desc) & 3)) {
         return -EINVAL;
     }
@@ -686,7 +755,7 @@ static int gmac_post_load(void *opaque, int version)
 
 static const VMStateDescription vmstate_gmac = {
     .name = TYPE_ARTINCHIP_GMAC,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = gmac_post_load,
     .fields = (const VMStateField[]) {
@@ -701,6 +770,7 @@ static const VMStateDescription vmstate_gmac = {
         VMSTATE_UINT8(tx_checksum, ArtInChipGMAC),
         VMSTATE_BOOL(tx_active, ArtInChipGMAC),
         VMSTATE_UINT8_ARRAY(tx_frame, ArtInChipGMAC, FRAME_MAX),
+        VMSTATE_UINT8_V(tx_vlan, ArtInChipGMAC, 2),
         VMSTATE_END_OF_LIST()
     },
 };
