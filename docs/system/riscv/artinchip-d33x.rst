@@ -35,6 +35,9 @@ interrupt groups and respectively 12, 4 and 4 channels. The model supports
 memory copies from 32-bit-addressed linked descriptors, CMU and PRCM
 gating and reset, and completion interrupts. Peripheral handshakes,
 AXI transfer timing, and the full v3.2 error and pause behavior are pending.
+The application UART0 and RT UART0 use DW8250 at the 60 MHz rate in the
+SDK device tree. RT UART0 uses the second serial backend. The model does
+not yet connect UART clock and reset controls or DMA requests.
 USB Host0 and Host1 share the ArtInChip EHCI/OHCI wrapper and use the CMU
 gates and the SYSCFG USB PLL. SYSCFG selects the DRD role for port 0.
 ADCIM v1.3 has CMU-controlled APB access and reset, module enable, calibration
@@ -79,13 +82,14 @@ the DFI handshake, NAND iDMA, SD card command response,
 interrupt routing, SDMC reset, watchdog expiry, RT XPWM and EPWM output
 timing, USB host role, reset and device connection detection, and ADCIM
 access gating and reset. The DMA tests copy data from SRAM to DDR on
-each instance and check completion interrupts, gates and resets.
+each instance and check completion interrupts, gates and resets. The RT
+UART test checks data loopback and delivery of the receive interrupt.
 
 An independent SPL diagnostic loads the vendor SPL into DDR and supplies
 the initial QSPI clock state. In that run, SPL loads the NAND FIT, OpenSBI
 enters U-Boot. U-Boot reads its environment, kernel and device tree from
-SPI NAND and enters the original Linux kernel. ADCIM v1.3, EPWM and all
-three DMA controllers probe. Linux then faults at the first RT UART
-register access at ``0x08710004``.
+SPI NAND and enters the original Linux kernel. ADCIM v1.3, EPWM, all three
+DMA controllers and RT UART0 probe. Linux then faults on the MTOP
+interrupt control write at ``0x184ff008``.
 DDR training, secondary-hart release, the E907 real-time core and boot
 through to a Linux shell remain outstanding.
