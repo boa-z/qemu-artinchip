@@ -1901,6 +1901,21 @@ F: tests/qtest/k230-wdt-test.c
 F: tests/qtest/k230-gsdma-test.c
 F: tests/qtest/k230-decomp-gzip-test.c
 
+ArtInChip D12P machines (downstream)
+S: Odd Fixes
+F: docs/system/riscv/artinchip-d126.rst
+F: hw/display/artinchip_dsi.c
+F: hw/misc/artinchip_cmu_v32.c
+F: hw/riscv/artinchip_d126.c
+F: hw/riscv/artinchip_d12p.c
+F: hw/ssi/artinchip_xspi.c
+F: include/hw/display/artinchip_dsi.h
+F: include/hw/misc/artinchip_cmu_v32.h
+F: include/hw/riscv/artinchip_d12p.h
+F: include/hw/ssi/artinchip_xspi.h
+F: tests/functional/riscv32/test_artinchip_d126.py
+F: tests/qtest/artinchip-d126-test.c
+
 Milk-V Duo
 M: Kuan-Wei Chiu <visitorckw@gmail.com>
 S: Maintained

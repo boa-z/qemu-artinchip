@@ -1,0 +1,247 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "qemu/bitops.h"
+#include "libqtest.h"
+
+#define MACHINE "-M artinchip-d126-demo124-nor -bios none"
+#define CMU_BASE 0x18020000
+#define CMU_AUTH (CMU_BASE + 0xfe8)
+#define CMU_LOCK (CMU_BASE + 0xfec)
+#define CMU_PLL (CMU_BASE + 0x20)
+#define CMU_QSPI0 (CMU_BASE + 0x460)
+#define QSPI 0x10400000
+#define XSPI 0x10300000
+#define DMA 0x10000000
+#define CLIC_PENDING(irq) (0x20801000 + (irq) * 4)
+
+static void test_cmu_auth(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t pll = BIT(16) | (31 << 8);
+
+    qtest_writel(qts, CMU_PLL, pll);
+    g_assert_cmphex(qtest_readl(qts, CMU_PLL), ==, 0);
+    qtest_writel(qts, CMU_AUTH, 0xa1c00004);
+    qtest_writel(qts, CMU_PLL, pll);
+    g_assert_cmphex(qtest_readl(qts, CMU_PLL), ==, 0);
+    qtest_writel(qts, CMU_AUTH, 0xa1c00020);
+    g_assert_cmphex(qtest_readl(qts, CMU_AUTH) & BIT(16), ==, BIT(16));
+    qtest_writel(qts, CMU_PLL, pll);
+    g_assert_cmphex(qtest_readl(qts, CMU_PLL), ==, pll | BIT(17));
+    qtest_writel(qts, CMU_PLL, 0);
+    g_assert_cmphex(qtest_readl(qts, CMU_PLL), ==, pll | BIT(17));
+    qtest_writel(qts, CMU_AUTH, 0xd1500020);
+    g_assert_cmphex(qtest_readl(qts, CMU_LOCK) & 1, ==, 1);
+    qtest_writel(qts, CMU_AUTH, 0xa1c00020);
+    g_assert_cmphex(qtest_readl(qts, CMU_AUTH) & BIT(16), ==, 0);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, CMU_PLL), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_nor_irq(void)
+{
+    QTestState *qts = qtest_init(MACHINE " -device w25q128,bus=qspi0");
+
+    qtest_writel(qts, CMU_QSPI0, 0x1630000);
+    qtest_writel(qts, QSPI + 0x04, 0x83);
+    qtest_writel(qts, QSPI + 0x10, BIT(12));
+    qtest_writel(qts, QSPI + 0x30, 4);
+    qtest_writel(qts, QSPI + 0x34, 1);
+    qtest_writel(qts, QSPI + 0x08, 0x80000104);
+    qtest_writeb(qts, QSPI + 0x200, 0x9f);
+    g_assert_cmphex(qtest_readb(qts, QSPI + 0x300), ==, 0xef);
+    g_assert_cmphex(qtest_readb(qts, QSPI + 0x300), ==, 0x40);
+    g_assert_cmphex(qtest_readb(qts, QSPI + 0x300), ==, 0x18);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(42)), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(44)), ==, 0);
+    qtest_writel(qts, QSPI + 0x14, BIT(12));
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(42)), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_coret(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint64_t compare = 0x20004000;
+    const uint64_t time = 0x2000bff8;
+
+    qtest_writeq(qts, compare, qtest_readq(qts, time) + 4000);
+    qtest_clock_step(qts, 999000);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(7)), ==, 0);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(7)), ==, 1);
+    qtest_writeq(qts, compare, UINT64_MAX);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(7)), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_nor_idma(void)
+{
+    QTestState *qts = qtest_init(MACHINE " -device w25q128,bus=qspi0");
+    const uint32_t rx = 0x30041000;
+    const uint32_t tx = 0x30042000;
+    const uint32_t interrupts = BIT(12) | BIT(22) | BIT(23);
+    const uint8_t jedec[] = { 0xef, 0x40, 0x18 };
+    uint8_t result[sizeof(jedec)];
+
+    qtest_writeb(qts, tx, 0x9f);
+    qtest_writel(qts, CMU_QSPI0, 0x1630000);
+    qtest_writel(qts, QSPI + 0x04, 0x9b);
+    qtest_writel(qts, QSPI + 0x10, interrupts);
+    qtest_writel(qts, QSPI + 0x8c, 1);
+    qtest_writel(qts, QSPI + 0x90, sizeof(jedec));
+    qtest_writel(qts, QSPI + 0x94, tx);
+    qtest_writel(qts, QSPI + 0x98, rx);
+    qtest_writel(qts, QSPI + 0x30, 1 + sizeof(jedec));
+    qtest_writel(qts, QSPI + 0x34, 1);
+    qtest_writel(qts, QSPI + 0x08, 0x80000104);
+    qtest_memread(qts, rx, result, sizeof(result));
+    g_assert_cmpmem(jedec, sizeof(jedec), result, sizeof(result));
+    g_assert_cmphex(qtest_readl(qts, QSPI + 0x14) & interrupts, ==, interrupts);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(42)), ==, 1);
+    qtest_writel(qts, QSPI + 0x14, interrupts);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(42)), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_xspi(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t cmu_xspi = CMU_BASE + 0x45c;
+
+    qtest_writel(qts, cmu_xspi, 0x1630000);
+    qtest_writel(qts, XSPI, 1);
+    qtest_writel(qts, XSPI + 0x34, 1);
+    qtest_writel(qts, XSPI + 0x100, 0x04401403);
+    qtest_writel(qts, XSPI + 0x54, 1);
+    qtest_writel(qts, XSPI + 0x100, 0);
+    qtest_writel(qts, XSPI + 0x30, 0);
+    g_assert_cmphex(qtest_readl(qts, XSPI + 0x300), ==, 0xdd8ddd8d);
+    qtest_writel(qts, XSPI, 5);
+    qtest_writel(qts, XSPI + 0x54, 2);
+    qtest_writel(qts, XSPI + 0x104, 0x40005003);
+    qtest_writel(qts, XSPI + 0x144, 0x40005403);
+    qtest_writel(qts, 0x40000000, 0x126fffff);
+    g_assert_cmphex(qtest_readl(qts, 0x40000000), ==, 0);
+    qtest_writel(qts, XSPI + 0x58, 1);
+    g_assert_cmphex(qtest_readl(qts, 0x40000000), ==, 0);
+    qtest_writel(qts, 0x40000000, 0x19712600);
+    g_assert_cmphex(qtest_readl(qts, 0x40000000), ==, 0x19712600);
+    qtest_writel(qts, cmu_xspi, 0x1030000);
+    g_assert_cmphex(qtest_readl(qts, 0x40000000), ==, 0);
+    qtest_writel(qts, cmu_xspi, 0x1630000);
+    g_assert_cmphex(qtest_readl(qts, 0x40000000), ==, 0x19712600);
+    qtest_quit(qts);
+}
+
+static void test_usb_host(void)
+{
+    QTestState *qts = qtest_init(MACHINE
+        " -drive if=none,id=usb,format=raw,file=null-co://"
+        " -device usb-storage,bus=usb-bus.0,port=1,drive=usb");
+    const uint32_t ehci = 0x10210000;
+
+    qtest_writel(qts, CMU_BASE + 0x800, BIT(24) | BIT(20));
+    qtest_writel(qts, 0x1800040c, 0);
+    qtest_writel(qts, CMU_BASE + 0x420, BIT(24) | BIT(21));
+    qtest_writel(qts, CMU_BASE + 0x430, BIT(24) | BIT(16));
+    g_assert_cmphex(qtest_readb(qts, ehci), ==, 0x10);
+    qtest_writel(qts, ehci + 0x50, 1);
+    g_assert_cmphex(qtest_readl(qts, ehci + 0x14) & BIT(2), ==, BIT(2));
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(35)), ==, 0);
+    qtest_writel(qts, ehci + 0x18, BIT(2));
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(35)), ==, 1);
+    qtest_writel(qts, ehci + 0x14, BIT(2));
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(35)), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_dma(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t desc = 0x30041000;
+    const uint32_t src = 0x30042001;
+    const uint32_t dst = 0x30043003;
+    const uint32_t channel = DMA + 0x300;
+    const uint8_t payload[] = { 0xd1, 0x26, 0x10, 0x00, 0xfd };
+    uint8_t result[sizeof(payload)];
+    const uint32_t words[] = {
+        0xa1c86688, 0x34003400, 128, src, dst, sizeof(payload),
+        0x00ff0000, 0xfffffffc,
+    };
+
+    qtest_writel(qts, CMU_BASE + 0x400, BIT(24) | BIT(22) | BIT(21));
+    qtest_memwrite(qts, src, payload, sizeof(payload));
+    for (unsigned index = 0; index < G_N_ELEMENTS(words); index++) {
+        qtest_writel(qts, desc + index * 4, words[index]);
+    }
+    qtest_writel(qts, DMA + 0x04, BIT(2) | BIT(3));
+    qtest_writel(qts, channel + 8, desc);
+    qtest_writel(qts, channel, 1);
+    g_assert_cmphex(qtest_readl(qts, DMA + 0xa0), ==, BIT(4));
+    qtest_clock_step(qts, 1000);
+    qtest_memread(qts, dst, result, sizeof(result));
+    g_assert_cmpmem(payload, sizeof(payload), result, sizeof(result));
+    g_assert_cmphex(qtest_readl(qts, DMA + 0xa0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, DMA + 0x44), ==, 7);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(32)), ==, 1);
+    qtest_writel(qts, DMA + 0x44, 7);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(32)), ==, 0);
+    qtest_writel(qts, desc, 0);
+    qtest_writel(qts, channel + 8, desc);
+    qtest_writel(qts, channel, 1);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, DMA + 0x44), ==, BIT(3));
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(32)), ==, 1);
+    qtest_quit(qts);
+}
+
+static void test_dma_nor_fifo(void)
+{
+    QTestState *qts = qtest_init(MACHINE " -device w25q128,bus=qspi0");
+    const uint32_t desc = 0x30041000;
+    const uint32_t dst = 0x30042000;
+    const uint8_t jedec[] = { 0xef, 0x40, 0x18 };
+    uint8_t result[sizeof(jedec)];
+    const uint32_t words[] = {
+        0xa1c86688, 0x34000010, 1, QSPI + 0x300, dst, sizeof(jedec),
+        0x00ff0000, 0xfffffffc,
+    };
+
+    qtest_writel(qts, CMU_BASE + 0x400, BIT(24) | BIT(22) | BIT(21));
+    qtest_writel(qts, CMU_QSPI0, 0x1630000);
+    qtest_writel(qts, QSPI + 0x04, 0x83);
+    for (unsigned index = 0; index < G_N_ELEMENTS(words); index++) {
+        qtest_writel(qts, desc + index * 4, words[index]);
+    }
+    qtest_writel(qts, DMA + 0x108, desc);
+    qtest_writel(qts, DMA + 0x100, 1);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, DMA + 0x11c), ==, sizeof(jedec));
+    qtest_writel(qts, QSPI + 0x18, BIT(8));
+    qtest_writel(qts, QSPI + 0x30, 1 + sizeof(jedec));
+    qtest_writel(qts, QSPI + 0x34, 1);
+    qtest_writel(qts, QSPI + 0x08, 0x80000104);
+    qtest_writeb(qts, QSPI + 0x200, 0x9f);
+    qtest_clock_step(qts, 1000);
+    qtest_memread(qts, dst, result, sizeof(result));
+    g_assert_cmpmem(jedec, sizeof(jedec), result, sizeof(result));
+    g_assert_cmphex(qtest_readl(qts, DMA + 0x40), ==, 7);
+    qtest_quit(qts);
+}
+
+int main(int argc, char **argv)
+{
+    g_test_init(&argc, &argv, NULL);
+    qtest_add_func("/artinchip-d126/cmu-authorization", test_cmu_auth);
+    qtest_add_func("/artinchip-d126/nor-irq", test_nor_irq);
+    qtest_add_func("/artinchip-d126/nor-idma", test_nor_idma);
+    qtest_add_func("/artinchip-d126/xspi", test_xspi);
+    qtest_add_func("/artinchip-d126/usb-host", test_usb_host);
+    qtest_add_func("/artinchip-d126/coret", test_coret);
+    qtest_add_func("/artinchip-d126/dma", test_dma);
+    qtest_add_func("/artinchip-d126/dma-nor-fifo", test_dma_nor_fifo);
+    return g_test_run();
+}

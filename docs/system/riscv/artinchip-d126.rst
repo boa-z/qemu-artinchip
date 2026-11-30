@@ -1,0 +1,127 @@
+ArtInChip D126FxR-DEMO-V1-1 (``artinchip-d126-demo124-nor``)
+==========================================================
+
+This downstream machine models the D126FxR-DEMO-V1-1 board with a D12x Pro
+SoC, a T-Head E907F CPU, 16 MiB of PSRAM, a W25Q128 SPI NOR flash, and
+an EK79007AD DSI panel with GT911 touch. The CPU supports RV32IMAFC,
+PMP and CLIC. The Luban-Lite configuration for this board is
+``d12p_d126-demo124-nor_rt-thread_helloworld_defconfig``.
+
+The `physical board documentation`_ describes the hardware. The QEMU
+machine name follows the Luban-Lite board directory.
+
+.. _physical board documentation: https://aicdoc.artinchip.com/topics/quickstart/d126-boards-d12xpro.html
+
+Build and boot
+--------------
+
+From an out-of-tree QEMU build directory, configure
+``--target-list=riscv32-softmmu,riscv64-softmmu`` and build
+``qemu-system-riscv32``. Build the replacement boot ROM from the QEMU
+source directory with a RISC-V bare-metal toolchain::
+
+  riscv64-unknown-elf-gcc -DARTINCHIP_D126_ROM \
+    -march=rv32imac_zifencei -mabi=ilp32 -Os -ffreestanding -nostdlib \
+    -Wl,--build-id=none -T roms/artinchip-demo88/demo88.ld \
+    roms/artinchip-demo88/start.S roms/artinchip-demo88/boot.c \
+    -o /tmp/d126-rom.elf
+  riscv64-unknown-elf-objcopy -O binary /tmp/d126-rom.elf /tmp/d126-rom.bin
+
+In a separate Luban-Lite checkout with its RISC-V toolchain and SCons
+dependencies configured, build the stock bootloader and RT-Thread image::
+
+  scons --apply-def=d12p_d126-demo124-nor_baremetal_bootloader_defconfig
+  scons -j8
+  scons --apply-def=d12p_d126-demo124-nor_rt-thread_helloworld_defconfig
+  scons -j8
+  images=output/d12p_d126-demo124-nor_rt-thread_helloworld/images
+  stage=$(mktemp -d)
+  cp -a "$images/." "$stage/"
+  python3 tools/scripts/mk_image.py --burner \
+    --config "$stage/image_cfg.json" --datadir "$stage"
+  cp "$stage/burner/d12p_d126-demo124-nor_v1.0.0.bin" d12p-nor.raw
+
+Use the 16 MiB raw SPI NOR burner image as ``d12p-nor.raw``. The burner
+image contains the AIC boot header at offset zero, the FIT at
+``0x100000``, and the read-only and writable data partitions at
+``0x500000`` and ``0xf00000``. Launch QEMU from the build directory::
+
+  ./qemu-system-riscv32 -M artinchip-d126-demo124-nor \
+    -bios /tmp/d126-rom.bin -display none -serial stdio -monitor none \
+    -audio driver=none \
+    -drive if=none,id=nor,format=raw,file=d12p-nor.raw,snapshot=on \
+    -device w25q128,bus=qspi0,drive=nor
+
+The ROM reads the combined AIC image over QSPI, runs the image's PBP2
+with Private2 data from SRAM, and loads the original tinySPL into PSRAM.
+The SPL validates and starts the FIT image. The expected console stages
+include ``Psram_init done.``, ``FDT CRC32 verify OK.`` and ``aic />``.
+The snapshot protects the backing image. Use a writable copy and omit
+``snapshot=on`` when testing persistent writes.
+
+Use ``-bios none`` with the generic loader for standalone ELF diagnostics.
+For graphical output, replace ``-display none`` with the display backend
+appropriate for your host. Attach an SD card using
+``-drive if=none,id=sd,format=raw,file=sd.raw -device sd-card,bus=sdmc1,drive=sd``.
+
+Model coverage
+--------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 43 35
+
+   * - Block
+     - Exercised behavior
+     - Remaining limitations
+   * - UART, CLIC, CORET
+     - Bidirectional Shell, timer interrupt assertion and clear
+     - E907F fast-interrupt edge cases need hardware comparison
+   * - CMU, Reset, WRI, WDT
+     - PLL write authorization and lock, clock gating, watchdog expiry
+       and stock firmware reboot
+     - Analog clock startup and hardware reset domains are approximated
+   * - XSPI and PSRAM
+     - Mode register ID reads, latched XIP LUT and gated RAM access,
+       stock PBP2 training and handoff
+     - Memory timing and signal integrity are outside the model
+   * - QSPI and NOR
+     - JEDEC ID through FIFO and iDMA, boot, LittleFS read/write and
+       reopen
+     - The ROM covers unsigned and unencrypted SPI NOR images
+   * - DMA v3.0
+     - Linked descriptor memory transfer, QSPI FIFO handshake,
+       completion IRQ and bad link ID
+     - Memset, writeback and 40-bit addresses are unsupported
+   * - GPIO, PINMUX, I2C
+     - PF.0 backlight, GT911 initialization and host touch through
+       PA.10/PA.11
+     - Other board I2C targets including the audio codec are unmodeled
+   * - DE, GE, DSI
+     - DCS sleep/display state and 1024x600 scanout of the stock LVGL UI
+     - GE dithering and some DE v1.1 registers are unsupported. The VE
+       v3.0 compatibility path covers a subset of the SDK's v3.1 IP
+   * - SDMC1
+     - FAT mount, write and read back following a new QEMU process
+     - SDMC0 and alternate pin routing have limited coverage
+   * - USB
+     - EHCI port-change IRQ, mass-storage enumeration and FAT mount with
+       the SDK's SPL U-disk option enabled
+     - The stock demo disables the U-disk path. D126 gadget operation
+       remains unverified
+
+Regression tests
+----------------
+
+Build ``tests/qtest/artinchip-d126-test`` alongside QEMU, then run from the
+build directory::
+
+  QEMU_TEST_D126_NOR=/absolute/path/to/d12p-nor.raw \
+    ./run meson test --no-rebuild --print-errorlogs \
+    qtest-riscv32/artinchip-d126-test func-riscv32-artinchip_d126 \
+    func-riscv32-thead_e907fd
+
+The functional test builds the ROM from source. With the stock NOR fixture
+set, it checks cold boot, a file read, pixel output, QMP reset and a
+watchdog reset from the stock firmware. The
+malformed-header test uses a generated fixture.
