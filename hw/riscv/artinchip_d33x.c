@@ -9,6 +9,7 @@
 #include "hw/gpio/artinchip_gpio.h"
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/sifive_plic.h"
+#include "hw/misc/artinchip_adcim.h"
 #include "hw/misc/artinchip_cmu_v31.h"
 #include "hw/misc/artinchip_d33x_ddr.h"
 #include "hw/misc/artinchip_syscfg.h"
@@ -44,6 +45,7 @@
 #define D33X_SYSCFG_BASE 0x18000000
 #define D33X_DDRC_BASE 0x18400000
 #define D33X_DDR_PHY_BASE 0x18500000
+#define D33X_ADCIM_BASE 0x19250000
 #define D33X_RTC_BASE 0x09030000
 #define D33X_RTC_IRQ 33
 #define D33X_WRI_BASE 0x0900f000
@@ -85,6 +87,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *prcm = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *syscfg = qdev_new(TYPE_ARTINCHIP_SYSCFG);
     DeviceState *ddr = qdev_new(TYPE_ARTINCHIP_D33X_DDR);
+    DeviceState *adcim = qdev_new(TYPE_ARTINCHIP_ADCIM);
     DeviceState *rtc = qdev_new(TYPE_ARTINCHIP_RTC);
     DeviceState *wri = qdev_new(TYPE_ARTINCHIP_WRI);
     DeviceState *wdt = qdev_new(TYPE_ARTINCHIP_WDT);
@@ -142,6 +145,15 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_realize_and_unref(SYS_BUS_DEVICE(ddr), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(ddr), 0, D33X_DDRC_BASE);
     sysbus_mmio_map(SYS_BUS_DEVICE(ddr), 1, D33X_DDR_PHY_BASE);
+
+    object_property_add_child(OBJECT(soc), "adcim", OBJECT(adcim));
+    qdev_prop_set_bit(adcim, "v13", true);
+    qdev_connect_clock_in(adcim, "bus-clock", qdev_get_clock_out(cmu, "adcim-bus"));
+    qdev_connect_clock_in(adcim, "adc-clock", qdev_get_clock_out(cmu, "adcim"));
+    qdev_connect_gpio_out_named(cmu, "adcim-reset", 0,
+                               qdev_get_gpio_in_named(adcim, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(adcim), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(adcim), 0, D33X_ADCIM_BASE);
 
     for (unsigned index = 0; index < ARRAY_SIZE(rt_pwm_channels); index++) {
         unsigned channel = rt_pwm_channels[index];

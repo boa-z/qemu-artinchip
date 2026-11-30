@@ -5,6 +5,7 @@
 #include "hw/core/clock.h"
 #include "hw/core/ptimer.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/misc/artinchip_adcim.h"
 #include "migration/vmstate.h"
@@ -14,6 +15,9 @@
 #define ADCIM_FIFOSTS      0x008
 #define ADCIM_DATA        0x00c
 #define ADCIM_GAIN        0x01c
+#define ADCIM_VERSION     0xffc
+#define ADCIM_V13_MOD_EN  BIT(6)
+#define ADCIM_V13_CAL_VALUE MAKE_64BIT_MASK(16, 14)
 
 #define ADCIM_CAL_ENABLE  BIT(0)
 #define ADCIM_CAL_BYPASS  BIT(1)
@@ -30,10 +34,11 @@ struct ArtInChipADCIMState {
     Clock *bus_clock;
     Clock *adc_clock;
     ptimer_state *calibration;
-    uint32_t semaphore;
+    uint32_t mcsr;
     uint32_t calcsr;
     uint32_t data_select;
     uint32_t gain;
+    bool v13;
 };
 
 static void artinchip_adcim_complete(void *opaque)
@@ -70,20 +75,35 @@ static uint64_t artinchip_adcim_read(void *opaque, hwaddr offset,
     }
     switch (offset) {
     case ADCIM_MCSR:
-        return s->semaphore | ((s->calcsr & ADCIM_CAL_ENABLE) ? BIT(16) : 0);
+        if (s->v13) {
+            return s->mcsr;
+        }
+        return s->mcsr | ((s->calcsr & ADCIM_CAL_ENABLE) ? BIT(16) : 0);
     case ADCIM_CALCSR:
         return s->calcsr;
     case ADCIM_FIFOSTS:
         return BIT(6);
     case ADCIM_DATA:
-        return s->data_select;
+        if (!s->v13) {
+            return s->data_select;
+        }
+        break;
     case ADCIM_GAIN:
-        return s->gain;
+        if (!s->v13) {
+            return s->gain;
+        }
+        break;
+    case ADCIM_VERSION:
+        if (s->v13) {
+            return 0x103;
+        }
+        break;
     default:
-        qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
-                      __func__, offset);
-        return 0;
+        break;
     }
+    qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
+                  __func__, offset);
+    return 0;
 }
 
 static void artinchip_adcim_write(void *opaque, hwaddr offset, uint64_t value,
@@ -96,15 +116,20 @@ static void artinchip_adcim_write(void *opaque, hwaddr offset, uint64_t value,
     }
     switch (offset) {
     case ADCIM_MCSR:
-        s->semaphore = value & MAKE_64BIT_MASK(8, 8);
-        break;
+        s->mcsr = value & (s->v13 ? ADCIM_V13_MOD_EN :
+                          MAKE_64BIT_MASK(8, 8));
+        return;
     case ADCIM_CALCSR: {
         bool start = (value & ADCIM_CAL_ENABLE) &&
                      !(s->calcsr & ADCIM_CAL_ENABLE);
         uint32_t mask = ADCIM_CAL_ACQ | ADCIM_CAL_BYPASS;
 
+        if (s->v13 && start) {
+            qemu_log_mask(LOG_UNIMP, "artinchip-adcim: v1.3 calibration\n");
+            return;
+        }
         if (value & ADCIM_CAL_UPDATE) {
-            mask |= ADCIM_CAL_VALUE;
+            mask |= s->v13 ? ADCIM_V13_CAL_VALUE : ADCIM_CAL_VALUE;
         }
         s->calcsr = (s->calcsr & ~mask) | (value & mask);
         if (start) {
@@ -116,21 +141,32 @@ static void artinchip_adcim_write(void *opaque, hwaddr offset, uint64_t value,
             }
             ptimer_transaction_commit(s->calibration);
         }
-        break;
+        return;
     }
     case ADCIM_DATA:
-        s->data_select = value & MAKE_64BIT_MASK(16, 5);
+        if (!s->v13) {
+            s->data_select = value & MAKE_64BIT_MASK(16, 5);
+            return;
+        }
         break;
     case ADCIM_GAIN:
-        s->gain = value & 0x7001ffff;
+        if (!s->v13) {
+            s->gain = value & 0x7001ffff;
+            return;
+        }
         break;
     case ADCIM_FIFOSTS:
+        return;
+    case ADCIM_VERSION:
+        if (s->v13) {
+            return;
+        }
         break;
     default:
-        qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
-                      __func__, offset);
         break;
     }
+    qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
+                  __func__, offset);
 }
 
 static const MemoryRegionOps artinchip_adcim_ops = {
@@ -157,7 +193,7 @@ static void artinchip_adcim_reset(Object *obj, ResetType type)
     ptimer_transaction_begin(s->calibration);
     ptimer_stop(s->calibration);
     ptimer_transaction_commit(s->calibration);
-    s->semaphore = 0;
+    s->mcsr = 0;
     s->calcsr = ADCIM_CAL_MID | 0x2f00;
     s->data_select = 0x00100000;
     s->gain = 0x70010000;
@@ -191,7 +227,7 @@ static const VMStateDescription vmstate_artinchip_adcim = {
     .version_id = 1,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
-        VMSTATE_UINT32(semaphore, ArtInChipADCIMState),
+        VMSTATE_UINT32(mcsr, ArtInChipADCIMState),
         VMSTATE_UINT32(calcsr, ArtInChipADCIMState),
         VMSTATE_UINT32(data_select, ArtInChipADCIMState),
         VMSTATE_UINT32(gain, ArtInChipADCIMState),
@@ -202,6 +238,10 @@ static const VMStateDescription vmstate_artinchip_adcim = {
     },
 };
 
+static const Property artinchip_adcim_props[] = {
+    DEFINE_PROP_BOOL("v13", ArtInChipADCIMState, v13, false),
+};
+
 static void artinchip_adcim_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
@@ -209,6 +249,7 @@ static void artinchip_adcim_class_init(ObjectClass *klass, const void *data)
 
     dc->vmsd = &vmstate_artinchip_adcim;
     dc->user_creatable = false;
+    device_class_set_props(dc, artinchip_adcim_props);
     rc->phases.hold = artinchip_adcim_reset;
 }
 

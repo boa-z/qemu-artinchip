@@ -26,6 +26,9 @@ output, polarity control and period-boundary updates. Pulse and FIFO modes
 and the analog voltage regulator are outside the implemented model.
 USB Host0 and Host1 share the ArtInChip EHCI/OHCI wrapper and use the CMU
 gates and the SYSCFG USB PLL. SYSCFG selects the DRD role for port 0.
+ADCIM v1.3 has CMU-controlled APB access and reset, module enable, calibration
+configuration and version registers. Analog calibration and conversion
+are pending.
 
 Building and running the boot ROM
 --------------------------------
@@ -62,12 +65,14 @@ converted NAND backend and ``QEMU_TEST_RISCV64_GCC`` to the cross compiler
 to run both tests.
 The qtests cover clock authorization, DDR APB reset and register access,
 the DFI handshake, NAND iDMA, SD card command response,
-interrupt routing, SDMC reset, watchdog expiry, RT XPWM output timing and
-USB host role, reset and device connection detection.
+interrupt routing, SDMC reset, watchdog expiry, RT XPWM output timing,
+USB host role, reset and device connection detection, and ADCIM access
+gating and reset.
 
 An independent SPL diagnostic loads the vendor SPL into DDR and supplies
 the initial QSPI clock state. In that run, SPL loads the NAND FIT, OpenSBI
 enters U-Boot. U-Boot reads its environment, kernel and device tree from
-SPI NAND and enters the original Linux kernel. Linux reaches the ADCIM
-v1.3 probe at ``0x19250000``. DDR training, secondary-hart release, the E907
-real-time core and boot through to a Linux shell remain outstanding.
+SPI NAND and enters the original Linux kernel. ADCIM v1.3 probes, and Linux
+then faults on the EPWM global register access at ``0x1120f014``.
+DDR training, secondary-hart release, the E907 real-time core and boot
+through to a Linux shell remain outstanding.

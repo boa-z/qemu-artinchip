@@ -1,5 +1,6 @@
 config ARTINCHIP_ADCIM
     bool
+    select PTIMER
 
 config ARTINCHIP_CE
     bool
