@@ -193,6 +193,35 @@ static void test_ddr_dfi(void)
     qtest_quit(qts);
 }
 
+static void test_ddr_zq_pending(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const hwaddr phy = 0x18500000;
+    const uint32_t apb = BIT(25) | BIT(20);
+
+    qtest_writel(qts, CMU + 0xfe8, 0xa1c00214);
+    qtest_writel(qts, CMU + 0x214, apb);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x164), ==, 0);
+
+    qtest_writel(qts, phy + 0x98, 0x80db);
+    qtest_writel(qts, phy + 0x9c, 0x80aa);
+    qtest_writel(qts, phy + 0x94, 0x1ff0fc00);
+    qtest_writew(qts, phy + 0x94, 0xfc01);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x94), ==, 0x1ff0fc01);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x98), ==, 0x80db);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x9c), ==, 0x80aa);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x164), ==, 0);
+    g_assert_cmphex(qtest_readw(qts, phy + 0x166), ==, 0);
+
+    qtest_writel(qts, CMU + 0xfe8, 0xa1c00214);
+    qtest_writel(qts, CMU + 0x214, BIT(20));
+    qtest_writel(qts, CMU + 0xfe8, 0xa1c00214);
+    qtest_writel(qts, CMU + 0x214, apb);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x94), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x164), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_board_registers(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -772,6 +801,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/cmu", test_cmu);
     qtest_add_func("/artinchip-d33x/ddr-apb", test_ddr_apb);
     qtest_add_func("/artinchip-d33x/ddr-dfi", test_ddr_dfi);
+    qtest_add_func("/artinchip-d33x/ddr-zq-pending", test_ddr_zq_pending);
     qtest_add_func("/artinchip-d33x/adcim", test_adcim);
     qtest_add_func("/artinchip-d33x/nand-idma", test_nand_idma);
     qtest_add_func("/artinchip-d33x/board-registers", test_board_registers);

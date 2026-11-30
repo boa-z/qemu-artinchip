@@ -26,6 +26,11 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD33xDDR, ARTINCHIP_D33X_DDR)
 #define DDRC_STAT_NORMAL 1
 #define DDR_PHY_READY 0x15c
 #define DDR_PHY_READY_BIT BIT(0)
+#define DDR_PHY_ZQ_CONTROL 0x094
+#define DDR_PHY_ZQ_START BIT(0)
+#define DDR_PHY_ZQ_REFERENCE0 0x098
+#define DDR_PHY_ZQ_REFERENCE1 0x09c
+#define DDR_PHY_ZQ_STATUS 0x164
 #define DDR_PHY_INIT_PROBE 0x288
 
 struct ArtInChipD33xDDR {
@@ -174,9 +179,9 @@ static bool phy_config_register(hwaddr offset)
     case 0x020:
     case 0x088:
     case 0x08c:
-    case 0x094:
-    case 0x098:
-    case 0x09c:
+    case DDR_PHY_ZQ_CONTROL:
+    case DDR_PHY_ZQ_REFERENCE0:
+    case DDR_PHY_ZQ_REFERENCE1:
     case 0x0a0:
     case 0x0a4:
     case 0x0b8:
@@ -208,6 +213,10 @@ static MemTxResult phy_read(void *opaque, hwaddr offset, uint64_t *value,
         *value = s->normal_mode ? DDR_PHY_READY_BIT : 0;
         return MEMTX_OK;
     }
+    if (!s->phy_reset && (offset & ~3) == DDR_PHY_ZQ_STATUS) {
+        *value = 0;
+        return MEMTX_OK;
+    }
     if (!s->phy_reset && phy_config_register(offset & ~3)) {
         *value = extract32(s->phy_config[offset / 4], (offset & 3) * 8,
                            size * 8);
@@ -226,8 +235,17 @@ static MemTxResult phy_write(void *opaque, hwaddr offset, uint64_t value,
 
     if (!s->phy_reset && phy_config_register(offset & ~3)) {
         uint32_t *reg = &s->phy_config[offset / 4];
+        uint32_t previous = *reg;
 
         *reg = deposit32(*reg, (offset & 3) * 8, size * 8, value);
+        if ((offset & ~3) == DDR_PHY_ZQ_CONTROL &&
+            (*reg & DDR_PHY_ZQ_START) && !(previous & DDR_PHY_ZQ_START)) {
+            qemu_log_mask(LOG_UNIMP,
+                          "d33x-ddr-phy: ZQ calibration pending "
+                          "(control=0x%08x, references=0x%08x/0x%08x)\n",
+                          *reg, s->phy_config[DDR_PHY_ZQ_REFERENCE0 / 4],
+                          s->phy_config[DDR_PHY_ZQ_REFERENCE1 / 4]);
+        }
         return MEMTX_OK;
     }
     qemu_log_mask(LOG_UNIMP, "d33x-ddr-phy: write at 0x%" HWADDR_PRIx "\n",

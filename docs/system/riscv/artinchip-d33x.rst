@@ -14,9 +14,11 @@ The model handles configuration readback and APB resets. It commits
 ``DFIMISC`` on the rising edge of ``SWCTL.sw_done``. With the controller
 and PHY core clocks and resets configured, it models DFI initialization
 as a digital handshake and exposes PHY readiness once the controller enters
-normal mode. Cold boot reaches the PBP2 ZQ calibration status read at
-``0x18500164``. SYSCFG exposes the DDR reference resistor control that PBP2
-programs before ZQ. ZQ calibration and data-lane training are pending.
+normal mode. SYSCFG exposes the DDR reference resistor control that PBP2
+programs before ZQ. The PHY accepts the start request and exposes the
+pending status at ``0x18500164``. The original PBP2 waits for the completion
+bit there. Automatic calibration results and data-lane training remain
+unimplemented.
 
 The SoC shares the ArtInChip SDMC and watchdog models. SDMC0 through SDMC2
 expose the ``sdmc0`` through ``sdmc2`` card buses. The CMU provides their
@@ -97,12 +99,14 @@ Validation status
 -----------------
 
 The functional tests cover vendor PBP2 bringing the DDR controller into
-normal mode and rejection of an invalid NAND page table. Set
+normal mode and starting ZQ with the Demo132 reference values. They also
+cover rejection of an invalid NAND page table. Set
 ``QEMU_TEST_D33X_NAND`` to the
 converted NAND backend and ``QEMU_TEST_RISCV64_GCC`` to the cross compiler
 to run both tests.
 The qtests cover clock authorization, DDR APB reset and register access,
-the DFI handshake, NAND iDMA, SD card command response,
+the DFI handshake, ZQ request readback and pending status, NAND iDMA,
+SD card command response,
 interrupt routing, SDMC reset, watchdog expiry, RT XPWM and EPWM output
 timing, USB host role, reset and device connection detection, and ADCIM
 access gating and reset. The DMA tests copy data from SRAM to DDR on

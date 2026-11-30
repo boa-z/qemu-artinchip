@@ -55,12 +55,19 @@ class ArtInChipD33x(QemuSystemTest):
         self.skipTestIfNoHMP()
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            status = self.vm.cmd('human-monitor-command',
-                                 command_line='xp /1wx 0x18400004')
-            if status.strip().endswith(': 0x00000001'):
-                return
+            control = self.vm.cmd('human-monitor-command',
+                                  command_line='xp /1wx 0x18500094')
+            if control.strip().endswith(': 0x1ff0fc01'):
+                break
             time.sleep(0.05)
-        self.fail('PBP2 did not bring the DDR controller into normal mode')
+        else:
+            self.fail('PBP2 did not start ZQ calibration')
+        for address, expected in ((0x18400004, 1), (0x18500098, 0x80db),
+                                  (0x1850009c, 0x80aa), (0x18500164, 0)):
+            value = self.vm.cmd('human-monitor-command',
+                                command_line=f'xp /1wx {address:#x}')
+            self.assertTrue(value.strip().endswith(f': {expected:#010x}'),
+                            value)
 
     def test_invalid_nand_table(self):
         image = self.scratch_file('bad-nand.raw')
