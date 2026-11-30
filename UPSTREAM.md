@@ -66,5 +66,5 @@ contribution.
   reset ran the functional ROM again and the written file was still present.
 
 The tests ran under emulation. See `docs/system/riscv/artinchip-d213.rst`
-and `docs/system/riscv/artinchip-demo88.rst` for media preparation and board
+and `docs/system/riscv/artinchip-d13x.rst` for media preparation and board
 limitations.

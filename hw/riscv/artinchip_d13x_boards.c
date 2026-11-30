@@ -21,7 +21,7 @@ OBJECT_DECLARE_TYPE(ArtInChipDemo88State, ArtInChipDemo88Class,
 #define DEMO88_TOUCH_RESET 10
 #define DEMO88_TOUCH_IRQ 11
 #define DEMO88_NAND_ROM "artinchip-demo88-rom.bin"
-#define DEMO88_NOR_ROM "artinchip-demo88-nor-rom.bin"
+#define D133CBV_NOR_ROM "artinchip-d133cbv-nor-rom.bin"
 
 typedef struct ArtInChipDemo88BootConfig {
     const char *machine_desc;
@@ -37,11 +37,11 @@ static const ArtInChipDemo88BootConfig demo88_nand_boot = {
     .rom = DEMO88_NAND_ROM,
 };
 
-static const ArtInChipDemo88BootConfig demo88_nor_boot = {
-    .machine_desc = "ArtInChip D13x Demo88 NOR (experimental)",
+static const ArtInChipDemo88BootConfig d133cbv_nor_boot = {
+    .machine_desc = "ArtInChip D133CBV-QFN88-V1-0 NOR (experimental)",
     .property = "boot-nor",
     .property_desc = "Boot from SPI NOR on QSPI0 CS0",
-    .rom = DEMO88_NOR_ROM,
+    .rom = D133CBV_NOR_ROM,
 };
 
 struct ArtInChipDemo88Class {
@@ -178,10 +178,10 @@ static const TypeInfo artinchip_demo88_types[] = {
         .class_data = &demo88_nand_boot,
     },
     {
-        .name = MACHINE_TYPE_NAME("artinchip-demo88-nor"),
+        .name = MACHINE_TYPE_NAME("artinchip-d133cbv-nor"),
         .parent = TYPE_ARTINCHIP_DEMO88_MACHINE,
         .class_init = artinchip_demo88_flash_class_init,
-        .class_data = &demo88_nor_boot,
+        .class_data = &d133cbv_nor_boot,
     },
 };
 

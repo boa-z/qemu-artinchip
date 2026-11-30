@@ -105,7 +105,7 @@ static void test_uart_dma(void)
     const uint32_t source = PSRAM_BASE + 0x200;
     const uint32_t destination = PSRAM_BASE + 0x300;
     const uint32_t payload = 0x11223344;
-    QTestState *qts = qtest_init("-M artinchip-demo88-nor");
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
 
     qtest_writel(qts, CMU_DMA, 0x3000);
     qtest_writel(qts, DMA_INT_ENABLE, BIT(2));
@@ -206,7 +206,7 @@ static void test_nand_route(void)
 
 static void test_usb_ehci_pending_irq(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-demo88-nor "
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor "
                                  "-drive if=none,id=usb,format=raw,file=null-co:// "
                                  "-device usb-storage,bus=usb-bus.0,port=1,drive=usb");
 
@@ -405,7 +405,7 @@ static void test_ve_png_clip(void)
         2, 1, 2, 3, 4,
         2, 2, 3, 4, 5,
     };
-    QTestState *qts = qtest_init("-M artinchip-demo88-nor");
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
 
     qtest_memwrite(qts, PSRAM_BASE, deflate, sizeof(deflate));
     qtest_memset(qts, output - 4, 0x5a, 28);
@@ -606,7 +606,7 @@ static void test_ve_jpeg_encode(void)
 #ifdef CONFIG_ARTINCHIP_VE_JPEG
     uint8_t actual[sizeof(scan)];
 #endif
-    QTestState *qts = qtest_init("-M artinchip-demo88-nor");
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
 
     qtest_memset(qts, PSRAM_BASE, 128, 16 * 8);
     qtest_memset(qts, output, 0x5a, sizeof(scan) + 1);
@@ -705,7 +705,7 @@ static void test_warm_reset_flags(void)
 
 static void test_gpai_single_sample(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-demo88-nor");
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
 
     g_assert_cmphex(qtest_readl(qts, GPAI_BASE + 0xffc), ==, 0);
     qtest_writel(qts, CMU_GPAI, 0x3000);
