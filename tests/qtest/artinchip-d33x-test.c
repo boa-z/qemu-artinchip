@@ -1519,6 +1519,15 @@ static void test_artvg(void)
         0x00480004, CMU,
         0x00d00005, 0,
     };
+    const uint32_t mask_a8[] = {
+        0x00100020, 1, 0x00020002, 12, BIT(8), input, 0, 0, 0,
+        0x00500008, lut, 8,
+        0x00d00005, 0,
+    };
+    const uint32_t mask_invalid[] = {
+        0x00500004, CMU,
+        0x00d00005, 0,
+    };
 
     qtest_memset(qts, output, 0x5a, 32);
     qtest_writel(qts, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
@@ -1618,6 +1627,20 @@ static void test_artvg(void)
     artvg_submit(qts, projective_invalid, ARRAY_SIZE(projective_invalid), 0);
     artvg_complete(qts, 2);
     g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xff000004);
+
+    qtest_writel(qts, input, 0x80123456);
+    qtest_writel(qts, lut, 0x0000ff80);
+    qtest_writel(qts, lut + 8, 0x00008000);
+    artvg_submit(qts, mask_a8, ARRAY_SIZE(mask_a8), 0);
+    artvg_complete(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0x40123456);
+    g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff000002);
+    g_assert_cmphex(qtest_readl(qts, output + 20), ==, 0x00000004);
+    g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0x80000005);
+
+    artvg_submit(qts, mask_invalid, ARRAY_SIZE(mask_invalid), 0);
+    artvg_complete(qts, 2);
+    g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0x80000005);
     qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(22));
     g_assert_cmphex(qtest_readl(qts, ARTVG + 0xffc), ==, 0);
     qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(24));
