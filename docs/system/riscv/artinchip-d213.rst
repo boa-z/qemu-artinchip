@@ -690,6 +690,9 @@ the software test coverage. Every row is pending physical board comparison.
      - Luban device tree and Luban-Lite core header. SiFive-compatible
        priority, enable, threshold and claim/complete registers. M context
        first, S context second. UART, GPIO and watchdog routing tested.
+       The board enables level-sensitive gateway behavior. An asserted
+       source can be claimed again after completion, as exercised by
+       the SDMC test.
        159 external IDs follow the Linux tree. Vendor permission and
        extended source registers used in SDK initialization remain absent.
    * - CLINT at ``0x24000000``
@@ -835,6 +838,10 @@ the software test coverage. Every row is pending physical board comparison.
        CMU clocks and resets. QTest verifies card enumeration, PIO writes,
        chained DMA reads, persisted block data, descriptor ownership,
        interrupt delivery, reset and command timeout without a card.
+       Controller soft reset preserves configuration registers, including
+       the interrupt mask and card clock. The host information register
+       advertises the modeled 32-bit FIFO accesses. The stock Luban Linux
+       driver enumerates a card on SDMC1, mounts FAT and reads and writes files.
        DMA runs synchronously on command issue. Clock tuning, transfer
        timing and resuming DMA after a descriptor error remain open. The
        stock Luban-Lite image mounts and reads FAT on SDMC1 after NAND boot.

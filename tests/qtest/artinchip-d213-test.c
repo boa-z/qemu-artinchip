@@ -64,7 +64,9 @@
 #define SDMC_RESP      0x010
 #define SDMC_CONTROL   0x030
 #define SDMC_CLOCK     0x034
+#define SDMC_MASK      0x03c
 #define SDMC_RAW       0x044
+#define SDMC_HOST_INFO 0x050
 #define SDMC_FIFO      0x200
 #define DMA_BASE       0x10000000
 #define DMA_INT_ENABLE (DMA_BASE + 0x000)
@@ -1901,10 +1903,22 @@ static void test_sdmc(void)
     g_assert_cmphex(qtest_readl(qts, SDMC0_BASE + SDMC_RAW), ==, 0);
 
     qtest_writel(qts, CMU_SDMC1, 0x3100);
-    qtest_writel(qts, SDMC1_BASE + SDMC_CONTROL, 7);
-    g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + SDMC_CONTROL), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + SDMC_HOST_INFO), ==, BIT(7));
+    qtest_writel(qts, PLIC_BASE + SDMC1_IRQ * 4, 1);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE + (SDMC1_IRQ / 32) * 4,
+                BIT(SDMC1_IRQ % 32));
     qtest_writel(qts, SDMC1_BASE + SDMC_CLOCK, 1);
-    sdmc_send(qts, 0, 0);
+    qtest_writel(qts, SDMC1_BASE + SDMC_MASK, BIT(2));
+    qtest_writel(qts, SDMC1_BASE + SDMC_CONTROL, BIT(4) | 7);
+    g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + SDMC_CONTROL), ==, BIT(4));
+    g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + SDMC_CLOCK), ==, 1);
+    qtest_writel(qts, SDMC1_BASE + SDMC_CMD, BIT(31));
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, SDMC1_IRQ);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_CLAIM, SDMC1_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, SDMC1_IRQ);
+    qtest_writel(qts, SDMC1_BASE + SDMC_RAW, BIT(2));
+    qtest_writel(qts, PLIC_BASE + PLIC_M_CLAIM, SDMC1_IRQ);
+    qtest_writel(qts, SDMC1_BASE + SDMC_MASK, 0);
     g_assert_cmphex(sdmc_send(qts, 0x48, 0x1aa), ==, 0x1aa);
     sdmc_send(qts, 0x40 | 55, 0);
     g_assert_cmphex(sdmc_send(qts, 0x40 | 41, 0x00ff8000) >> 31, ==, 1);
@@ -1924,9 +1938,6 @@ static void test_sdmc(void)
     }
     g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + SDMC_RAW), ==, 0xc);
 
-    qtest_writel(qts, PLIC_BASE + SDMC1_IRQ * 4, 1);
-    qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE + (SDMC1_IRQ / 32) * 4,
-                1u << (SDMC1_IRQ % 32));
     qtest_writel(qts, SDMC1_BASE + SDMC_CONTROL, 0x02000010);
     qtest_writel(qts, SDMC1_BASE + 0x080, 0x82);
     qtest_writel(qts, SDMC1_BASE + 0x088, desc);
