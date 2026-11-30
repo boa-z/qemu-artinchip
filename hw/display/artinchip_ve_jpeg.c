@@ -44,6 +44,8 @@ typedef struct VEJPEGDecode {
     uint32_t rgb_control;
     unsigned rgb_format;
     unsigned pixel_bytes;
+    unsigned clip_x;
+    unsigned clip_y;
 } VEJPEGDecode;
 
 typedef struct VEJPEGEncode {
@@ -188,7 +190,8 @@ static size_t jpeg_write_header(const ArtInChipVEJPEG *s, VEJPEGDecode *job,
 
 static bool jpeg_rgb_layout(VEJPEGDecode *job, hwaddr address, unsigned stride,
                             unsigned width, unsigned height,
-                            unsigned scaled_width, unsigned scaled_height)
+                            unsigned scaled_width, unsigned scaled_height,
+                            const uint32_t *regs)
 {
     static const unsigned formats[] = { 0, 1, 2, 3, 8, 9, 14, 15 };
     VEJPEGPlane *plane = &job->plane[0];
@@ -204,6 +207,22 @@ static bool jpeg_rgb_layout(VEJPEGDecode *job, hwaddr address, unsigned stride,
     job->pixel_bytes = artinchip_rgb_bytes(job->rgb_format);
     x_offset = (swap ? vert : horiz) * job->pixel_bytes;
     y_offset = swap ? horiz : vert;
+    if (regs[JPG_CLIP / 4]) {
+        uint32_t source = regs[JPG_CLIP_SOURCE / 4];
+        uint32_t size = regs[JPG_CLIP_SIZE / 4];
+        uint32_t dest = regs[JPG_CLIP_DEST / 4];
+
+        job->clip_x = source >> 16;
+        job->clip_y = source & 0xffff;
+        width = size >> 16;
+        height = size & 0xffff;
+        x_offset = dest >> 16;
+        y_offset = dest & 0xffff;
+        if (!width || !height || job->clip_x + width > job->width ||
+            job->clip_y + height > job->height) {
+            return false;
+        }
+    }
     row_bytes = width * job->pixel_bytes;
     plane->width = width;
     plane->height = height;
@@ -227,11 +246,14 @@ static bool jpeg_job_layout(const ArtInChipVEJPEG *s, VEJPEGDecode *job)
     unsigned scaled_width, scaled_height;
     uint32_t fmt, size, scale = regs[JPG_SCALE / 4];
     uint32_t transform = regs[JPG_ROTATE / 4];
+    uint32_t clip = regs[JPG_CLIP / 4];
     bool rgb = job->rgb_control & BIT(0);
     bool swap;
 
     if (frame >= VE_PIC_WORDS / 5 || regs[JPG_START_POS / 4] ||
-        (regs[JPG_CONTROL / 4] & (BIT(3) | BIT(4))) || regs[JPG_CLIP / 4]) {
+        (regs[JPG_CONTROL / 4] & (BIT(3) | BIT(4))) ||
+        (clip && (clip != 2 || !rgb || (transform & BIT(4)) ||
+                  (scale & BIT(4))))) {
         return false;
     }
     fmt = s->pic[5 * frame];
@@ -255,7 +277,7 @@ static bool jpeg_job_layout(const ArtInChipVEJPEG *s, VEJPEGDecode *job)
     job->interleaved = fmt & BIT(16);
     if (!job->width || !job->height || job->width > JPEG_MAX_DIM ||
         job->height > JPEG_MAX_DIM || mode >= ARRAY_SIZE(xs) ||
-        stride < out_width ||
+        (!clip && stride < out_width) ||
         (rgb ? (mode != 4 || (job->components != 1 && job->components != 3)) :
                (job->components != (mode == 4 ? 1 : 3) ||
                 (job->interleaved && mode > 1)))) {
@@ -303,7 +325,7 @@ static bool jpeg_job_layout(const ArtInChipVEJPEG *s, VEJPEGDecode *job)
     if (rgb) {
         return jpeg_rgb_layout(job, s->pic[5 * frame + 2], stride,
                                out_width, out_height, scaled_width,
-                               scaled_height);
+                               scaled_height, regs);
     }
     for (unsigned comp = 0; comp < job->components; comp++) {
         VEJPEGPlane *plane = &job->plane[comp];
@@ -417,8 +439,10 @@ static bool jpeg_decode_rgb(VEJPEGDecode *job)
     for (unsigned row = 0; row < plane->height; row++) {
         hwaddr dest = plane->address + row * plane->stride;
 
-        if (!transformed && !jpeg_read_scanlines(jpeg, &scanline, 1)) {
-            return false;
+        while (!transformed && jpeg->output_scanline <= job->clip_y + row) {
+            if (!jpeg_read_scanlines(jpeg, &scanline, 1)) {
+                return false;
+            }
         }
         for (unsigned col = 0; col < plane->width; col++) {
             uint32_t pixel = alpha;
@@ -426,7 +450,7 @@ static bool jpeg_decode_rgb(VEJPEGDecode *job)
             for (unsigned channel = 0; channel < 3; channel++) {
                 unsigned sample = transformed ?
                     jpeg_sample(job, plane, col, row, 3, channel) :
-                    samples[col * 3 + channel];
+                    samples[(job->clip_x + col) * 3 + channel];
 
                 pixel |= sample << (16 - channel * 8);
             }
@@ -436,6 +460,11 @@ static bool jpeg_decode_rgb(VEJPEGDecode *job)
         }
         if (dma_memory_write(&address_space_memory, dest, output, row_bytes,
                              attrs) != MEMTX_OK) {
+            return false;
+        }
+    }
+    while (jpeg->output_scanline < jpeg->output_height) {
+        if (!jpeg_read_scanlines(jpeg, &scanline, 1)) {
             return false;
         }
     }

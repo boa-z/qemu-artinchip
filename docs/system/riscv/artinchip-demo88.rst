@@ -404,7 +404,11 @@ Support status
        The Luban-Lite ``pic_test`` command scaled a 384 by 256 color test
        image by one half, rotated it clockwise and rendered the 128 by 192
        result through GE and DE.
-       Clipping, v3.0 JPEG encode and AVC remain unimplemented.
+       Packed RGB clipping supports an input rectangle and an independent
+       framebuffer offset. The Luban-Lite ``pic_crop_test`` command renders
+       the clipped pixels directly into the UI framebuffer. Combining
+       clipping with scaling, rotation or mirroring remains unimplemented,
+       as do v3.0 JPEG encode and AVC.
    * - GT911 touchscreen
      - One absolute contact on I2C2 with reset and IRQ via GPIOA.
        QMP input opens the dashboard in the stock LVGL hub.

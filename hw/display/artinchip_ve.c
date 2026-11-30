@@ -547,7 +547,7 @@ static void ve_jpeg_write(ArtInChipVEState *s, hwaddr reg, uint32_t value)
         ve_update_irq(s);
         break;
     case JPG_START_POS ... JPG_SCALE:
-    case JPG_CLIP ... JPG_UV:
+    case JPG_CLIP ... JPG_CLIP_DEST:
     case JPG_FRAME:
     case JPG_HUFF_INFO:
     case JPG_HUFF_ADDR:
@@ -599,6 +599,9 @@ static hwaddr ve_v30_offset(hwaddr offset)
         [0x034 / 4] = VE_JPEG_BASE + JPG_HUFF_ADDR,
         [0x038 / 4] = VE_JPEG_BASE + JPG_HUFF_VALUE,
         [0x03c / 4] = VE_JPEG_BASE + JPG_CLIP,
+        [0x040 / 4] = VE_JPEG_BASE + JPG_CLIP_SOURCE,
+        [0x044 / 4] = VE_JPEG_BASE + JPG_CLIP_SIZE,
+        [0x048 / 4] = VE_JPEG_BASE + JPG_CLIP_DEST,
         [0x04c / 4] = VE_JPEG_BASE + JPG_ROTATE,
         [0x050 / 4] = VE_JPEG_BASE + JPG_SCALE,
         [0x05c / 4] = VE_JPEG_BASE + JPG_RESTART,
