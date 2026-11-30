@@ -25,6 +25,7 @@
 #define VE_AVC_ENABLE       0x010
 #define VE_JPEG_ENABLE      0x014
 #define VE_PNG_ENABLE       0x018
+#define VE_VERSION          0x0fc
 #define VE_TOP_WORDS        (VE_PNG_ENABLE / 4 + 1)
 #define VE_PNG_BASE         0xc00
 #define VE_V30_PNG_BASE     0x100
@@ -90,6 +91,7 @@ struct ArtInChipVEState {
     ArtInChipVEAVC avc;
     ArtInChipVEJPEG jpeg;
     uint32_t jpeg_rgb;
+    uint32_t version;
     bool pending;
     bool jpeg_pending;
     bool v30;
@@ -453,10 +455,13 @@ static void ve_avc_reset(ArtInChipVEState *s)
 static void ve_finish(void *opaque)
 {
     ArtInChipVEState *s = opaque;
+    unsigned status = ve_decode(s);
 
-    s->png[PNG_STATUS / 4] |= ve_decode(s);
+    s->png[PNG_STATUS / 4] |= status;
     s->png[PNG_IN_VALID / 4] &= ~PNG_VALID;
     s->pending = false;
+    trace_artinchip_ve_png_finish(status, s->png[PNG_OUT_ADDR / 4],
+                                 s->png[PNG_OUT_COUNT / 4]);
     ve_update_irq(s);
 }
 
@@ -687,6 +692,9 @@ static uint64_t ve_read(void *opaque, hwaddr offset, unsigned size)
 
     if (!clock_is_enabled(s->clock)) {
         return 0;
+    }
+    if (offset == VE_VERSION) {
+        return s->version;
     }
     if (s->v30) {
         hwaddr canonical;
@@ -1025,6 +1033,7 @@ static const VMStateDescription ve_vmstate = {
 
 static const Property ve_properties[] = {
     DEFINE_PROP_BOOL("v30", ArtInChipVEState, v30, false),
+    DEFINE_PROP_UINT32("version", ArtInChipVEState, version, 0),
 };
 
 static void ve_class_init(ObjectClass *klass, const void *data)

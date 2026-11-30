@@ -8,6 +8,7 @@
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/split-irq.h"
+#include "hw/display/artinchip_ve.h"
 #include "hw/dma/artinchip_dma.h"
 #include "hw/gpio/artinchip_gpio.h"
 #include "hw/i2c/artinchip_i2c.h"
@@ -73,6 +74,8 @@
 #define D33X_GPAI_BASE 0x19251000
 #define D33X_GPAI_IRQ 148
 #define D33X_CODEC_BASE 0x18610000
+#define D33X_VE_BASE 0x18c00000
+#define D33X_VE_IRQ 138
 #define D33X_I2C_BASE 0x19220000
 #define D33X_I2C_IRQ 140
 #define D33X_RT_I2C_BASE 0x08720000
@@ -172,6 +175,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *adcim = qdev_new(TYPE_ARTINCHIP_ADCIM);
     DeviceState *gpai = qdev_new(TYPE_ARTINCHIP_GPAI);
     DeviceState *codec = qdev_new(TYPE_ARTINCHIP_CODEC);
+    DeviceState *ve = qdev_new(TYPE_ARTINCHIP_VE);
     DeviceState *rtc = qdev_new(TYPE_ARTINCHIP_RTC);
     DeviceState *gtc = qdev_new(TYPE_ARTINCHIP_GTC);
     DeviceState *wri = qdev_new(TYPE_ARTINCHIP_WRI);
@@ -257,6 +261,17 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                                qdev_get_gpio_in_named(codec, "reset", 0));
     sysbus_realize_and_unref(SYS_BUS_DEVICE(codec), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(codec), 0, D33X_CODEC_BASE);
+
+    object_property_add_child(OBJECT(soc), "ve", OBJECT(ve));
+    qdev_prop_set_bit(ve, "v30", true);
+    qdev_prop_set_uint32(ve, "version", 0x501);
+    qdev_connect_clock_in(ve, "clock", qdev_get_clock_out(cmu, "ve"));
+    qdev_connect_gpio_out_named(cmu, "ve-reset", 0,
+                               qdev_get_gpio_in_named(ve, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(ve), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(ve), 0, D33X_VE_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(ve), 0,
+                       qdev_get_gpio_in(plic, D33X_VE_IRQ));
 
     object_property_add_child(OBJECT(soc), "epwm", OBJECT(epwm));
     qdev_connect_clock_in(epwm, "clock", qdev_get_clock_out(cmu, "pwmcs"));
