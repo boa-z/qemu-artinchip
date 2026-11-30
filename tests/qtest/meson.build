@@ -328,6 +328,8 @@ qtests_riscv64 = ['riscv-csr-test'] + \
    config_all_devices.has_key('CONFIG_SSI_W25N01GV') ? ['w25n01gv-test'] : []) + \
   (config_all_devices.has_key('CONFIG_ARTINCHIP_D213') ?
    ['artinchip-d213-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_ARTINCHIP_D33X_DEMO132') ?
+   ['artinchip-d33x-test'] : []) + \
   (unpack_edk2_blobs ? ['bios-tables-test'] : []) + \
   (config_all_devices.has_key('CONFIG_IOMMU_TESTDEV') and
    config_all_devices.has_key('CONFIG_RISCV_IOMMU') ?

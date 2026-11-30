@@ -1,0 +1,121 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "qemu/bitops.h"
+#include "hw/block/w25n01gv.h"
+#include "libqtest.h"
+
+#define MACHINE "-M artinchip-d33x-demo132-nand -bios none"
+#define CMU 0x18020000
+#define PRCM 0x08020000
+#define QSPI 0x10400000
+#define SRAM 0x30040000
+#define PLIC_PENDING_80 0x20001008
+#define GPIO 0x10700000
+#define RT_GPIO 0x01700000
+#define SYSCFG 0x18000000
+#define RTC 0x09030000
+#define WRI 0x0900f000
+
+static void test_cmu(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    g_assert_cmphex(qtest_readl(qts, CMU + 0xffc), ==, 0x301);
+    g_assert_cmphex(qtest_readl(qts, PRCM + 0xffc), ==, 0x201);
+    qtest_writel(qts, CMU + 0x210, BIT(24));
+    g_assert_cmphex(qtest_readl(qts, CMU + 0x210), ==, 0);
+    qtest_writel(qts, CMU + 0xfe8, 0xa1c00210);
+    g_assert_cmphex(qtest_readl(qts, CMU + 0xfe8), ==, BIT(16) | 0x210);
+    g_assert_cmphex(qtest_readl(qts, PRCM + 0xfe8), ==, 0);
+    qtest_writel(qts, CMU + 0x210, BIT(24));
+    g_assert_cmphex(qtest_readl(qts, CMU + 0x210), ==, BIT(24));
+    g_assert_cmphex(qtest_readl(qts, CMU + 0xfe8), ==, 0x210);
+    qtest_writel(qts, CMU + 0xfe8, 0xa1c00214);
+    qtest_writel(qts, CMU + 0x800, BIT(20));
+    qtest_writel(qts, CMU + 0x214, BIT(24));
+    g_assert_cmphex(qtest_readl(qts, CMU + 0x214), ==, 0);
+    qtest_writel(qts, CMU + 0xf0c, BIT(2) | BIT(4));
+    g_assert_cmphex(qtest_readl(qts, CMU + 0xf0c), ==, BIT(2));
+    qtest_writel(qts, CMU + 0xf00, BIT(16));
+    g_assert_cmphex(qtest_readl(qts, CMU + 0xf0c), ==, BIT(2) | BIT(4));
+    qtest_writel(qts, CMU + 0xf00, 0);
+    g_assert_cmphex(qtest_readl(qts, CMU + 0xf0c), ==, BIT(2));
+    qtest_quit(qts);
+}
+
+static void test_nand_idma(void)
+{
+    g_autofree char *path = NULL;
+    int fd = g_file_open_tmp("qemu-d33x-nand-XXXXXX", &path, NULL);
+    QTestState *qts;
+    const uint32_t interrupts = BIT(12) | BIT(22) | BIT(23);
+    const uint8_t command[] = { 0x9f, 0 };
+    const uint8_t jedec[] = { 0xef, 0xaa, 0x21 };
+    uint8_t response[sizeof(jedec)];
+
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(ftruncate(fd, 65536 * W25N01GV_PAGE_BYTES), ==, 0);
+    close(fd);
+    qts = qtest_initf(MACHINE " -drive if=none,format=raw,id=nand,file=%s "
+                      "-device w25n01gv,bus=qspi0,drive=nand", path);
+    qtest_writel(qts, QSPI + 0x04, 0x9b);
+    g_assert_cmphex(qtest_readl(qts, QSPI + 0x04), ==, 0);
+    qtest_writel(qts, CMU + 0xf80, 0x00052700);
+    qtest_writel(qts, CMU + 0x460, 0x01230007);
+    qtest_memwrite(qts, SRAM, command, sizeof(command));
+    qtest_writel(qts, QSPI + 0x04, 0x9b);
+    qtest_writel(qts, QSPI + 0x10, interrupts);
+    qtest_writel(qts, QSPI + 0x8c, sizeof(command));
+    qtest_writel(qts, QSPI + 0x90, sizeof(jedec));
+    qtest_writel(qts, QSPI + 0x94, SRAM);
+    qtest_writel(qts, QSPI + 0x98, SRAM + 0x100);
+    qtest_writel(qts, QSPI + 0x30, sizeof(command) + sizeof(jedec));
+    qtest_writel(qts, QSPI + 0x34, sizeof(command));
+    qtest_writel(qts, QSPI + 0x08, 0x80000104);
+    qtest_memread(qts, SRAM + 0x100, response, sizeof(response));
+    g_assert_cmpmem(response, sizeof(response), jedec, sizeof(jedec));
+    g_assert_cmphex(qtest_readl(qts, QSPI + 0x14) & interrupts, ==, interrupts);
+    g_assert_cmphex(qtest_readl(qts, PLIC_PENDING_80) & BIT(16), ==, BIT(16));
+    qtest_writel(qts, QSPI + 0x14, interrupts);
+    qtest_writel(qts, CMU + 0x460, 0);
+    qtest_writel(qts, CMU + 0x460, 0x01230007);
+    g_assert_cmphex(qtest_readl(qts, QSPI + 0x04), ==, 0x80);
+    qtest_quit(qts);
+    unlink(path);
+}
+
+static void test_board_registers(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, GPIO + 0x780, 0x33b);
+    g_assert_cmphex(qtest_readl(qts, GPIO + 0x780), ==, 0x33b);
+    qtest_writel(qts, RT_GPIO + 0x90, 0x10321);
+    g_assert_cmphex(qtest_readl(qts, RT_GPIO) & BIT(4), ==, BIT(4));
+    g_assert_cmphex(qtest_readl(qts, RTC + 0x50), ==, 0x43);
+    qtest_writel(qts, PRCM + 0x908, 0);
+    g_assert_cmphex(qtest_readl(qts, RTC + 0x50), ==, 0);
+
+    qtest_writel(qts, CMU + 0x800, 0);
+    qtest_writel(qts, SYSCFG + 0x400, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, SYSCFG + 0x400), ==, 0);
+    qtest_writel(qts, CMU + 0x800, BIT(20));
+    qtest_writel(qts, SYSCFG + 0x400, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, SYSCFG + 0x400), ==, 0x1f010000);
+    g_assert_cmphex(qtest_readl(qts, WRI + 0xffc), ==, 0x201);
+    g_assert_cmphex(qtest_readl(qts, WRI + 0x10c), ==, 0);
+    qtest_writel(qts, WRI + 0x10c, 128);
+    g_assert_cmphex(qtest_readl(qts, WRI + 0x10c), ==, 128);
+    g_assert_cmphex(qtest_readl(qts, WRI + 0x108), ==, 0);
+    qtest_quit(qts);
+}
+
+int main(int argc, char **argv)
+{
+    g_test_init(&argc, &argv, NULL);
+    qtest_add_func("/artinchip-d33x/cmu", test_cmu);
+    qtest_add_func("/artinchip-d33x/nand-idma", test_nand_idma);
+    qtest_add_func("/artinchip-d33x/board-registers", test_board_registers);
+    return g_test_run();
+}
