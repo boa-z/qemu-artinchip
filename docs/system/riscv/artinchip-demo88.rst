@@ -325,6 +325,17 @@ sectors through SCSI before reporting ``Open bootcfg.txt failed``.
 This exercises USB Mass Storage reads in the bootloader. The stock NOR
 RT-Thread configuration disables its runtime USB host driver.
 
+USB0 role selection
+~~~~~~~~~~~~~~~~~~~
+
+SYSCFG ``USB0_CFG`` bit 0 selects device mode at reset. The SPL clears
+the bit before enabling its USB host driver. Device mode uses the shared
+ArtInChip UDC at ``0x10200000``, with CLIC source 34 and separate UDC and
+PHY clocks. The `D13x USB register manual
+<https://aicdoc.artinchip.com/topics/ic/usb-device/usbdev-register-d13x.html>`__
+describes the register layout. QTest checks clock gating, UDC reset and
+role switching. Device-mode transfers on Demo88 remain to be validated.
+
 Support status
 --------------
 
@@ -371,12 +382,12 @@ Support status
        SDK FIT. The shell, FAT remap and persistence across QEMU processes
        are tested. The first-good-block lookup covers marked bad blocks
        and relocated SPL pages. The vendor ROM and PBP are not modeled.
-   * - USB host
+   * - USB0
      - EHCI/OHCI host 0 at ``0x10210000``, wired to CLIC sources 35 and 36.
        The NAND and NOR SPLs both read a USB Mass Storage disk. Clock,
        reset, OHCI interrupt routing and delivery of a pending EHCI port
-       change interrupt are tested. Host 1 and USB device mode are not
-       modeled.
+       change interrupt are tested. Device mode uses the shared UDC.
+       Host 1 is unimplemented.
    * - Display and Graphics Engines, LVDS
      - Shared DE and GE register paths and functional LVDS output. The
        reference RT-Thread firmware initializes the framebuffer and GE

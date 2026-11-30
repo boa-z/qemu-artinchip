@@ -8,6 +8,7 @@
 #define CMU_GTC 0x1802090c
 #define CMU_SYSCFG 0x18020800
 #define SYSCFG_USB_REXT 0x18000048
+#define SYSCFG_USB0_CFG 0x1800040c
 #define SRAM_LAST_WORD 0x3013fffc
 #define WRI_FLAGS 0x1900f000
 #define WDT_CONTROL 0x19000000
@@ -27,8 +28,11 @@
 #define CLIC_QSPI0_IP (0x20801000 + 44 * 4)
 #define CLIC_USB_EHCI_IP (0x20801000 + 35 * 4)
 #define CLIC_USB_OHCI_IP (0x20801000 + 36 * 4)
+#define CMU_USBD 0x1802041c
 #define CMU_USBH0 0x18020420
 #define CMU_USB_PHY0 0x18020430
+#define UDC_AHB 0x10200000
+#define UDC_IMR 0x10200014
 #define USB_HOST0_BASE 0x10210000
 #define EHCI_USBSTS (USB_HOST0_BASE + 0x14)
 #define EHCI_USBINTR (USB_HOST0_BASE + 0x18)
@@ -206,6 +210,8 @@ static void test_usb_ehci_pending_irq(void)
                                  "-drive if=none,id=usb,format=raw,file=null-co:// "
                                  "-device usb-storage,bus=usb-bus.0,port=1,drive=usb");
 
+    qtest_writel(qts, CMU_SYSCFG, 0x3000);
+    qtest_writel(qts, SYSCFG_USB0_CFG, 0);
     qtest_writel(qts, CMU_USBH0, 0x3000);
     qtest_writel(qts, CMU_USB_PHY0, 0x2100);
     qtest_writel(qts, EHCI_CONFIGFLAG, 1);
@@ -230,8 +236,21 @@ static void test_usb_host(void)
     QTestState *qts = qtest_init("-M artinchip-demo88-nand");
 
     g_assert_cmphex(qtest_readb(qts, USB_HOST0_BASE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, UDC_AHB), ==, 0);
     qtest_writel(qts, CMU_USBH0, 0x3000);
     qtest_writel(qts, CMU_USB_PHY0, 0x2100);
+    g_assert_cmphex(qtest_readb(qts, USB_HOST0_BASE), ==, 0);
+    qtest_writel(qts, CMU_USBD, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, UDC_AHB), ==, BIT(2));
+    qtest_writel(qts, UDC_IMR, BIT(12));
+    g_assert_cmphex(qtest_readl(qts, UDC_IMR), ==, BIT(12));
+    qtest_writel(qts, CMU_USBD, 0x1000);
+    g_assert_cmphex(qtest_readl(qts, UDC_AHB), ==, 0);
+    qtest_writel(qts, CMU_USBD, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, UDC_IMR), ==, 0);
+    qtest_writel(qts, CMU_SYSCFG, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, SYSCFG_USB0_CFG), ==, 1);
+    qtest_writel(qts, SYSCFG_USB0_CFG, 0);
     g_assert_cmphex(qtest_readb(qts, USB_HOST0_BASE), ==, 0x10);
     g_assert_cmphex(qtest_readl(qts, OHCI_BASE), ==, 0x10);
 
@@ -255,6 +274,8 @@ static void test_usb_host(void)
     g_assert_cmphex(qtest_readl(qts, OHCI_BASE), ==, 0);
     qtest_writel(qts, CMU_USBH0, 0x3000);
     g_assert_cmphex(qtest_readl(qts, OHCI_HCCA), ==, 0);
+    qtest_writel(qts, SYSCFG_USB0_CFG, 1);
+    g_assert_cmphex(qtest_readb(qts, USB_HOST0_BASE), ==, 0);
     qtest_quit(qts);
 }
 

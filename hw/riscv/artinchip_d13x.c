@@ -8,6 +8,7 @@
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
+#include "hw/core/split-irq.h"
 #include "hw/display/artinchip_de.h"
 #include "hw/display/artinchip_ge.h"
 #include "hw/display/artinchip_ve.h"
@@ -30,6 +31,7 @@
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
 #include "hw/timer/artinchip_gtc.h"
+#include "hw/usb/artinchip_udc.h"
 #include "hw/usb/artinchip_usb.h"
 #include "hw/watchdog/artinchip_wdt.h"
 #include "system/address-spaces.h"
@@ -53,6 +55,8 @@
 #define D13X_CODEC_DMA 14
 #define D13X_DMA_BASE 0x10000000
 #define D13X_DMA_IRQ 32
+#define D13X_USBD_BASE 0x10200000
+#define D13X_USBD_IRQ 34
 #define D13X_USB_HOST_BASE 0x10210000
 #define D13X_EHCI_IRQ 35
 #define D13X_OHCI_IRQ 36
@@ -114,7 +118,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *clic, *coret, *uart;
     DeviceState *cmu, *gtc, *gpio, *sid;
-    DeviceState *dma, *qspi, *usb;
+    DeviceState *dma, *qspi, *usb, *udc, *usb_role;
     DeviceState *display, *lvds, *ge, *ve;
     DeviceState *codec;
     DeviceState *syscfg, *adcim, *tsen, *psadc, *gpai;
@@ -310,6 +314,20 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     qdev_connect_gpio_out_named(psadc, "dma-request", 1,
         qdev_get_gpio_in_named(dma, "rx-request", D13X_PSADC_Q2_DMA));
 
+    udc = qdev_new(TYPE_ARTINCHIP_UDC);
+    object_property_add_child(OBJECT(soc), "udc", OBJECT(udc));
+    qdev_connect_clock_in(udc, "clock", qdev_get_clock_out(cmu, "usbd-clock"));
+    qdev_connect_clock_in(udc, "phy-clock",
+                          qdev_get_clock_out(cmu, "usbphy0-clock"));
+    qdev_connect_gpio_out_named(cmu, "usbd-reset", 0,
+                               qdev_get_gpio_in_named(udc, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(udc), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(udc), 0, D13X_USBD_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(udc), 0,
+                       qdev_get_gpio_in(clic, D13X_USBD_IRQ));
+
     usb = qdev_new(TYPE_ARTINCHIP_USB_HOST);
     object_property_add_child(OBJECT(soc), "usbh0", OBJECT(usb));
     qdev_connect_clock_in(usb, "host-clock",
@@ -328,6 +346,19 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
                        qdev_get_gpio_in(clic, D13X_EHCI_IRQ));
     sysbus_connect_irq(SYS_BUS_DEVICE(usb), 1,
                        qdev_get_gpio_in(clic, D13X_OHCI_IRQ));
+
+    usb_role = qdev_new(TYPE_SPLIT_IRQ);
+    object_property_add_child(OBJECT(soc), "usb0-role", OBJECT(usb_role));
+    qdev_prop_set_uint16(usb_role, "num-lines", 2);
+    if (!qdev_realize_and_unref(usb_role, NULL, errp)) {
+        return;
+    }
+    qdev_connect_gpio_out_named(syscfg, "usb-device", 0,
+                               qdev_get_gpio_in(usb_role, 0));
+    qdev_connect_gpio_out(usb_role, 0,
+                         qdev_get_gpio_in_named(udc, "device-mode", 0));
+    qdev_connect_gpio_out(usb_role, 1,
+                         qdev_get_gpio_in_named(usb, "device-mode", 0));
 
     codec = qdev_new(TYPE_ARTINCHIP_CODEC);
     object_property_add_child(OBJECT(soc), "codec", OBJECT(codec));
