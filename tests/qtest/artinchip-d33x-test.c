@@ -57,6 +57,26 @@
 #define RT_I2C0 0x08720000
 #define MBOX_APP 0x104f0000
 #define MBOX_RT 0x104f1000
+#define MCAN_APP_RAM 0x102c8000
+#define MCAN_RT_RAM 0x012c8000
+
+static void test_mcan_message_ram(void)
+{
+    uint32_t offsets[] = { 0, 0xffc, 0x1000, 0x1ffc };
+    QTestState *qts = qtest_init(MACHINE);
+
+    for (unsigned index = 0; index < ARRAY_SIZE(offsets); index++) {
+        qtest_writel(qts, MCAN_RT_RAM + offsets[index], 0x45000000 | index);
+        qtest_writel(qts, MCAN_APP_RAM + offsets[index], 0xc3000000 | index);
+    }
+    for (unsigned index = 0; index < ARRAY_SIZE(offsets); index++) {
+        g_assert_cmphex(qtest_readl(qts, MCAN_RT_RAM + offsets[index]), ==,
+                        0x45000000 | index);
+        g_assert_cmphex(qtest_readl(qts, MCAN_APP_RAM + offsets[index]), ==,
+                        0xc3000000 | index);
+    }
+    qtest_quit(qts);
+}
 
 #ifndef _WIN32
 static void test_gmac_packets(void)
@@ -2023,6 +2043,7 @@ int main(int argc, char **argv)
                         test_codec_dma_capture);
     qtest_add_func("/artinchip-d33x/gtc", test_gtc);
     qtest_add_func("/artinchip-d33x/mbox", test_mbox);
+    qtest_add_func("/artinchip-d33x/mcan-message-ram", test_mcan_message_ram);
 #ifndef _WIN32
     qtest_add_func("/artinchip-d33x/gmac-packets", test_gmac_packets);
 #endif

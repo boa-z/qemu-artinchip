@@ -131,6 +131,9 @@
 #define D33X_GMAC_STRIDE 0x10000
 #define D33X_GMAC_COUNT 3
 #define D33X_GMAC0_IRQ 73
+#define D33X_APP_MCAN_RAM_BASE 0x102c8000
+#define D33X_RT_MCAN_RAM_BASE 0x012c8000
+#define D33X_MCAN_RAM_SIZE (8 * KiB)
 
 static void artinchip_d33x_uart(ArtInChipD33xState *soc, DeviceState *plic,
                                const char *name, unsigned backend,
@@ -327,6 +330,14 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     memory_region_init_ram(&soc->sram, OBJECT(soc), "d33x.sram",
                            D33X_SRAM_SIZE, &error_fatal);
     memory_region_add_subregion(sysmem, D33X_SRAM_BASE, &soc->sram);
+    memory_region_init_ram(&soc->app_mcan_ram, OBJECT(soc), "d33x.app-mcan-ram",
+                           D33X_MCAN_RAM_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, D33X_APP_MCAN_RAM_BASE,
+                                &soc->app_mcan_ram);
+    memory_region_init_ram(&soc->rt_mcan_ram, OBJECT(soc), "d33x.rt-mcan-ram",
+                           D33X_MCAN_RAM_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, D33X_RT_MCAN_RAM_BASE,
+                                &soc->rt_mcan_ram);
 
     plic = DEVICE(sifive_plic_create(sysmem, D33X_PLIC_BASE, plic_contexts,
                                     D33X_HARTS, 0, D33X_PLIC_SOURCES,
