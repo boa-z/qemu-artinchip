@@ -2,6 +2,7 @@
 #include "qemu/bitops.h"
 #include "qemu/log.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/misc/artinchip_mbox.h"
 #include "migration/vmstate.h"
@@ -41,6 +42,7 @@ typedef struct ArtInChipMboxPort {
     uint32_t fifo_csr;
     uint32_t irq_en;
     uint32_t irq_status;
+    uint32_t queued_completions;
     uint32_t tx[MBOX_DEPTH];
     uint8_t head;
     uint8_t count;
@@ -49,6 +51,7 @@ typedef struct ArtInChipMboxPort {
 struct ArtInChipMbox {
     SysBusDevice parent_obj;
     ArtInChipMboxPort port[2];
+    uint32_t replay_completions;
 };
 
 static void mbox_update_irq(ArtInChipMboxPort *port)
@@ -62,6 +65,7 @@ static void mbox_fifo_reset(ArtInChipMboxPort *source)
 
     source->head = 0;
     source->count = 0;
+    source->queued_completions = 0;
     source->irq_status |= MBOX_TX_EMPTY;
     mbox_update_irq(source);
     dest->irq_status |= MBOX_RX_EMPTY;
@@ -73,6 +77,9 @@ static void mbox_send(ArtInChipMboxPort *source, uint32_t value, bool complete)
     ArtInChipMboxPort *dest = source->peer;
     unsigned tx_level = extract32(source->fifo_csr, 8, 6);
     unsigned rx_level = extract32(dest->fifo_csr, 24, 6);
+    unsigned slot;
+
+    complete = complete && !(source->ctl & MBOX_NO_COMPLETE);
 
     if (source->count == MBOX_DEPTH) {
         source->irq_status |= MBOX_TX_OVERFLOW;
@@ -84,7 +91,10 @@ static void mbox_send(ArtInChipMboxPort *source, uint32_t value, bool complete)
         source->count--;
     }
 
-    source->tx[(source->head + source->count) % MBOX_DEPTH] = value;
+    slot = (source->head + source->count) % MBOX_DEPTH;
+    source->tx[slot] = value;
+    source->queued_completions = deposit32(source->queued_completions, slot, 1,
+                                          complete);
     source->count++;
     if (source->count == tx_level) {
         source->irq_status |= MBOX_TX_FULL;
@@ -93,7 +103,7 @@ static void mbox_send(ArtInChipMboxPort *source, uint32_t value, bool complete)
     if (source->count == rx_level) {
         dest->irq_status |= MBOX_RX_FULL;
     }
-    if (complete && !(source->ctl & MBOX_NO_COMPLETE)) {
+    if (complete) {
         dest->irq_status |= MBOX_TX_COMPLETE;
     }
     mbox_update_irq(dest);
@@ -110,6 +120,7 @@ static uint32_t mbox_receive(ArtInChipMboxPort *dest, bool complete)
         return 0;
     }
     value = source->tx[source->head];
+    source->queued_completions &= ~BIT(source->head);
     source->head = (source->head + 1) % MBOX_DEPTH;
     source->count--;
     if (!source->count) {
@@ -152,6 +163,7 @@ static uint64_t mbox_read(void *opaque, hwaddr offset, unsigned size)
 static void mbox_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
 {
     ArtInChipMboxPort *port = opaque;
+    ArtInChipMbox *s = ARTINCHIP_MBOX(memory_region_owner(&port->mmio));
 
     switch (offset) {
     case MBOX_CTL:
@@ -174,6 +186,10 @@ static void mbox_write(void *opaque, hwaddr offset, uint64_t value, unsigned siz
         break;
     case MBOX_IRQ_STATUS:
         port->irq_status &= ~value;
+        if (s->replay_completions && (value & MBOX_TX_COMPLETE) &&
+            port->peer->queued_completions) {
+            port->irq_status |= MBOX_TX_COMPLETE;
+        }
         break;
     case MBOX_WMSG:
     case MBOX_WCOMP:
@@ -207,6 +223,7 @@ static void mbox_reset(Object *obj, ResetType type)
         port->irq_status = MBOX_TX_EMPTY | MBOX_RX_EMPTY;
         port->head = 0;
         port->count = 0;
+        port->queued_completions = 0;
         mbox_update_irq(port);
     }
 }
@@ -230,10 +247,20 @@ static int mbox_post_load(void *opaque, int version)
 {
     ArtInChipMbox *s = opaque;
 
+    if (version < 2 && s->replay_completions) {
+        return -EINVAL;
+    }
     for (unsigned index = 0; index < ARRAY_SIZE(s->port); index++) {
         ArtInChipMboxPort *port = &s->port[index];
 
         if (port->head >= MBOX_DEPTH || port->count > MBOX_DEPTH) {
+            return -EINVAL;
+        }
+        if (version < 2) {
+            port->queued_completions = 0;
+        }
+        if ((uint64_t)ror32(port->queued_completions, port->head) >>
+            port->count) {
             return -EINVAL;
         }
         mbox_update_irq(port);
@@ -259,14 +286,22 @@ static const VMStateDescription vmstate_mbox_port = {
 
 static const VMStateDescription vmstate_mbox = {
     .name = TYPE_ARTINCHIP_MBOX,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = mbox_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_STRUCT_ARRAY(port, ArtInChipMbox, 2, 0,
                              vmstate_mbox_port, ArtInChipMboxPort),
+        VMSTATE_UINT32_EQUAL_V(replay_completions, ArtInChipMbox, 2),
+        VMSTATE_UINT32_V(port[0].queued_completions, ArtInChipMbox, 2),
+        VMSTATE_UINT32_V(port[1].queued_completions, ArtInChipMbox, 2),
         VMSTATE_END_OF_LIST()
     },
+};
+
+static const Property mbox_properties[] = {
+    DEFINE_PROP_BIT("experimental-replay-completions", ArtInChipMbox,
+                    replay_completions, 0, false),
 };
 
 static void mbox_class_init(ObjectClass *klass, const void *data)
@@ -275,6 +310,7 @@ static void mbox_class_init(ObjectClass *klass, const void *data)
 
     dc->user_creatable = false;
     dc->vmsd = &vmstate_mbox;
+    device_class_set_props(dc, mbox_properties);
     RESETTABLE_CLASS(klass)->phases.hold = mbox_reset;
 }
 
