@@ -32,6 +32,7 @@
 #include "hw/rtc/artinchip_rtc.h"
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
+#include "hw/timer/artinchip_epwm.h"
 #include "hw/timer/artinchip_gtc.h"
 #include "hw/usb/artinchip_usb.h"
 #include "hw/usb/artinchip_udc.h"
@@ -64,6 +65,8 @@
 #define D21X_SDMC_IRQ       46
 #define D21X_SYSCFG_BASE    0x18000000
 #define D21X_CMU_BASE       0x18020000
+#define D21X_EPWM_BASE      0x18200000
+#define D21X_EPWM_GLB_BASE  0x1820f000
 #define D21X_PSADC_BASE     0x18210000
 #define D21X_PSADC_IRQ      28
 #define D21X_PSADC_Q1_DMA   4
@@ -130,6 +133,7 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     DeviceState *syscfg;
     DeviceState *gpio;
     DeviceState *gtc;
+    DeviceState *epwm;
     DeviceState *wdt;
     DeviceState *wri;
     DeviceState *sid;
@@ -193,6 +197,21 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
                 qdev_get_gpio_in_named(ddr_phy, "ddrc-apb-clock-enable", 0));
     qdev_connect_gpio_out_named(cmu, "ddrc-apb-reset", 0,
                 qdev_get_gpio_in_named(ddr_phy, "ddrc-apb-reset", 0));
+
+    epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
+    object_property_add_child(OBJECT(soc), "epwm", OBJECT(epwm));
+    qdev_prop_set_bit(epwm, "v1-0", true);
+    qdev_connect_clock_in(epwm, "bus-clock",
+                          qdev_get_clock_out(cmu, "pwmcs-bus-clock"));
+    qdev_connect_clock_in(epwm, "clock",
+                          qdev_get_clock_out(cmu, "pwmcs-module-clock"));
+    qdev_connect_gpio_out_named(cmu, "pwmcs-reset", 0,
+                                qdev_get_gpio_in_named(epwm, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(epwm), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 0, D21X_EPWM_BASE);
+    sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 1, D21X_EPWM_GLB_BASE);
 
     display = qdev_new(TYPE_ARTINCHIP_DE);
     object_property_add_child(OBJECT(soc), "de", OBJECT(display));

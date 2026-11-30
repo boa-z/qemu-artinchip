@@ -28,6 +28,7 @@ config ARTINCHIP_D213
     select ARTINCHIP_DE
     select ARTINCHIP_DVP
     select ARTINCHIP_DMA
+    select ARTINCHIP_EPWM
     select ARTINCHIP_GE
     select ARTINCHIP_GMAC
     select ARTINCHIP_GPIO
