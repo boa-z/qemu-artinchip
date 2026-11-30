@@ -102,9 +102,22 @@ struct ArtInChipDMAState {
     uint32_t irq_status[3];
     uint32_t link_id;
     uint8_t task_address_high[DMA_V32_CH_COUNT];
+    ArtInChipDMAAccount account;
+    void *account_opaque;
+    unsigned account_port;
     ArtInChipDMAChannel channels[DMA_V32_CH_COUNT];
     ArtInChipDMAPort ports[DMA_PORT_COUNT];
 };
+
+void artinchip_dma_set_accounting(DeviceState *dev, ArtInChipDMAAccount cb,
+                                 void *opaque, unsigned port)
+{
+    ArtInChipDMAState *s = ARTINCHIP_DMA(dev);
+
+    s->account = cb;
+    s->account_opaque = opaque;
+    s->account_port = port;
+}
 
 void artinchip_dma_set_port(DeviceState *dev, unsigned port,
                            hwaddr rx_addr, hwaddr tx_addr)
@@ -210,6 +223,9 @@ static unsigned artinchip_dma_load(ArtInChipDMAState *s,
     }
 
     ch->current = ch->task;
+    if (s->account) {
+        s->account(s->account_opaque, s->account_port, false, size);
+    }
     if (s->v30) {
         uint32_t cfg = le32_to_cpu(descriptor[1]);
         uint32_t cfg2 = le32_to_cpu(descriptor[6]);
@@ -270,7 +286,8 @@ static bool artinchip_dma_port_ready(ArtInChipDMAState *s,
             s->ports[extract32(ch->config, 16, 6)].tx_request);
 }
 
-static bool artinchip_dma_copy(ArtInChipDMAChannel *ch, unsigned count)
+static bool artinchip_dma_copy(ArtInChipDMAState *s, ArtInChipDMAChannel *ch,
+                              unsigned count)
 {
     bool source_ram = !(ch->mode & DMA_SRC_REQUEST);
     bool dest_ram = !(ch->mode & DMA_DST_REQUEST);
@@ -288,6 +305,9 @@ static bool artinchip_dma_copy(ArtInChipDMAChannel *ch, unsigned count)
                         MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
         return false;
     }
+    if (s->account && source_ram) {
+        s->account(s->account_opaque, s->account_port, false, read_size);
+    }
     for (unsigned offset = read_size; offset < count; offset += read_size) {
         memcpy(buffer + offset, buffer, read_size);
     }
@@ -295,6 +315,9 @@ static bool artinchip_dma_copy(ArtInChipDMAChannel *ch, unsigned count)
                          buffer + count - write_size, write_size,
                          MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
         return false;
+    }
+    if (s->account && dest_ram) {
+        s->account(s->account_opaque, s->account_port, true, write_size);
     }
 
     if (!source_fixed) {
@@ -331,7 +354,7 @@ static unsigned artinchip_dma_step(ArtInChipDMAState *s,
     }
     budget = ch->mode ? DMA_MAX_CHUNK / count : 1;
     while (ch->left && budget-- && artinchip_dma_port_ready(s, ch)) {
-        if (!artinchip_dma_copy(ch, count)) {
+        if (!artinchip_dma_copy(s, ch, count)) {
             ch->enabled = false;
             return s->v30 ? DMA_V30_ADDR_ERR : DMA_IRQ_ERROR;
         }

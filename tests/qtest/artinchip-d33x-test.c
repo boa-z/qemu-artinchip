@@ -30,6 +30,7 @@
 #define RT_DMA 0x01000000
 #define DDR 0x40000000
 #define RT_UART0 0x08710000
+#define MTOP 0x184ff000
 
 static void test_cmu(void)
 {
@@ -446,6 +447,9 @@ static void test_dma(gconstpointer opaque)
     hwaddr channel_base = base + 0x100 + channel * 0x80;
     hwaddr group = (channel / 4) * 4;
     hwaddr gate = (rt ? PRCM : CMU + instance * 4) + 0x400;
+    hwaddr mtop_counter = MTOP + (rt ? 0x320 : 0x220 + instance * 0x20);
+    uint32_t mtop_gate = BIT(24) | BIT(22) | BIT(20);
+    uint32_t mtop_mode = instance ? BIT(28) : 0;
     uint32_t enable_bus = BIT(21) | BIT(24);
     const uint32_t irq_mask = 7u << 24;
     const uint8_t source[] = "Demo132 DMA data";
@@ -458,6 +462,13 @@ static void test_dma(gconstpointer opaque)
     };
     QTestState *qts = qtest_init(MACHINE);
 
+    g_assert_cmphex(qtest_readl(qts, MTOP + 0xffc), ==, 0);
+    qtest_writel(qts, CMU + 0x81c, mtop_gate);
+    g_assert_cmphex(qtest_readl(qts, MTOP + 0xffc), ==, 0x400);
+    qtest_writel(qts, MTOP + 0x04, 1199);
+    qtest_writel(qts, MTOP + 0x08, BIT(0));
+    qtest_writel(qts, MTOP, mtop_mode | BIT(29) | BIT(0));
+    g_assert_cmphex(qtest_readl(qts, MTOP + 0x0c), ==, 0);
     g_assert_cmphex(qtest_readl(qts, base + 0xfc), ==, 0);
     qtest_writel(qts, gate, enable_bus);
     g_assert_cmphex(qtest_readl(qts, base + 0xfc), ==, 0x302);
@@ -481,6 +492,25 @@ static void test_dma(gconstpointer opaque)
                     BIT(irq % 32), ==, BIT(irq % 32));
     qtest_memread(qts, DDR, result, sizeof(result));
     g_assert_cmpmem(result, sizeof(result), source, sizeof(source));
+    g_assert_cmphex(qtest_readl(qts, mtop_counter), ==, 0);
+    if (mtop_mode) {
+        qtest_writel(qts, MTOP, mtop_mode | BIT(29) | BIT(0));
+    } else {
+        qtest_clock_step(qts, 80001);
+    }
+    g_assert_cmphex(qtest_readl(qts, mtop_counter), ==, sizeof(source));
+    g_assert_cmphex(qtest_readl(qts, mtop_counter + 4), ==,
+                    sizeof(source) + sizeof(task));
+    g_assert_cmphex(qtest_readl(qts, MTOP + 0x0c), ==, BIT(0));
+    g_assert_cmphex(qtest_readl(qts, PLIC + 0x100c) & BIT(15), ==, BIT(15));
+    qtest_writel(qts, MTOP + 0x0c, BIT(0));
+    g_assert_cmphex(qtest_readl(qts, MTOP + 0x0c), ==, 0);
+    qtest_writel(qts, CMU + 0x81c, mtop_gate & ~BIT(20));
+    g_assert_cmphex(qtest_readl(qts, MTOP + 0xffc), ==, 0);
+    qtest_writel(qts, CMU + 0x81c, mtop_gate & ~BIT(24));
+    qtest_writel(qts, CMU + 0x81c, mtop_gate);
+    g_assert_cmphex(qtest_readl(qts, mtop_counter), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, MTOP + 0x04), ==, 0x05f510ff);
     qtest_writel(qts, base + 0x40 + group, irq_mask);
     g_assert_cmphex(qtest_readl(qts, base + 0x40 + group), ==, 0);
     qtest_writel(qts, gate, BIT(21) | BIT(22));
