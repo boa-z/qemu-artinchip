@@ -154,6 +154,12 @@ separate validation.
 Unrotated RGB copies can fetch an A8 mask through a separate DMA address
 and stride. The mask scales the alpha of each output pixel. QTest checks
 partial and zero alpha, row stride and rejection of MMIO as mask input.
+ARTVG also fetches semiplanar YUV through separate luma and chroma DMA
+addresses and converts it to packed RGB using the selected CSC3 color
+space and range. QTest covers NV12, NV21 and invalid chroma DMA. An SDK
+library test blits NV12 to a DRM framebuffer and compares both the DMA
+result and the panel scanout. The conversion uses fixed-point BT.601 and
+BT.709 matrices. Silicon rounding and chroma filtering need validation.
 DE v2.0 port 0 fetches its command
 descriptors and scanout buffer from guest RAM. The display clock drives
 vblank and the pending buffer becomes active at the frame boundary. The
