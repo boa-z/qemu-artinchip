@@ -1,0 +1,58 @@
+ArtInChip D33x Demo132 NAND (``artinchip-d33x-demo132-nand``)
+============================================================
+
+This experimental machine models the Luban ``d33x_demo132_nand_defconfig``
+configuration with two RV64 T-Head C907FD harts, 128 MiB of DDR3 and a
+W25N01GV-compatible SPI NAND interface. The SoC maps ROM and SRAM at
+``0x30000000`` and ``0x30040000``. The board exposes the SPI bus as ``qspi0``.
+
+The NAND boot ROM reads the ArtInChip AICP page table through the QSPI
+controller, verifies the PBP2 and PDAT data, and passes control to the vendor
+PBP2 in SRAM. Cold boot currently stops when PBP2 reads the DDR PHY register
+at ``0x18500288`` to check whether DDR has already been initialized.
+
+The SoC shares the ArtInChip SDMC and watchdog models. SDMC0 through SDMC2
+expose the ``sdmc0`` through ``sdmc2`` card buses. The CMU provides their
+clock and reset signals. Watchdog expiry raises the board reset and records
+the cause in WRI. The watchdog model uses a fixed 32 kHz tick.
+
+Building and running the boot ROM
+--------------------------------
+
+Set ``CROSS_COMPILE`` to the prefix of a RISC-V GCC toolchain that supports
+RV64 and the LP64 ABI. From the QEMU source directory, build the ROM with::
+
+  rom=roms/artinchip-demo88
+  "${CROSS_COMPILE}gcc" -march=rv64imac_zicsr_zifencei -mabi=lp64 \
+      -DARTINCHIP_D33X_ROM -Os -ffreestanding -fno-pie \
+      -fno-stack-protector -nostdlib -static -Wl,--build-id=none \
+      -T "$rom/demo88.ld" "$rom/start.S" "$rom/boot.c" -o d33x-rom.elf
+  "${CROSS_COMPILE}objcopy" -O binary d33x-rom.elf d33x-rom.bin
+
+The flash backend contains 65,536 pages, each with 2,048 data bytes followed
+by 64 spare bytes. It uses the stock firmware's partition layout. An AIC.FW
+production container must first be converted to this layout. Then run::
+
+  qemu-system-riscv64 -M artinchip-d33x-demo132-nand -nographic \
+      -bios d33x-rom.bin \
+      -drive if=none,id=nand,format=raw,snapshot=on,file=demo132-nand.raw \
+      -device w25n01gv,bus=qspi0,drive=nand
+
+For direct Linux debugging, supply the SDK's ``fw_dynamic.elf`` with
+``-bios``, ``Image`` with ``-kernel`` and ``u-boot.dtb`` with ``-dtb``.
+
+Validation status
+-----------------
+
+The functional tests cover entry into the vendor PBP2 and rejection of an
+invalid NAND page table. Set ``QEMU_TEST_D33X_NAND`` to the converted NAND
+backend and ``QEMU_TEST_RISCV64_GCC`` to the cross compiler to run both tests.
+The qtests cover clock authorization, NAND iDMA, SD card command response,
+interrupt routing, SDMC reset and watchdog expiry.
+
+An independent SPL diagnostic loads the vendor SPL into DDR and supplies
+the initial QSPI clock state. In that run, SPL loads the NAND FIT, OpenSBI
+enters U-Boot, and U-Boot reads its environment from SPI NAND. U-Boot next
+faults writing RT XPWM at ``0x01240250``. The direct Linux path reaches the
+ADCIM probe at ``0x19250000``. DDR training, secondary-hart release, the E907
+real-time core and boot through to a Linux shell remain outstanding.
