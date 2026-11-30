@@ -9,6 +9,7 @@
 #include "hw/core/split-irq.h"
 #include "hw/dma/artinchip_dma.h"
 #include "hw/gpio/artinchip_gpio.h"
+#include "hw/i2c/artinchip_i2c.h"
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/sifive_plic.h"
 #include "hw/misc/artinchip_adcim.h"
@@ -62,6 +63,11 @@
 #define D33X_MTOP_IRQ 111
 #define D33X_DDR_PHY_BASE 0x18500000
 #define D33X_ADCIM_BASE 0x19250000
+#define D33X_I2C_BASE 0x19220000
+#define D33X_I2C_IRQ 140
+#define D33X_RT_I2C_BASE 0x08720000
+#define D33X_RT_I2C_IRQ 24
+#define D33X_I2C_STRIDE 0x1000
 #define D33X_EPWM_BASE 0x11200000
 #define D33X_EPWM_GLOBAL_BASE 0x1120f000
 #define D33X_RTC_BASE 0x09030000
@@ -107,6 +113,32 @@ static DeviceState *artinchip_d33x_gpio(ArtInChipD33xState *soc,
                            qdev_get_gpio_in(plic, irq + bank));
     }
     return gpio;
+}
+
+static void artinchip_d33x_i2c(ArtInChipD33xState *soc, DeviceState *clock,
+                              DeviceState *plic, bool rt)
+{
+    unsigned count = rt ? 2 : 4;
+    hwaddr base = rt ? D33X_RT_I2C_BASE : D33X_I2C_BASE;
+    unsigned irq = rt ? D33X_RT_I2C_IRQ : D33X_I2C_IRQ;
+
+    for (unsigned index = 0; index < count; index++) {
+        g_autofree char *name = g_strdup_printf("%si2c%u", rt ? "rt-" : "",
+                                               index);
+        g_autofree char *gate = g_strdup_printf("i2c%u", index);
+        DeviceState *i2c = qdev_new(TYPE_ARTINCHIP_I2C);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(i2c);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(i2c));
+        qdev_prop_set_string(i2c, "bus-name", name);
+        qdev_prop_set_bit(i2c, "v20", true);
+        qdev_connect_clock_in(i2c, "clock", qdev_get_clock_out(clock, gate));
+        qdev_connect_gpio_out_named(clock, "i2c-reset", index,
+                                   qdev_get_gpio_in_named(i2c, "reset", 0));
+        sysbus_realize_and_unref(busdev, &error_fatal);
+        sysbus_mmio_map(busdev, 0, base + index * D33X_I2C_STRIDE);
+        sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(plic, irq + index));
+    }
 }
 
 static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
@@ -168,6 +200,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     qdev_prop_set_bit(prcm, "rt-domain", true);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(prcm), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(prcm), 0, D33X_PRCM_BASE);
+    artinchip_d33x_i2c(soc, cmu, plic, false);
+    artinchip_d33x_i2c(soc, prcm, plic, true);
 
     object_property_add_child(OBJECT(soc), "ddr", OBJECT(ddr));
     qdev_connect_clock_in(ddr, "controller-clock", qdev_get_clock_out(cmu, "ddrc"));

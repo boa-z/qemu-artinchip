@@ -48,6 +48,10 @@ USB Host0 and Host1 share the ArtInChip EHCI/OHCI wrapper and use the CMU
 gates and the SYSCFG USB PLL. SYSCFG selects the DRD role for port 0.
 The shared ArtInChip UDC model exposes eight endpoints on D33x, with
 programmable TX FIFO depths, CMU gating and reset, and PLIC interrupt 68.
+The four application I2C and two RT I2C controllers share the ArtInChip
+I2C master model with v2.0 identification, separate buses, CMU or PRCM
+gates and resets, and PLIC interrupts. I2C DMA and board-specific slaves
+are pending.
 ADCIM v1.3 has CMU-controlled APB access and reset, module enable, calibration
 configuration and version registers. Analog calibration and conversion
 are pending.
@@ -95,13 +99,16 @@ also check MTOP sample counts, IRQ delivery, acknowledgement and reset.
 The AXICFG test checks the version, per-channel configuration and reset.
 The UDC test checks endpoint 7 FIFO accounting and flush, endpoint interrupt
 delivery and acknowledgement, and CMU reset.
+The I2C test checks independent domain gating, a write and repeated-start
+read of an EEPROM, the STOP interrupt and CMU reset.
 The RT UART test checks data loopback and delivery of the receive interrupt.
 
 An independent SPL diagnostic loads the vendor SPL into DDR and supplies
 the initial QSPI clock state. In that run, SPL loads the NAND FIT, OpenSBI
 enters U-Boot. U-Boot reads its environment, kernel and device tree from
 SPI NAND and enters the original Linux kernel. ADCIM v1.3, EPWM, all three
-DMA controllers, RT UART0, MTOP and AXICFG probe. Linux detects the SPI
-NAND chip and enumerates its partitions.
+DMA controllers, RT UART0, MTOP, AXICFG, UDC and I2C3 probe. Linux detects
+the SPI NAND chip and enumerates its partitions, then faults on the
+application mailbox interrupt-control write at ``0x104f0008``.
 DDR training, secondary-hart release, the E907 real-time core and boot
 through to a Linux shell remain outstanding.

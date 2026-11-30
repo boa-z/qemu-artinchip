@@ -33,6 +33,8 @@
 #define RT_UART0 0x08710000
 #define MTOP 0x184ff000
 #define AXICFG 0x184fe000
+#define I2C3 0x19223000
+#define RT_I2C0 0x08720000
 
 static void test_cmu(void)
 {
@@ -555,6 +557,46 @@ static void test_usb_device(void)
     qtest_quit(qts);
 }
 
+static void test_i2c(void)
+{
+    const uint32_t gate = BIT(24) | BIT(20);
+    QTestState *qts;
+
+    if (!qtest_has_device("at24c-eeprom")) {
+        g_test_skip("AT24C EEPROM model is unavailable");
+        return;
+    }
+    qts = qtest_init(MACHINE
+                     " -device at24c-eeprom,bus=i2c3,address=0x50,rom-size=256");
+    g_assert_cmphex(qtest_readl(qts, I2C3 + 0xfc), ==, 0);
+    qtest_writel(qts, CMU + 0x96c, gate);
+    g_assert_cmphex(qtest_readl(qts, I2C3 + 0xfc), ==, 0x200);
+    g_assert_cmphex(qtest_readl(qts, RT_I2C0 + 0xfc), ==, 0);
+    qtest_writel(qts, PRCM + 0x960, gate);
+    g_assert_cmphex(qtest_readl(qts, RT_I2C0 + 0xfc), ==, 0x200);
+    g_assert_cmphex(qtest_readl(qts, I2C3 + 0x04), ==, 0x5a);
+    qtest_writel(qts, I2C3, 0x53);
+    qtest_writel(qts, I2C3 + 0x04, 0x50);
+    qtest_writel(qts, I2C3 + 0x38, BIT(9));
+    qtest_writel(qts, I2C3 + 0x48, 1);
+    qtest_writel(qts, I2C3 + 0x10, 0x23);
+    qtest_writel(qts, I2C3 + 0x10, BIT(9) | 0xaf);
+    g_assert_cmphex(qtest_readl(qts, PLIC + 0x1010) & BIT(15), ==, BIT(15));
+    qtest_writel(qts, I2C3 + 0x3c, BIT(9));
+    qtest_writel(qts, I2C3 + 0x10, 0x23);
+    qtest_writel(qts, I2C3 + 0x10, BIT(10) | BIT(9) | BIT(8));
+    g_assert_cmphex(qtest_readb(qts, I2C3 + 0x10), ==, 0xaf);
+    qtest_writel(qts, CMU + 0x96c, BIT(24));
+    g_assert_cmphex(qtest_readl(qts, I2C3 + 0x48), ==, 0);
+    qtest_writel(qts, CMU + 0x96c, gate);
+    g_assert_cmphex(qtest_readl(qts, I2C3 + 0x48), ==, 1);
+    qtest_writel(qts, CMU + 0x96c, BIT(20));
+    qtest_writel(qts, CMU + 0x96c, gate);
+    g_assert_cmphex(qtest_readl(qts, I2C3 + 0x48), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, I2C3 + 0x04), ==, 0x5a);
+    qtest_quit(qts);
+}
+
 static void test_axicfg(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -612,5 +654,6 @@ int main(int argc, char **argv)
                         test_dma);
     qtest_add_func("/artinchip-d33x/usb-host", test_usb_host);
     qtest_add_func("/artinchip-d33x/usb-device", test_usb_device);
+    qtest_add_func("/artinchip-d33x/i2c", test_i2c);
     return g_test_run();
 }

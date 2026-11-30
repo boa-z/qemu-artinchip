@@ -32,6 +32,10 @@
 #define CMU_SYSCFG 0x800
 #define CMU_PWMCS 0x814
 #define CMU_MTOP 0x81c
+#define CMU_I2C0 0x960
+#define CMU_I2C_COUNT 4
+#define PRCM_I2C_COUNT 2
+#define CMU_I2C_LAST (CMU_I2C0 + 4 * (CMU_I2C_COUNT - 1))
 #define CMU_ADCIM 0x9a0
 #define CMU_AHB_CLOCK 0x110
 #define PRCM_AHB 0x110
@@ -81,6 +85,7 @@ struct ArtInChipCMUV31State {
     Clock *adcim;
     Clock *pwmcs;
     Clock *mtop;
+    Clock *i2c[CMU_I2C_COUNT];
     Clock *dma[CMU_DMA_COUNT];
     qemu_irq qspi_enable;
     qemu_irq qspi_reset;
@@ -95,6 +100,7 @@ struct ArtInChipCMUV31State {
     qemu_irq pwmcs_reset;
     qemu_irq mtop_reset;
     qemu_irq mtop_axi_enable;
+    qemu_irq i2c_reset[CMU_I2C_COUNT];
     qemu_irq dma_reset[CMU_DMA_COUNT];
     qemu_irq dma_axi_enable[CMU_DMA_COUNT];
     bool rt_domain;
@@ -205,6 +211,16 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
                         CMU_HOSC_HZ;
     uint64_t fra0 = cmu_v31_pll_rate(s->regs[CMU_PLL_FRA0 / 4],
                                     s->regs[(CMU_PLL_FRA0 + 4) / 4]);
+    unsigned i2c_count = s->rt_domain ? PRCM_I2C_COUNT : CMU_I2C_COUNT;
+    uint64_t i2c_rate = s->rt_domain ? CMU_HOSC_HZ : ahb_rate / 2;
+
+    for (unsigned index = 0; index < i2c_count; index++) {
+        uint32_t i2c_gate = s->regs[CMU_I2C0 / 4 + index];
+        uint32_t mask = CMU_APB | CMU_RESET_N;
+
+        clock_update_hz(s->i2c[index],
+                        (i2c_gate & mask) == mask ? i2c_rate : 0);
+    }
 
     if (s->rt_domain) {
         uint64_t rt_ahb = cmu_v31_rt_ahb_rate(s);
@@ -343,6 +359,18 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     case CMU_ADCIM:
         value &= CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N | 0x3f;
         break;
+    case CMU_I2C0 ... CMU_I2C_LAST: {
+        unsigned index = (offset - CMU_I2C0) / 4;
+
+        if (s->rt_domain && index >= PRCM_I2C_COUNT) {
+            break;
+        }
+        value &= CMU_APB | CMU_RESET_N;
+        if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+            qemu_irq_pulse(s->i2c_reset[index]);
+        }
+        break;
+    }
     case CMU_USB_DEV:
         value &= CMU_AHB | CMU_RESET_N;
         if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
@@ -391,6 +419,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         (offset >= CMU_USB_DEV && offset <= CMU_USB_HOST1) ||
         (offset >= CMU_USB_PHY0 && offset <= CMU_USB_PHY1) ||
         offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0 + 4 ||
+        (offset >= CMU_I2C0 && offset <= CMU_I2C_LAST) ||
         (offset >= CMU_SDMC0 && offset <= CMU_SDMC2)) {
         cmu_v31_update(s);
     }
@@ -420,6 +449,12 @@ static void cmu_v31_init(Object *obj)
     s->adcim = qdev_init_clock_out(dev, "adcim");
     s->pwmcs = qdev_init_clock_out(dev, "pwmcs");
     s->mtop = qdev_init_clock_out(dev, "mtop");
+    for (unsigned index = 0; index < CMU_I2C_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("i2c%u", index);
+
+        s->i2c[index] = qdev_init_clock_out(dev, name);
+    }
+    qdev_init_gpio_out_named(dev, s->i2c_reset, "i2c-reset", CMU_I2C_COUNT);
     for (unsigned index = 0; index < CMU_DMA_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("dma%u", index);
 

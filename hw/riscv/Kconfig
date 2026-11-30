@@ -131,6 +131,7 @@ config ARTINCHIP_D33X_DEMO132
     select ARTINCHIP_DMA
     select ARTINCHIP_GPIO
     select ARTINCHIP_AXICFG
+    select ARTINCHIP_I2C
     select ARTINCHIP_MTOP
     select ARTINCHIP_UDC
     select SPLIT_IRQ

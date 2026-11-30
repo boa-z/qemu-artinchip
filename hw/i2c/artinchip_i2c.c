@@ -4,6 +4,7 @@
 #include "qemu/fifo8.h"
 #include "qemu/log.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/i2c/artinchip_i2c.h"
@@ -76,10 +77,12 @@ struct ArtInChipI2CState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
     I2CBus *bus;
+    Clock *clock;
     qemu_irq irq;
     char *bus_name;
     Fifo8 rx;
     uint32_t regs[I2C_REGS];
+    bool v20;
     bool reading;
 };
 
@@ -96,11 +99,28 @@ static uint32_t artinchip_i2c_raw_irqs(ArtInChipI2CState *s)
     return irqs;
 }
 
+static bool artinchip_i2c_clock_enabled(ArtInChipI2CState *s)
+{
+    return !clock_has_source(s->clock) || clock_is_enabled(s->clock);
+}
+
 static void artinchip_i2c_update_irq(ArtInChipI2CState *s)
 {
     uint32_t pending = artinchip_i2c_raw_irqs(s) & s->regs[I2C_IRQ_MASK];
 
-    qemu_set_irq(s->irq, pending != 0);
+    qemu_set_irq(s->irq, artinchip_i2c_clock_enabled(s) && pending != 0);
+}
+
+static void artinchip_i2c_clock_update(void *opaque, ClockEvent event)
+{
+    artinchip_i2c_update_irq(opaque);
+}
+
+static void artinchip_i2c_reset_in(void *opaque, int index, int level)
+{
+    if (level) {
+        device_cold_reset(DEVICE(opaque));
+    }
 }
 
 static void artinchip_i2c_abort(ArtInChipI2CState *s, uint32_t reason)
@@ -169,6 +189,9 @@ static uint64_t artinchip_i2c_read(void *opaque, hwaddr addr, unsigned size)
     unsigned int reg = I2C_REG(addr);
     uint32_t status;
 
+    if (!artinchip_i2c_clock_enabled(s)) {
+        return 0;
+    }
     switch (reg) {
     case I2C_DATA:
         if (fifo8_is_empty(&s->rx)) {
@@ -201,7 +224,7 @@ static uint64_t artinchip_i2c_read(void *opaque, hwaddr addr, unsigned size)
     case I2C_TX_LEVEL:
         return 0;
     case I2C_VERSION:
-        return 0x100;
+        return s->v20 ? 0x200 : 0x100;
     default:
         return reg < I2C_REGS ? s->regs[reg] : 0;
     }
@@ -213,6 +236,9 @@ static void artinchip_i2c_write(void *opaque, hwaddr addr, uint64_t value,
     ArtInChipI2CState *s = opaque;
     unsigned int reg = I2C_REG(addr);
 
+    if (!artinchip_i2c_clock_enabled(s)) {
+        return;
+    }
     switch (reg) {
     case I2C_CTL:
     case I2C_TAR:
@@ -283,6 +309,9 @@ static void artinchip_i2c_init(Object *obj)
     ArtInChipI2CState *s = ARTINCHIP_I2C(obj);
 
     fifo8_create(&s->rx, I2C_FIFO_DEPTH);
+    s->clock = qdev_init_clock_in(DEVICE(s), "clock", artinchip_i2c_clock_update,
+                                 s, ClockUpdate);
+    qdev_init_gpio_in_named(DEVICE(s), artinchip_i2c_reset_in, "reset", 1);
     memory_region_init_io(&s->iomem, obj, &artinchip_i2c_ops, s,
                           TYPE_ARTINCHIP_I2C, I2C_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->iomem);
@@ -348,6 +377,7 @@ static const VMStateDescription vmstate_artinchip_i2c = {
 };
 
 static const Property artinchip_i2c_properties[] = {
+    DEFINE_PROP_BOOL("v20", ArtInChipI2CState, v20, false),
     DEFINE_PROP_STRING("bus-name", ArtInChipI2CState, bus_name),
 };
 
