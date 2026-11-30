@@ -37,6 +37,8 @@
 #define VE_IRQ 138
 #define ARTVG 0x18b00000
 #define ARTVG_IRQ 137
+#define DE 0x18a00000
+#define DE_PORT0_IRQ 135
 #define EPWM 0x11200000
 #define EPWM_GLOBAL 0x1120f000
 #define DMA0 0x10000000
@@ -1107,6 +1109,105 @@ static void test_artvg(void)
     qtest_quit(qts);
 }
 
+#ifdef CONFIG_PIXMAN
+static void de_check_image(QTestState *qts, const uint8_t *expected)
+{
+    static const char header[] = "P6\n2 1\n255\n";
+    g_autofree char *filename = NULL;
+    g_autofree char *image = NULL;
+    size_t len;
+    int fd = g_file_open_tmp("d33x-scanout-XXXXXX", &filename, NULL);
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    qtest_qmp_assert_success(qts, "{'execute':'screendump',"
+                            "'arguments': {'filename': %s}}", filename);
+    g_assert_true(g_file_get_contents(filename, &image, &len, NULL));
+    g_assert_cmpint(unlink(filename), ==, 0);
+    g_assert_cmpuint(len, >=, sizeof(header) - 1 + 6);
+    g_assert_cmpmem(image, sizeof(header) - 1, header, sizeof(header) - 1);
+    g_assert_cmpmem(image + sizeof(header) - 1, 6, expected, 6);
+}
+#endif
+
+static void test_de_page_flip(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t gate = BIT(16) | BIT(17) | BIT(20) | BIT(22) | BIT(24);
+    const uint32_t first = DDR + 0x1000;
+    const uint32_t second = DDR + 0x2000;
+    const uint32_t payload = DDR + 0x3000;
+
+    qtest_writel(qts, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
+    qtest_writel(qts, CMU + 0xfa0, BIT(16) | BIT(18) | (3 << 8));
+    qtest_writel(qts, CMU + 0x220, BIT(17) | 1);
+    qtest_writel(qts, CMU + 0x224, 1);
+    qtest_writel(qts, CMU + 0x8c0, gate);
+    qtest_writel(qts, CMU + 0x8c4, gate);
+
+    const uint32_t fill[] = {
+        0x00300004, 0xffff0000,
+        0x001c0004, BIT(14),
+        0x01000020, 0, 0x00010002, 8, 0, first, 0, 0, 0,
+        0x00d00005, 0, 0,
+    };
+    qtest_writel(qts, ARTVG + 0x130, DDR);
+    qtest_writel(qts, ARTVG + 0x134, 256);
+    artvg_submit(qts, fill, ARRAY_SIZE(fill), 0);
+    g_assert_cmphex(qtest_readl(qts, ARTVG + 4), ==, 1);
+    qtest_writel(qts, second, 0xff00ff00);
+    qtest_writel(qts, second + 4, 0xff0000ff);
+
+    qtest_writel(qts, PLIC + DE_PORT0_IRQ * 4, 1);
+    qtest_writel(qts, PLIC + 0x2010, BIT(DE_PORT0_IRQ % 32));
+    qtest_writel(qts, DE, BIT(12) | 1);
+    g_assert_cmphex(qtest_readl(qts, DE + 8), ==, BIT(31));
+    qtest_writel(qts, DE + 8, BIT(31));
+    qtest_writel(qts, DE + 0x10, 1);
+    qtest_writel(qts, DE + 0x1000, 1);
+    qtest_writel(qts, DE + 0x1014, 0x32100001);
+    qtest_writel(qts, DE + 0x1020, 1);
+    qtest_writel(qts, DE + 0x1028, 8);
+    qtest_writel(qts, DE + 0x1060, first);
+    qtest_writel(qts, DE + 0x10110, 1);
+    qtest_writel(qts, DE + 0x10100, 1);
+    qtest_writel(qts, DE + 0x10104, BIT(5) | BIT(4));
+    qtest_clock_step(qts, 1000000);
+
+#ifdef CONFIG_PIXMAN
+    static const uint8_t red[] = { 255, 0, 0, 255, 0, 0 };
+    static const uint8_t green_blue[] = { 0, 255, 0, 0, 0, 255 };
+    de_check_image(qts, red);
+#endif
+
+    qtest_writel(qts, payload, second);
+    qtest_writel(qts, DDR, payload);
+    qtest_writel(qts, DDR + 4, 4);
+    qtest_writel(qts, DDR + 8, DE + 0x1060);
+    qtest_writel(qts, DDR + 12, 1);
+    qtest_writel(qts, DE + 0x20, DDR);
+    qtest_writel(qts, DE + 0x28, BIT(31) | 16);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x1060), ==, first);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x1060), ==, second);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(4) | 1);
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, DE_PORT0_IRQ);
+    qtest_writel(qts, DE + 0x10108, BIT(4) | 1);
+    qtest_writel(qts, PLIC + 0x200004, DE_PORT0_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, 0);
+#ifdef CONFIG_PIXMAN
+    de_check_image(qts, green_blue);
+#endif
+
+    qtest_writel(qts, DDR + 8, CMU + 0x8c0);
+    qtest_writel(qts, DE + 0x28, BIT(31) | 16);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(5) | 1);
+    g_assert_cmphex(qtest_readl(qts, CMU + 0x8c0), ==, gate);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x1060), ==, second);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -1141,5 +1242,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/mbox", test_mbox);
     qtest_add_func("/artinchip-d33x/ve-png", test_ve_png);
     qtest_add_func("/artinchip-d33x/artvg", test_artvg);
+    qtest_add_func("/artinchip-d33x/de-page-flip", test_de_page_flip);
     return g_test_run();
 }

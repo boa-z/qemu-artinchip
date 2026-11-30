@@ -9,6 +9,7 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/core/split-irq.h"
 #include "hw/display/artinchip_artvg.h"
+#include "hw/display/artinchip_de_v20.h"
 #include "hw/display/artinchip_ve.h"
 #include "hw/dma/artinchip_dma.h"
 #include "hw/gpio/artinchip_gpio.h"
@@ -79,6 +80,9 @@
 #define D33X_VE_IRQ 138
 #define D33X_ARTVG_BASE 0x18b00000
 #define D33X_ARTVG_IRQ 137
+#define D33X_DE_BASE 0x18a00000
+#define D33X_DE_TOP_IRQ 134
+#define D33X_DE_PORT0_IRQ 135
 #define D33X_I2C_BASE 0x19220000
 #define D33X_I2C_IRQ 140
 #define D33X_RT_I2C_BASE 0x08720000
@@ -203,6 +207,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *codec = qdev_new(TYPE_ARTINCHIP_CODEC);
     DeviceState *ve = qdev_new(TYPE_ARTINCHIP_VE);
     DeviceState *artvg = qdev_new(TYPE_ARTINCHIP_ARTVG);
+    DeviceState *de = qdev_new(TYPE_ARTINCHIP_DE_V20);
     DeviceState *rtc = qdev_new(TYPE_ARTINCHIP_RTC);
     DeviceState *gtc = qdev_new(TYPE_ARTINCHIP_GTC);
     DeviceState *wri = qdev_new(TYPE_ARTINCHIP_WRI);
@@ -308,6 +313,19 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(artvg), 0, D33X_ARTVG_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(artvg), 0,
                        qdev_get_gpio_in(plic, D33X_ARTVG_IRQ));
+
+    object_property_add_child(OBJECT(soc), "de", OBJECT(de));
+    qdev_connect_clock_in(de, "clock", qdev_get_clock_out(cmu, "de"));
+    qdev_connect_clock_in(de, "pixel-clock",
+                          qdev_get_clock_out(cmu, "disp0-pixel"));
+    qdev_connect_gpio_out_named(cmu, "de-reset", 0,
+                               qdev_get_gpio_in_named(de, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(de), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(de), 0, D33X_DE_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(de), 0,
+                       qdev_get_gpio_in(plic, D33X_DE_TOP_IRQ));
+    sysbus_connect_irq(SYS_BUS_DEVICE(de), 1,
+                       qdev_get_gpio_in(plic, D33X_DE_PORT0_IRQ));
 
     object_property_add_child(OBJECT(soc), "epwm", OBJECT(epwm));
     qdev_connect_clock_in(epwm, "clock", qdev_get_clock_out(cmu, "pwmcs"));

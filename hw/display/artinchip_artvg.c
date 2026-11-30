@@ -2,14 +2,13 @@
 
 #include "qemu/osdep.h"
 #include "qemu/log.h"
-#include "qemu/rcu.h"
 #include "qemu/units.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/sysbus.h"
 #include "migration/vmstate.h"
-#include "system/dma.h"
 #include "hw/display/artinchip_artvg.h"
+#include "artinchip_graphics_dma.h"
 #include "artinchip_pixel.h"
 
 #define VG_INT_CTRL 0x000
@@ -51,23 +50,6 @@ typedef struct VGSurface {
     unsigned bpp;
 } VGSurface;
 
-static bool vg_ram_range(hwaddr addr, hwaddr len, bool write)
-{
-    hwaddr offset, translated = len;
-    MemoryRegion *region;
-
-    if (addr + len > (UINT64_C(1) << 40)) {
-        return false;
-    }
-    RCU_READ_LOCK_GUARD();
-    region = address_space_translate(&address_space_memory, addr, &offset,
-                                     &translated, write,
-                                     MEMTXATTRS_UNSPECIFIED);
-    return translated >= len && memory_region_is_ram(region) &&
-           !memory_region_is_ram_device(region) &&
-           !memory_region_is_rom(region);
-}
-
 static bool vg_surface(const uint32_t *regs, bool source, bool write,
                        unsigned width, unsigned height, VGSurface *surface)
 {
@@ -85,8 +67,9 @@ static bool vg_surface(const uint32_t *regs, bool source, bool write,
     return surface->bpp && extract32(size, 0, 14) == width &&
            extract32(size, 16, 14) == height &&
            (left + width) * surface->bpp <= surface->stride &&
-           vg_ram_range(surface->base, (height - 1) * (hwaddr)surface->stride +
-                        width * surface->bpp, write);
+           artinchip_graphics_ram(surface->base,
+                                  (height - 1) * (hwaddr)surface->stride +
+                                  width * surface->bpp, write);
 }
 
 static uint8_t *vg_read_surface(const VGSurface *surface,
@@ -240,7 +223,7 @@ static bool vg_run(ArtInChipARTVGState *s)
 
     if (!length || start >= capacity || length > capacity ||
         ((base | capacity | start | length) & 7) ||
-        !vg_ram_range(base, capacity, false)) {
+        !artinchip_graphics_ram(base, capacity, false)) {
         return false;
     }
     commands = g_try_malloc(length);
