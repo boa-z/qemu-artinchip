@@ -498,6 +498,44 @@ static void test_ve_jpeg_rgb(void)
     qtest_writel(qts, VE_JPEG_START, 1);
     qtest_clock_step(qts, 10000);
     g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, VE_JPEG_ERROR);
+
+    qtest_writel(qts, VE_JPEG_STATUS, 3);
+    qtest_memset(qts, output, 0x5a, 8 * stride);
+    qtest_writel(qts, VE_BASE + 0x24c, 0);
+    qtest_writel(qts, VE_BASE + 0x250, 0);
+    qtest_writel(qts, VE_BASE + 0x604, (16 << 16) | 8);
+    qtest_writel(qts, VE_BASE + 0x600, (4 << 17) | stride);
+    qtest_writel(qts, VE_BASE + 0x23c, 2);
+    qtest_writel(qts, VE_BASE + 0x240, (6 << 16) | 2);
+    qtest_writel(qts, VE_BASE + 0x244, (4 << 16) | 3);
+    qtest_writel(qts, VE_BASE + 0x248, (12 << 16) | 1);
+    g_assert_cmphex(qtest_readl(qts, VE_BASE + 0x248), ==, (12 << 16) | 1);
+    qtest_writel(qts, VE_JPEG_START, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_VE_IP), ==, 1);
+    for (unsigned row = 0; row < 8; row++) {
+        for (unsigned col = 0; col < stride / 4; col++) {
+            uint32_t color = 0x5a5a5a5a;
+
+            if (row >= 1 && row < 4 && col >= 3 && col < 7) {
+                color = col < 5 ? 0x8080807f : 0x8888887f;
+            }
+            g_assert_cmphex(qtest_readl(qts, output + row * stride + col * 4),
+                            ==, color);
+        }
+    }
+    qtest_writel(qts, VE_JPEG_STATUS, 3);
+    qtest_writel(qts, VE_BASE + 0x244, (11 << 16) | 3);
+    qtest_writel(qts, VE_JPEG_START, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, VE_JPEG_ERROR);
+    qtest_writel(qts, VE_JPEG_STATUS, 3);
+    qtest_writel(qts, VE_BASE + 0x244, (4 << 16) | 3);
+    qtest_writel(qts, VE_BASE + 0x248, (36 << 16) | 1);
+    qtest_writel(qts, VE_JPEG_START, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, VE_JPEG_ERROR);
 #endif
     qtest_quit(qts);
 }

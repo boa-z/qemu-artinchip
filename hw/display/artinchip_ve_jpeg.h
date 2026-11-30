@@ -17,6 +17,9 @@
 #define JPG_CLIP             0x028
 #define JPG_HANDLE           0x02c
 #define JPG_UV               0x030
+#define JPG_CLIP_SOURCE      0x034
+#define JPG_CLIP_SIZE        0x038
+#define JPG_CLIP_DEST        0x03c
 #define JPG_FRAME            0x040
 #define JPG_HUFF_INFO        0x080
 #define JPG_HUFF_ADDR        0x084
