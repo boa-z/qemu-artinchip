@@ -396,10 +396,14 @@ Support status
        using QMP at 1024 by 600.
    * - Video Engine
      - Partial v3.0 PNG and JPEG register windows, CMU clock/reset and
-       interrupt routing. Baseline JPEG decode into packed RGB uses
-       libjpeg and renders the stock boot logo and LVGL images. Packed
-       RGB supports power-of-two downscaling and the rotation and mirror
-       controls. QTest checks combined scaling and rotation, the aligned
+       interrupt routing. PNG clipping filters the source scanlines and
+       writes the selected rectangle to the programmed destination.
+       QTest checks pixels, stride padding, the output end address and
+       interrupt completion. The Luban-Lite ``pic_crop_test`` command
+       renders the rectangle into the UI framebuffer. Baseline JPEG decode
+       into packed RGB uses libjpeg and renders the stock boot logo and
+       LVGL images. Packed RGB supports power-of-two downscaling, rotation
+       and mirroring. QTest checks combined scaling and rotation, the aligned
        output offset, stride padding and error status for a short stride.
        The Luban-Lite ``pic_test`` command scaled a 384 by 256 color test
        image by one half, rotated it clockwise and rendered the 128 by 192
