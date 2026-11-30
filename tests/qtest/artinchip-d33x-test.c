@@ -1079,6 +1079,76 @@ static void test_i2c(void)
     qtest_quit(qts);
 }
 
+static void test_i2c_dma(void)
+{
+    const uint32_t data = I2C3 + 0x10;
+    const uint32_t tx_desc = SRAM + 0x200;
+    const uint32_t rx_desc = SRAM + 0x220;
+    const uint32_t port = 36;
+    const unsigned bytes = 12;
+    const uint32_t tx_task[] = {
+        cpu_to_le32(0xa1c86688),
+        cpu_to_le32((1u << 28) | (port << 16) | (2u << 9) | 1),
+        cpu_to_le32(0x100), cpu_to_le32(DDR), cpu_to_le32(data),
+        cpu_to_le32(2 * (bytes + 1)), 0, cpu_to_le32(0xfffffffc),
+    };
+    const uint32_t rx_task[] = {
+        cpu_to_le32(0xa1c86688),
+        cpu_to_le32((2u << 25) | (1u << 16) | (1u << 12) | port),
+        cpu_to_le32(0x100), cpu_to_le32(data), cpu_to_le32(DDR + 0x100),
+        cpu_to_le32(2 * bytes), 0, cpu_to_le32(0xfffffffc),
+    };
+    QTestState *qts;
+
+    if (!qtest_has_device("at24c-eeprom")) {
+        g_test_skip("AT24C EEPROM model is unavailable");
+        return;
+    }
+    qts = qtest_init(MACHINE
+                     " -device at24c-eeprom,bus=i2c3,address=0x50,rom-size=256");
+    qtest_writel(qts, CMU + 0x400, BIT(24) | BIT(22) | BIT(21));
+    qtest_writel(qts, CMU + 0x96c, BIT(24) | BIT(20));
+    qtest_writel(qts, I2C3, 0x53);
+    qtest_writel(qts, I2C3 + 0x04, 0x50);
+    qtest_writel(qts, I2C3 + 0x38, BIT(9));
+    qtest_writel(qts, I2C3 + 0x48, 1);
+    qtest_writel(qts, data, 0x20);
+    qtest_writew(qts, DDR, 0x20);
+    for (unsigned index = 0; index < bytes; index++) {
+        bool last = index + 1 == bytes;
+
+        qtest_writel(qts, data, (0x80 + index) | (last ? BIT(9) : 0));
+        qtest_writew(qts, DDR + 2 * (index + 1), BIT(8) |
+                     (!index ? BIT(10) : 0) | (last ? BIT(9) : 0));
+    }
+    qtest_writel(qts, I2C3 + 0x3c, BIT(9));
+    qtest_writel(qts, I2C3 + 0x88, 3);
+    qtest_memset(qts, DDR + 0x100, 0x5a, 2 * bytes);
+    qtest_memwrite(qts, tx_desc, tx_task, sizeof(tx_task));
+    qtest_memwrite(qts, rx_desc, rx_task, sizeof(rx_task));
+    qtest_writel(qts, DMA0, 0x707);
+    qtest_writel(qts, DMA0 + 0x108, tx_desc);
+    qtest_writel(qts, DMA0 + 0x188, rx_desc);
+    qtest_writel(qts, DMA0 + 0x100, 1);
+    qtest_writel(qts, DMA0 + 0x180, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, DMA0 + 0x40), ==, 0);
+    g_assert_cmphex(qtest_readw(qts, DDR + 0x100), ==, 0x5a5a);
+    qtest_writel(qts, I2C3 + 0x84, BIT(0) | BIT(1));
+    qtest_clock_step(qts, 100000);
+    g_assert_cmphex(qtest_readl(qts, DMA0 + 0x40), ==, 0x707);
+    g_assert_cmphex(qtest_readl(qts, PLIC + 0x1008) & BIT(0), ==, BIT(0));
+    g_assert_cmphex(qtest_readl(qts, PLIC + 0x1010) & BIT(15), ==, BIT(15));
+    g_assert_cmphex(qtest_readl(qts, I2C3 + 0x3c), ==, BIT(9));
+    g_assert_cmphex(qtest_readl(qts, I2C3 + 0x40) & 3, ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, I2C3 + 0x9c), ==, 0);
+    for (unsigned index = 0; index < bytes; index++) {
+        g_assert_cmphex(qtest_readw(qts, DDR + 0x100 + 2 * index), ==,
+                        0x80 + index);
+    }
+    qtest_quit(qts);
+}
+
 static void test_mbox(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -1676,6 +1746,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/usb-host", test_usb_host);
     qtest_add_func("/artinchip-d33x/usb-device", test_usb_device);
     qtest_add_func("/artinchip-d33x/i2c", test_i2c);
+    qtest_add_func("/artinchip-d33x/i2c-dma", test_i2c_dma);
     qtest_add_func("/artinchip-d33x/gpai", test_gpai);
     qtest_add_func("/artinchip-d33x/codec", test_codec);
     qtest_add_func("/artinchip-d33x/codec-dma-playback",

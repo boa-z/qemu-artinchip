@@ -30,6 +30,9 @@
 #define I2C_ENABLED    I2C_REG(0x4c)
 #define I2C_STATUS     I2C_REG(0x50)
 #define I2C_ABORT      I2C_REG(0x54)
+#define I2C_DMA_CTL    I2C_REG(0x84)
+#define I2C_DMA_TX_TL  I2C_REG(0x88)
+#define I2C_DMA_RX_TL  I2C_REG(0x8c)
 #define I2C_RX_THRESH  I2C_REG(0x90)
 #define I2C_TX_THRESH  I2C_REG(0x94)
 #define I2C_TX_LEVEL   I2C_REG(0x98)
@@ -51,6 +54,8 @@
 #define ENABLE_ON        BIT(0)
 #define ENABLE_ABORT     BIT(1)
 #define ENABLE_TX_BLOCK  BIT(2)
+#define DMA_TX_ENABLE    BIT(0)
+#define DMA_RX_ENABLE    BIT(1)
 #define IRQ_RX_UNDER     BIT(0)
 #define IRQ_RX_OVER      BIT(1)
 #define IRQ_RX_FULL      BIT(2)
@@ -79,6 +84,8 @@ struct ArtInChipI2CState {
     I2CBus *bus;
     Clock *clock;
     qemu_irq irq;
+    qemu_irq dma_tx;
+    qemu_irq dma_rx;
     char *bus_name;
     Fifo8 rx;
     uint32_t regs[I2C_REGS];
@@ -107,8 +114,19 @@ static bool artinchip_i2c_clock_enabled(ArtInChipI2CState *s)
 static void artinchip_i2c_update_irq(ArtInChipI2CState *s)
 {
     uint32_t pending = artinchip_i2c_raw_irqs(s) & s->regs[I2C_IRQ_MASK];
+    bool clock_enabled = artinchip_i2c_clock_enabled(s);
+    bool dma_enabled = s->v20 && clock_enabled &&
+                       (s->regs[I2C_ENABLE] & ENABLE_ON) &&
+                       !(s->regs[I2C_IRQ_RAW] & IRQ_ABORT);
 
-    qemu_set_irq(s->irq, artinchip_i2c_clock_enabled(s) && pending != 0);
+    qemu_set_irq(s->irq, clock_enabled && pending != 0);
+    qemu_set_irq(s->dma_tx, dma_enabled &&
+                 (s->regs[I2C_DMA_CTL] & DMA_TX_ENABLE) &&
+                 !(s->regs[I2C_ENABLE] & ENABLE_TX_BLOCK) &&
+                 !fifo8_is_full(&s->rx));
+    qemu_set_irq(s->dma_rx, dma_enabled &&
+                 (s->regs[I2C_DMA_CTL] & DMA_RX_ENABLE) &&
+                 fifo8_num_used(&s->rx) > s->regs[I2C_DMA_RX_TL]);
 }
 
 static void artinchip_i2c_clock_update(void *opaque, ClockEvent event)
@@ -203,8 +221,10 @@ static uint64_t artinchip_i2c_read(void *opaque, hwaddr addr, unsigned size)
         artinchip_i2c_update_irq(s);
         return status;
     case I2C_IRQ_RAW:
-    case I2C_IRQ_CLEAR:
         return artinchip_i2c_raw_irqs(s);
+    case I2C_IRQ_CLEAR:
+        status = artinchip_i2c_raw_irqs(s);
+        return s->v20 ? status & s->regs[I2C_IRQ_MASK] : status;
     case I2C_ENABLED:
         return s->regs[I2C_ENABLE] & ENABLE_ON;
     case I2C_STATUS:
@@ -279,6 +299,17 @@ static void artinchip_i2c_write(void *opaque, hwaddr addr, uint64_t value,
     case I2C_TX_THRESH:
         s->regs[reg] = MIN(value & 0xff, I2C_FIFO_DEPTH - 1);
         break;
+    case I2C_DMA_CTL:
+        if (s->v20) {
+            s->regs[reg] = value & (DMA_TX_ENABLE | DMA_RX_ENABLE);
+        }
+        break;
+    case I2C_DMA_TX_TL:
+    case I2C_DMA_RX_TL:
+        if (s->v20) {
+            s->regs[reg] = MIN(value & 0xff, I2C_FIFO_DEPTH - 1);
+        }
+        break;
     default:
         qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
                       __func__, addr);
@@ -290,7 +321,10 @@ static void artinchip_i2c_write(void *opaque, hwaddr addr, uint64_t value,
 static bool artinchip_i2c_accepts(void *opaque, hwaddr addr, unsigned size,
                                  bool write, MemTxAttrs attrs)
 {
-    return size == 4 || (!write && addr == I2C_DATA * 4 && size == 1);
+    ArtInChipI2CState *s = opaque;
+
+    return size == 4 || (addr == I2C_DATA * 4 &&
+                         ((!write && size == 1) || (s->v20 && size == 2)));
 }
 
 static const MemoryRegionOps artinchip_i2c_ops = {
@@ -312,6 +346,8 @@ static void artinchip_i2c_init(Object *obj)
     s->clock = qdev_init_clock_in(DEVICE(s), "clock", artinchip_i2c_clock_update,
                                  s, ClockUpdate);
     qdev_init_gpio_in_named(DEVICE(s), artinchip_i2c_reset_in, "reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->dma_tx, "dma-tx", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->dma_rx, "dma-rx", 1);
     memory_region_init_io(&s->iomem, obj, &artinchip_i2c_ops, s,
                           TYPE_ARTINCHIP_I2C, I2C_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->iomem);
