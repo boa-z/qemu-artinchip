@@ -87,6 +87,30 @@ luma buffers match their reference pixels. QTest also checks strided PNG
 pixel writes, AXI clock gating, interrupt acknowledgment and reset. The
 v5.1 AVC register interface remains unimplemented.
 
+Display and graphics
+--------------------
+
+ARTVG v1.0 fetches commands and packed RGB surfaces from guest RAM. It
+supports solid fill, untransformed blits, and a subset of alpha blending,
+with completion and error interrupts. DE v2.0 port 0 fetches its command
+descriptors and scanout buffer from guest RAM. The display clock drives
+vblank and the pending buffer becomes active at the frame boundary. The
+Demo132 display path uses DSI0, the separate TX D-PHY0 and the panel mode
+programmed by the EK79007AD driver. GPIO C7 controls the backlight. The
+D-PHY model covers digital bring-up. QTest checks pixel contents, a page
+flip, PHY gating, and backlight blanking.
+
+The stock Demo132 NAND kernel enables DRM but leaves
+``CONFIG_ARTINCHIP_ARTVG`` and ``CONFIG_ARTINCHIP_MIPI_DSI`` disabled.
+To run the SDK graphics tests, build the SDK kernel with both options and
+``CONFIG_DRM_PANEL_FITIPOWER_EK79007AD`` enabled. Boot with the SDK DTB and
+enable the backlight through the Linux backlight device if the bootloader
+has left it off. The SDK ``artvg_clear_drm`` and ``artvg_blit_drm``
+applications were verified with the stock NAND root filesystem and the
+separately built kernel. The clear test checks all 614,400 pixels of the
+1024 by 600 QMP screen dump. The blit test compares the 28,800-pixel image
+against the SDK source asset with rotation and mirroring disabled.
+
 Building and running the boot ROM
 --------------------------------
 
