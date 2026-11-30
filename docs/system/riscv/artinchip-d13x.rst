@@ -268,9 +268,14 @@ without an override use the ``sample-code`` device property. QTest
 checks that both PSADC queues deliver distinct channel tags and sample
 codes through DMA to PSRAM, with PSADC and DMA interrupts at the CLIC.
 The GPAI V1.0 model handles CPU-driven single and periodic sampling,
-FIFO counts and interrupt delivery to CLIC. It supplies deterministic
-midscale samples and uses a nominal 24 MHz clock for acquisition timing.
-Analog inputs, DMA and threshold alarms are unmodeled. See the
+FIFO samples, high and low threshold alarms, and interrupt delivery to
+CLIC. Threshold alarms use the programmed hysteresis and can discard
+samples before they enter the FIFO. The model starts periodic sampling
+with both alarms inactive. It uses a nominal 24 MHz acquisition clock.
+Each channel defaults to midscale, and ``channel0-sample-code`` through
+``channel7-sample-code`` on ``/machine/soc/gpai`` accept 12-bit values via
+QMP. Changes affect subsequent conversions. Continuous analog inputs
+and GPAI DMA are unmodeled. See the
 `D13x GPAI register reference
 <https://aicdoc.artinchip.com/topics/ic/gpai/gpai-register-d13x.html>`__.
 

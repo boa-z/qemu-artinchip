@@ -1642,6 +1642,71 @@ static void test_gpai_single_sample(void)
     qtest_quit(qts);
 }
 
+static void test_gpai_periodic_alarms(void)
+{
+    const uint32_t irq_enable = BIT(4) | BIT(5) | BIT(6) | BIT(7);
+    const struct {
+        uint16_t sample;
+        uint32_t event;
+        unsigned queued;
+    } conversions[] = {
+        { 0x700, 0,       1 },
+        { 0xa00, 0,       2 },
+        { 0xb00, BIT(20), 2 },
+        { 0x980, 0,       2 },
+        { 0x900, 0,       2 },
+        { 0x880, BIT(21), 3 },
+        { 0x200, BIT(22), 3 },
+        { 0x350, 0,       3 },
+        { 0x400, 0,       3 },
+        { 0x480, BIT(23), 4 },
+    };
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+
+    qtest_writel(qts, CMU_GPAI, 0x3000);
+    qtest_writel(qts, GPAI_BASE, BIT(15) | BIT(0));
+    qtest_writel(qts, GPAI_BASE + 4, BIT(7));
+    qtest_writel(qts, GPAI_CH7_BASE + 0x04, irq_enable);
+    qtest_writel(qts, GPAI_CH7_BASE + 0x08, 48);
+    qtest_writel(qts, GPAI_CH7_BASE + 0x10, 0x09000a00);
+    qtest_writel(qts, GPAI_CH7_BASE + 0x14, 0x04000300);
+    qtest_writel(qts, GPAI_CH7_BASE + 0x18, BIT(5) | BIT(4) | BIT(1) | BIT(0));
+    qtest_writel(qts, GPAI_CH7_BASE, 0x2f02);
+
+    for (unsigned index = 0; index < ARRAY_SIZE(conversions); index++) {
+        uint32_t event = conversions[index].event;
+
+        qtest_qmp_assert_success(qts, "{'execute':'qom-set','arguments':{"
+                                 "'path':'/machine/soc/gpai',"
+                                 "'property':'channel7-sample-code',"
+                                 "'value':%u}}", conversions[index].sample);
+        qtest_clock_step(qts, 2000);
+        g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE + 0x04), ==,
+                        event | irq_enable);
+        g_assert_cmphex(qtest_readb(qts, CLIC_GPAI_IP), ==, event != 0);
+        g_assert_cmpuint(qtest_readl(qts, GPAI_CH7_BASE + 0x20) >> 24, ==,
+                         conversions[index].queued);
+        qtest_writel(qts, GPAI_CH7_BASE + 0x04, event | irq_enable);
+        g_assert_cmphex(qtest_readb(qts, CLIC_GPAI_IP), ==, 0);
+    }
+
+    qtest_writel(qts, GPAI_CH7_BASE, 0x2f00);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE + 0x24), ==, 0x700);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE + 0x24), ==, 0xa00);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE + 0x24), ==, 0x880);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE + 0x24), ==, 0x480);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE + 0x20), ==, 0);
+
+    qtest_writel(qts, GPAI_CH7_BASE + 0x18, BIT(6) | BIT(1) | BIT(0));
+    qtest_writel(qts, GPAI_CH7_BASE, 0x2f02);
+    qtest_clock_step(qts, 2000);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE + 0x20), ==, 0);
+    qtest_writel(qts, GPAI_CH7_BASE, 0x2f01);
+    qtest_clock_step(qts, 2000);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7_BASE + 0x24), ==, 0x480);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -1684,5 +1749,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/rtc-alarm", test_rtc_alarm);
     qtest_add_func("/artinchip-demo88/gpai-single-sample",
                    test_gpai_single_sample);
+    qtest_add_func("/artinchip-demo88/gpai-periodic-alarms",
+                   test_gpai_periodic_alarms);
     return g_test_run();
 }
