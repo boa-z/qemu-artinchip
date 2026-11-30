@@ -303,9 +303,7 @@ static AVCBits avc_slice_header(unsigned frame_bits, uint32_t deblock,
     return slice;
 }
 
-static bool avc_payload(AVCStream *stream, const AVCBits *slice,
-                        const uint32_t *input, uint32_t control,
-                        bool predicted)
+static uint8_t *avc_read_input(const uint32_t *input, unsigned prefix)
 {
     MemTxAttrs attrs = { .memory = true };
     hwaddr base = input[(AVC_INPUT_START - AVC_INPUT_VALID) / 4];
@@ -315,27 +313,43 @@ static bool avc_payload(AVCStream *stream, const AVCBits *slice,
     unsigned shift = offset % 8;
     uint64_t bits = (uint64_t)length + shift;
     uint64_t size = bits / 8;
-    unsigned prefix = MIN(offset / 8, 2);
     hwaddr address = base + offset / 8 - prefix;
     size_t tail, head;
     g_autofree uint8_t *data = NULL;
-    unsigned zeros = 0;
 
     if (!size || size > AVC_MAX_BYTES || bits % 8 || end < base ||
         base + offset / 8 > end || size > end - base + 1) {
-        return false;
+        return NULL;
     }
     tail = MIN(size + prefix, end - address + 1);
     head = size + prefix - tail;
     if (!artinchip_ve_dma_range(address, tail, false) ||
         (head && !artinchip_ve_dma_range(base, head, false))) {
-        return false;
+        return NULL;
     }
     data = g_try_malloc(size + prefix);
     if (!data || dma_memory_read(&address_space_memory, address, data,
                                  tail, attrs) != MEMTX_OK ||
         (head && dma_memory_read(&address_space_memory, base, data + tail,
                                  head, attrs) != MEMTX_OK)) {
+        return NULL;
+    }
+    return g_steal_pointer(&data);
+}
+
+static bool avc_payload(AVCStream *stream, const AVCBits *slice,
+                        const uint32_t *input, uint32_t control,
+                        bool predicted)
+{
+    uint32_t offset = input[(AVC_INPUT_OFFSET - AVC_INPUT_VALID) / 4];
+    unsigned shift = offset % 8;
+    unsigned prefix = MIN(offset / 8, 2);
+    uint64_t size = ((uint64_t)input[(AVC_INPUT_BITS - AVC_INPUT_VALID) / 4] +
+                     shift) / 8;
+    g_autofree uint8_t *data = avc_read_input(input, prefix);
+    unsigned zeros = 0;
+
+    if (!data) {
         return false;
     }
     avc_nal(stream, predicted ? 0x41 : 0x65, slice);
@@ -393,6 +407,92 @@ static bool avc_picture(const uint32_t *pic, uint32_t sps, unsigned width,
         }
     }
     return true;
+}
+
+unsigned artinchip_ve_decode_pcm_slice(uint32_t sps, const uint32_t *input,
+                                      const uint32_t *pic, unsigned first)
+{
+    const unsigned samples = 384;
+    unsigned mb_width = extract32(sps, 8, 7) + 1;
+    unsigned mb_height = extract32(sps, 0, 7) + 1;
+    unsigned stride = pic[0] & 0xffff;
+    bool interleave = sps & BIT(19);
+    unsigned order = !!(sps & BIT(20));
+    unsigned shift = input[(AVC_INPUT_OFFSET - AVC_INPUT_VALID) / 4] % 8;
+    uint64_t bits = (uint64_t)input[(AVC_INPUT_BITS - AVC_INPUT_VALID) / 4] +
+                    shift;
+    unsigned limit = mb_width * mb_height - first;
+    unsigned cursor = shift;
+    unsigned count = 0;
+    g_autofree uint8_t *data = NULL;
+    g_autoptr(GArray) offsets = NULL;
+    MemTxAttrs attrs = { .memory = true };
+
+    if (first >= mb_width * mb_height || bits % 8 ||
+        bits > (limit * (samples + 2) + 1) * 8 ||
+        !avc_picture(pic, sps, mb_width * 16, mb_height * 16, true)) {
+        return 0;
+    }
+    data = avc_read_input(input, 0);
+    if (!data) {
+        return 0;
+    }
+    offsets = g_array_sized_new(false, false, sizeof(unsigned), limit);
+    while (bits - cursor > 8) {
+        unsigned code = 0;
+        unsigned start = ROUND_UP(cursor + 9, 8) / 8;
+
+        if (count == limit || start + samples >= bits / 8) {
+            return 0;
+        }
+        for (unsigned bit = cursor; bit < start * 8; bit++) {
+            code = (code << 1) | ((data[bit / 8] >> (7 - bit % 8)) & 1);
+        }
+        if (code != (26U << (start * 8 - cursor - 9))) {
+            return 0;
+        }
+        g_array_append_val(offsets, start);
+        cursor = (start + samples) * 8;
+        count++;
+    }
+    if (bits - cursor != 8 || data[cursor / 8] != 0x80) {
+        return 0;
+    }
+
+    for (unsigned index = 0; index < count; index++) {
+        unsigned mb = first + index;
+        unsigned x = mb % mb_width;
+        unsigned y = mb / mb_width;
+        const uint8_t *block = data + g_array_index(offsets, unsigned, index);
+
+        for (unsigned plane = 0; plane < (interleave ? 2 : 3); plane++) {
+            unsigned side = plane ? 8 : 16;
+            bool planar = plane && !interleave;
+            unsigned pitch = stride >> planar;
+            unsigned bytes = side << (plane && interleave);
+            hwaddr addr = (hwaddr)pic[2 + plane] +
+                          y * side * pitch + x * bytes;
+
+            for (unsigned row = 0; row < side; row++) {
+                const uint8_t *src = block + (plane ? 192 + plane * 64 : 0) +
+                                     row * side;
+                uint8_t uv[16];
+
+                if (plane && interleave) {
+                    for (unsigned col = 0; col < side; col++) {
+                        uv[col * 2 + order] = src[col];
+                        uv[col * 2 + !order] = src[64 + col];
+                    }
+                    src = uv;
+                }
+                if (dma_memory_write(&address_space_memory, addr + row * pitch,
+                                     src, bytes, attrs) != MEMTX_OK) {
+                    return 0;
+                }
+            }
+        }
+    }
+    return count;
 }
 
 static bool avc_reference(AVCStream *stream, const uint32_t *pic, uint32_t sps,
