@@ -93,6 +93,7 @@ struct ArtInChipQSPIState {
     bool cs_active;
     bool irq_level;
     bool v34;
+    bool internal_dma;
     uint32_t cfg;
     uint32_t tcfg;
     uint32_t icr;
@@ -110,6 +111,11 @@ struct ArtInChipQSPIState {
     uint32_t phactl;
     uint32_t idma[5];
 };
+
+static bool artinchip_qspi_has_idma(const ArtInChipQSPIState *s)
+{
+    return s->internal_dma || s->v34;
+}
 
 static void artinchip_qspi_update_irq(ArtInChipQSPIState *s)
 {
@@ -141,8 +147,10 @@ static void artinchip_qspi_update_requests(ArtInChipQSPIState *s)
     unsigned tx = fifo8_num_used(&s->tx);
 
     qemu_set_irq(s->rx_request, enabled && (s->fctl & FCTL_RX_DMA) &&
+                 !(s->cfg & CFG_RX_IDMA) &&
                  rx && (rx > extract32(s->fctl, 0, 8) || !s->remaining));
     qemu_set_irq(s->tx_request, enabled && (s->fctl & FCTL_TX_DMA) &&
+                 !(s->cfg & CFG_TX_IDMA) &&
                  tx < MIN(extract32(s->fctl, 16, 8), FIFO_DEPTH));
 }
 
@@ -354,7 +362,8 @@ static uint64_t artinchip_qspi_read(void *opaque, hwaddr offset, unsigned size)
     case QSPI_DCR:
         return s->dcr;
     case QSPI_IDMA_TXLEN ... QSPI_IDMA_BCFG:
-        return s->v34 ? s->idma[(offset - QSPI_IDMA_TXLEN) / 4] : 0;
+        return artinchip_qspi_has_idma(s) ?
+               s->idma[(offset - QSPI_IDMA_TXLEN) / 4] : 0;
     case ARTINCHIP_QSPI_RXD:
         old_levels = artinchip_qspi_fifo_levels(s);
         for (unsigned index = 0; index < size; index++) {
@@ -414,7 +423,8 @@ static void artinchip_qspi_write(void *opaque, hwaddr offset, uint64_t value,
 {
     ArtInChipQSPIState *s = opaque;
     uint32_t old_levels = artinchip_qspi_fifo_levels(s);
-    uint32_t irq_mask = IRQ_MASK | (s->v34 ? IRQ_IDMA_MASK : 0);
+    bool idma = artinchip_qspi_has_idma(s);
+    uint32_t irq_mask = IRQ_MASK | (idma ? IRQ_IDMA_MASK : 0);
 
     if (!s->bus_enabled) {
         return;
@@ -425,7 +435,7 @@ static void artinchip_qspi_write(void *opaque, hwaddr offset, uint64_t value,
             artinchip_qspi_reset(OBJECT(s), RESET_TYPE_COLD);
         }
         s->cfg = value & (CFG_ENABLE | CFG_MASTER | CFG_PAUSE);
-        if (s->v34) {
+        if (idma) {
             s->cfg |= value & (CFG_RX_IDMA | CFG_TX_IDMA);
         }
         artinchip_qspi_update_cs(s);
@@ -488,7 +498,7 @@ static void artinchip_qspi_write(void *opaque, hwaddr offset, uint64_t value,
         s->dcr = value & 0x1f;
         break;
     case QSPI_IDMA_TXLEN ... QSPI_IDMA_BCFG:
-        if (s->v34) {
+        if (idma) {
             s->idma[(offset - QSPI_IDMA_TXLEN) / 4] = value;
         }
         break;
@@ -595,6 +605,24 @@ static const VMStateDescription vmstate_artinchip_qspi_v34 = {
     },
 };
 
+static bool artinchip_qspi_idma_needed(void *opaque)
+{
+    const ArtInChipQSPIState *s = ARTINCHIP_QSPI(opaque);
+
+    return s->internal_dma && !s->v34;
+}
+
+static const VMStateDescription vmstate_artinchip_qspi_idma = {
+    .name = TYPE_ARTINCHIP_QSPI "/idma",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_qspi_idma_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_ARRAY(idma, ArtInChipQSPIState, 5),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_artinchip_qspi = {
     .name = TYPE_ARTINCHIP_QSPI,
     .version_id = 1,
@@ -625,6 +653,7 @@ static const VMStateDescription vmstate_artinchip_qspi = {
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_artinchip_qspi_v34,
+        &vmstate_artinchip_qspi_idma,
         NULL
     },
 };
@@ -632,6 +661,7 @@ static const VMStateDescription vmstate_artinchip_qspi = {
 static const Property artinchip_qspi_properties[] = {
     DEFINE_PROP_STRING("bus-name", ArtInChipQSPIState, bus_name),
     DEFINE_PROP_BOOL("v34", ArtInChipQSPIState, v34, false),
+    DEFINE_PROP_BOOL("internal-dma", ArtInChipQSPIState, internal_dma, false),
 };
 
 static void artinchip_qspi_class_init(ObjectClass *klass, const void *data)

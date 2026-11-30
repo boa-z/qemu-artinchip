@@ -40,9 +40,17 @@
 #define QSPI_ISTS 0x10400014
 #define QSPI_TBC 0x10400030
 #define QSPI_TWC 0x10400034
+#define QSPI_IDMA_TXLEN 0x1040008c
+#define QSPI_IDMA_RXLEN 0x10400090
+#define QSPI_IDMA_TXADDR 0x10400094
+#define QSPI_IDMA_RXADDR 0x10400098
+#define QSPI_IDMA_BCFG 0x1040009c
 #define QSPI_TXD 0x10400200
 #define QSPI_RXD 0x10400300
 #define QSPI_DONE (1U << 12)
+#define QSPI_IDMA_ERROR BIT(20)
+#define QSPI_IDMA_RX_DONE BIT(22)
+#define QSPI_IDMA_TX_DONE BIT(23)
 #define CLIC_QSPI0_IP (0x20801000 + 44 * 4)
 #define CLIC_USB_EHCI_IP (0x20801000 + 35 * 4)
 #define CLIC_USB_OHCI_IP (0x20801000 + 36 * 4)
@@ -285,6 +293,106 @@ static void test_nand_route(void)
     g_assert_cmphex(qtest_readb(qts, CLIC_QSPI0_IP), ==, 1);
     qtest_writel(qts, QSPI_ISTS, QSPI_DONE);
     g_assert_cmphex(qtest_readb(qts, CLIC_QSPI0_IP), ==, 0);
+    qtest_quit(qts);
+    unlink(path);
+}
+
+static void qspi_pio_command(QTestState *qts, uint32_t bytes, unsigned length)
+{
+    qtest_writel(qts, QSPI_CFG, 0x83);
+    qtest_writel(qts, QSPI_TBC, length);
+    qtest_writel(qts, QSPI_TWC, length);
+    qtest_writel(qts, QSPI_TCFG, 0x80000104);
+    for (unsigned index = 0; index < length; index++) {
+        qtest_writeb(qts, QSPI_TXD, bytes >> (8 * index));
+    }
+    qtest_writel(qts, QSPI_ISTS, QSPI_DONE);
+}
+
+static void qspi_idma_complete(QTestState *qts, uint32_t expected)
+{
+    const uint32_t mask = QSPI_DONE | QSPI_IDMA_ERROR |
+                          QSPI_IDMA_RX_DONE | QSPI_IDMA_TX_DONE;
+
+    g_assert_cmphex(qtest_readl(qts, QSPI_ISTS) & mask, ==, expected);
+    g_assert_cmphex(qtest_readb(qts, CLIC_QSPI0_IP), ==, 1);
+    qtest_writel(qts, QSPI_ISTS, expected);
+    g_assert_cmphex(qtest_readb(qts, CLIC_QSPI0_IP), ==, 0);
+}
+
+static void test_nand_idma(void)
+{
+    const uint32_t tx = PSRAM_BASE + 0x100;
+    const uint32_t rx = PSRAM_BASE + 0x200;
+    const uint8_t read_cache[] = { 0x03, 0, 0, 0 };
+    uint8_t page[2048 + 64];
+    uint8_t program[3 + 160] = { 0x02, 0, 0 };
+    uint8_t result[160];
+    g_autofree char *path = NULL;
+    int fd = g_file_open_tmp("qemu-d13x-idma-XXXXXX", &path, NULL);
+    QTestState *qts;
+
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(ftruncate(fd, NAND_IMAGE_SIZE), ==, 0);
+    memset(page, 0xff, sizeof(page));
+    g_assert_cmpint(write(fd, page, sizeof(page)), ==, sizeof(page));
+    close(fd);
+    qts = qtest_initf("-M artinchip-demo88-nand "
+                      "-drive if=none,format=raw,id=nand,file=%s "
+                      "-device w25n01gv,bus=qspi0,drive=nand", path);
+    qtest_writel(qts, CMU_QSPI0, 0x3100);
+    qspi_pio_command(qts, 0x00a01f, 3);
+    qspi_pio_command(qts, 0x06, 1);
+
+    for (unsigned index = 0; index < sizeof(result); index++) {
+        program[3 + index] = index * 31 + 7;
+    }
+    qtest_memwrite(qts, tx, program, sizeof(program));
+    qtest_writel(qts, QSPI_ICR, QSPI_IDMA_TX_DONE);
+    qtest_writel(qts, QSPI_CFG, 0x93);
+    qtest_writel(qts, QSPI_IDMA_BCFG, 0x0a04);
+    qtest_writel(qts, QSPI_IDMA_TXLEN, sizeof(program));
+    qtest_writel(qts, QSPI_IDMA_TXADDR, tx);
+    qtest_writel(qts, QSPI_TBC, sizeof(program));
+    qtest_writel(qts, QSPI_TWC, sizeof(program));
+    qtest_writel(qts, QSPI_TCFG, 0x80000104);
+    g_assert_cmphex(qtest_readb(qts, CLIC_QSPI0_IP), ==, 0);
+    qtest_clock_step(qts, SCALE_US);
+    qspi_idma_complete(qts, QSPI_DONE | QSPI_IDMA_TX_DONE);
+    g_assert_cmpuint(qtest_readl(qts, QSPI_IDMA_TXLEN), ==, 0);
+
+    qspi_pio_command(qts, 0x10, 4);
+    qtest_clock_step(qts, SCALE_MS);
+    qspi_pio_command(qts, 0x13, 4);
+    qtest_clock_step(qts, SCALE_MS);
+
+    qtest_memwrite(qts, tx, read_cache, sizeof(read_cache));
+    qtest_writel(qts, QSPI_CFG, 0x9b);
+    qtest_writel(qts, QSPI_ICR, QSPI_IDMA_RX_DONE | QSPI_IDMA_ERROR);
+    qtest_writel(qts, QSPI_IDMA_TXLEN, sizeof(read_cache));
+    qtest_writel(qts, QSPI_IDMA_RXLEN, sizeof(result));
+    qtest_writel(qts, QSPI_IDMA_TXADDR, tx);
+    qtest_writel(qts, QSPI_IDMA_RXADDR, rx);
+    qtest_writel(qts, QSPI_TBC, sizeof(read_cache) + sizeof(result));
+    qtest_writel(qts, QSPI_TWC, sizeof(read_cache));
+    qtest_writel(qts, QSPI_TCFG, 0x80000104);
+    g_assert_cmphex(qtest_readb(qts, CLIC_QSPI0_IP), ==, 0);
+    qtest_clock_step(qts, SCALE_US);
+    qspi_idma_complete(qts, QSPI_DONE | QSPI_IDMA_RX_DONE | QSPI_IDMA_TX_DONE);
+    qtest_memread(qts, rx, result, sizeof(result));
+    g_assert_cmpmem(result, sizeof(result), program + 3, sizeof(result));
+
+    qtest_writel(qts, QSPI_IDMA_TXLEN, sizeof(read_cache));
+    qtest_writel(qts, QSPI_IDMA_RXLEN, sizeof(result));
+    qtest_writel(qts, QSPI_IDMA_TXADDR, tx);
+    qtest_writel(qts, QSPI_IDMA_RXADDR, QSPI_TXD);
+    qtest_writel(qts, QSPI_TCFG, 0x80000104);
+    qspi_idma_complete(qts, QSPI_IDMA_TX_DONE | QSPI_IDMA_ERROR);
+    g_assert_cmphex(qtest_readl(qts, QSPI_TCFG) & BIT(31), ==, 0);
+    qtest_writel(qts, CMU_QSPI0, 0);
+    qtest_writel(qts, CMU_QSPI0, 0x3100);
+    g_assert_cmphex(qtest_readl(qts, QSPI_IDMA_BCFG), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, QSPI_CFG), ==, 0x80);
     qtest_quit(qts);
     unlink(path);
 }
@@ -941,6 +1049,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/gtc-gate", test_gtc_gate);
     qtest_add_func("/artinchip-demo88/syscfg-and-sram", test_syscfg_and_sram);
     qtest_add_func("/artinchip-demo88/nand-route", test_nand_route);
+    qtest_add_func("/artinchip-demo88/nand-idma", test_nand_idma);
     for (unsigned index = 0; index < UART_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("/artinchip-demo88/uart%u-dma",
                                                 index);

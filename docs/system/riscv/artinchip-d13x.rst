@@ -396,9 +396,11 @@ Support status
    * - DMA, QSPI0 and SPI NAND
      - Common FIFO and DMA register paths at the native addresses.
        Demonstrated JEDEC ID and CLIC IRQ 44 with a W25N01GV backend.
-       QSPI v1.1 internal DMA, display modes and on-die ECC correction
-       are unimplemented. The NAND model reports an ECC failure for
-       unreadable pages and exposes backend OOB bytes to the guest.
+       QSPI v1.1 internal DMA programs and reads NAND data through PSRAM
+       and signals completion or a memory transaction error to CLIC.
+       Burst timing, display modes and on-die ECC correction are
+       unimplemented. The NAND model reports an ECC failure for unreadable
+       pages and exposes backend OOB bytes to the guest.
    * - NAND boot chain
      - The functional ROM and official SPL cold-boot RT-Thread from the
        SDK FIT. The shell, FAT remap and persistence across QEMU processes
