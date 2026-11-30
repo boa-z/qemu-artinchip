@@ -1,0 +1,181 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "qapi/error.h"
+#include "hw/char/dw8250.h"
+#include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
+#include "hw/gpio/artinchip_gpio.h"
+#include "hw/intc/riscv_aclint.h"
+#include "hw/intc/sifive_plic.h"
+#include "hw/misc/artinchip_cmu_v31.h"
+#include "hw/misc/artinchip_syscfg.h"
+#include "hw/misc/artinchip_wri.h"
+#include "hw/riscv/artinchip_d33x.h"
+#include "hw/rtc/artinchip_rtc.h"
+#include "hw/ssi/artinchip_qspi.h"
+#include "system/address-spaces.h"
+#include "system/system.h"
+
+#define D33X_PLIC_BASE 0x20000000
+#define D33X_PLIC_SIZE 0x300000
+#define D33X_PLIC_SOURCES 160
+#define D33X_CLINT_BASE 0x24000000
+#define D33X_TIMEBASE_HZ 4000000
+#define D33X_UART0_BASE 0x18710000
+#define D33X_UART0_IRQ 120
+#define D33X_UART0_CLOCK_HZ 60000000
+#define D33X_QSPI0_BASE 0x10400000
+#define D33X_QSPI0_IRQ 80
+#define D33X_CMU_BASE 0x18020000
+#define D33X_PRCM_BASE 0x08020000
+#define D33X_GPIO_BASE 0x10700000
+#define D33X_RT_GPIO_BASE 0x01700000
+#define D33X_SYSCFG_BASE 0x18000000
+#define D33X_RTC_BASE 0x09030000
+#define D33X_RTC_IRQ 33
+#define D33X_WRI_BASE 0x0900f000
+
+static DeviceState *artinchip_d33x_gpio(ArtInChipD33xState *soc,
+                                      DeviceState *plic, const char *name,
+                                      hwaddr base, unsigned irq,
+                                      unsigned banks)
+{
+    DeviceState *gpio = qdev_new(TYPE_ARTINCHIP_GPIO);
+
+    object_property_add_child(OBJECT(soc), name, OBJECT(gpio));
+    qdev_prop_set_bit(gpio, "contiguous-banks", true);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(gpio), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(gpio), 0, base);
+    for (unsigned bank = 0; bank < banks; bank++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(gpio), bank,
+                           qdev_get_gpio_in(plic, irq + bank));
+    }
+    return gpio;
+}
+
+static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
+{
+    ArtInChipD33xState *soc = ARTINCHIP_D33X(dev);
+    MemoryRegion *sysmem = get_system_memory();
+    DeviceState *uart = qdev_new(TYPE_DW8250);
+    DeviceState *plic;
+    DeviceState *qspi = qdev_new(TYPE_ARTINCHIP_QSPI);
+    DeviceState *cmu = qdev_new(TYPE_ARTINCHIP_CMU_V31);
+    DeviceState *prcm = qdev_new(TYPE_ARTINCHIP_CMU_V31);
+    DeviceState *syscfg = qdev_new(TYPE_ARTINCHIP_SYSCFG);
+    DeviceState *rtc = qdev_new(TYPE_ARTINCHIP_RTC);
+    DeviceState *wri = qdev_new(TYPE_ARTINCHIP_WRI);
+    DeviceState *rt_gpio;
+    char plic_contexts[] = "MS,MS";
+
+    qdev_prop_set_string(DEVICE(&soc->cpus), "cpu-type", soc->cpu_type);
+    qdev_prop_set_uint32(DEVICE(&soc->cpus), "num-harts", D33X_HARTS);
+    qdev_prop_set_uint64(DEVICE(&soc->cpus), "resetvec", soc->resetvec);
+    sysbus_realize(SYS_BUS_DEVICE(&soc->cpus), &error_fatal);
+
+    memory_region_init_ram(&soc->sram, OBJECT(soc), "d33x.sram",
+                           D33X_SRAM_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, D33X_SRAM_BASE, &soc->sram);
+
+    plic = DEVICE(sifive_plic_create(sysmem, D33X_PLIC_BASE, plic_contexts,
+                                    D33X_HARTS, 0, D33X_PLIC_SOURCES,
+                                    7, 0, 0x1000, 0x2000, 0x80, 0x200000,
+                                    0x1000, D33X_PLIC_SIZE));
+    riscv_aclint_swi_create(sysmem, D33X_CLINT_BASE, 0, D33X_HARTS, false);
+    riscv_aclint_mtimer_create(sysmem, D33X_CLINT_BASE + RISCV_ACLINT_SWI_SIZE,
+                             RISCV_ACLINT_DEFAULT_MTIMER_SIZE, 0, D33X_HARTS,
+                             RISCV_ACLINT_DEFAULT_MTIMECMP,
+                             RISCV_ACLINT_DEFAULT_MTIME, D33X_TIMEBASE_HZ,
+                             true);
+
+    object_property_add_child(OBJECT(soc), "uart0", OBJECT(uart));
+    qdev_prop_set_chr(uart, "chardev", serial_hd(0));
+    qdev_prop_set_uint32(uart, "baudbase", D33X_UART0_CLOCK_HZ / 16);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(uart), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(uart), 0, D33X_UART0_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(uart), 0,
+                       qdev_get_gpio_in(plic, D33X_UART0_IRQ));
+
+    artinchip_d33x_gpio(soc, plic, "gpio", D33X_GPIO_BASE, 100, 8);
+    rt_gpio = artinchip_d33x_gpio(soc, plic, "rt-gpio", D33X_RT_GPIO_BASE,
+                                  20, 2);
+    soc->boot_strap = qdev_get_gpio_in_named(rt_gpio, "pin-in", 4);
+
+    object_property_add_child(OBJECT(soc), "cmu", OBJECT(cmu));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(cmu), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(cmu), 0, D33X_CMU_BASE);
+    object_property_add_child(OBJECT(soc), "prcm", OBJECT(prcm));
+    qdev_prop_set_bit(prcm, "rt-domain", true);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(prcm), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(prcm), 0, D33X_PRCM_BASE);
+
+    object_property_add_child(OBJECT(soc), "syscfg", OBJECT(syscfg));
+    qdev_prop_set_bit(syscfg, "v21", true);
+    qdev_connect_clock_in(syscfg, "clock", qdev_get_clock_out(cmu, "syscfg"));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(syscfg), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(syscfg), 0, D33X_SYSCFG_BASE);
+
+    object_property_add_child(OBJECT(soc), "rtc", OBJECT(rtc));
+    qdev_connect_gpio_out_named(prcm, "rtc-enable", 0,
+                               qdev_get_gpio_in_named(rtc, "bus-enable", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(rtc), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(rtc), 0, D33X_RTC_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(rtc), 0,
+                       qdev_get_gpio_in(plic, D33X_RTC_IRQ));
+
+    object_property_add_child(OBJECT(soc), "wri", OBJECT(wri));
+    qdev_prop_set_uint32(wri, "version", 0x201);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(wri), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(wri), 0, D33X_WRI_BASE);
+
+    object_property_add_child(OBJECT(soc), "qspi0", OBJECT(qspi));
+    qdev_prop_set_string(qspi, "bus-name", "qspi0");
+    qdev_prop_set_bit(qspi, "v34", true);
+    qdev_connect_clock_in(qspi, "clock", qdev_get_clock_out(cmu, "qspi0"));
+    qdev_connect_gpio_out_named(cmu, "qspi0-enable", 0,
+                               qdev_get_gpio_in_named(qspi, "bus-enable", 0));
+    qdev_connect_gpio_out_named(cmu, "qspi0-reset", 0,
+                               qdev_get_gpio_in_named(qspi, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(qspi), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(qspi), 0, D33X_QSPI0_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(qspi), 0,
+                       qdev_get_gpio_in(plic, D33X_QSPI0_IRQ));
+}
+
+static void artinchip_d33x_init(Object *obj)
+{
+    ArtInChipD33xState *soc = ARTINCHIP_D33X(obj);
+
+    object_initialize_child(obj, "cpus", &soc->cpus, TYPE_RISCV_HART_ARRAY);
+}
+
+static const Property artinchip_d33x_properties[] = {
+    DEFINE_PROP_STRING("cpu-type", ArtInChipD33xState, cpu_type),
+    DEFINE_PROP_UINT64("resetvec", ArtInChipD33xState, resetvec, 0),
+};
+
+static void artinchip_d33x_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+
+    dc->realize = artinchip_d33x_realize;
+    dc->user_creatable = false;
+    device_class_set_props(dc, artinchip_d33x_properties);
+}
+
+static const TypeInfo artinchip_d33x_info = {
+    .name = TYPE_ARTINCHIP_D33X,
+    .parent = TYPE_SYS_BUS_DEVICE,
+    .instance_size = sizeof(ArtInChipD33xState),
+    .instance_init = artinchip_d33x_init,
+    .class_init = artinchip_d33x_class_init,
+};
+
+static void artinchip_d33x_register_types(void)
+{
+    type_register_static(&artinchip_d33x_info);
+}
+
+type_init(artinchip_d33x_register_types)
