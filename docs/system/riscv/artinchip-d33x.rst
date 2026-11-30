@@ -82,9 +82,9 @@ VE v5.1 at ``0x18c00000`` uses the shared PNG and JPEG engine with the
 newer register layout, CMU clock and reset controls, and PLIC interrupt
 138. The software model uses one effective clock for its APB, module and
 AXI gates. The stock Luban Linux driver and SDK ``mpp_test`` have decoded
-a PNG through ``/dev/aic_ve`` and returned the expected ARGB bytes. QTest
-also checks strided pixel writes, AXI clock gating, interrupt acknowledgment
-and reset. The v5.1 JPEG path has not been validated on this board. The
+a PNG and a grayscale JPEG through ``/dev/aic_ve``. The decoded ARGB and
+luma buffers match their reference pixels. QTest also checks strided PNG
+pixel writes, AXI clock gating, interrupt acknowledgment and reset. The
 v5.1 AVC register interface remains unimplemented.
 
 Building and running the boot ROM
