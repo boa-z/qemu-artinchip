@@ -298,16 +298,30 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *rt_gpio;
     DeviceState *rt_clic = NULL;
     char plic_contexts[] = "MS,MS";
+    Object *app_parent = OBJECT(soc);
 
+    if (soc->experimental_rt) {
+        object_initialize_child(OBJECT(soc), "app-cluster", &soc->app_cluster,
+                                TYPE_CPU_CLUSTER);
+        qdev_prop_set_uint32(DEVICE(&soc->app_cluster), "cluster-id", 0);
+        app_parent = OBJECT(&soc->app_cluster);
+    }
+    object_initialize_child(app_parent, "cpus", &soc->cpus,
+                            TYPE_RISCV_HART_ARRAY);
     qdev_prop_set_string(DEVICE(&soc->cpus), "cpu-type", soc->cpu_type);
     qdev_prop_set_uint32(DEVICE(&soc->cpus), "num-harts", D33X_HARTS);
     qdev_prop_set_uint64(DEVICE(&soc->cpus), "resetvec", soc->resetvec);
     sysbus_realize(SYS_BUS_DEVICE(&soc->cpus), &error_fatal);
     CPU(&soc->cpus.harts[1])->start_powered_off = true;
     if (soc->experimental_rt) {
-        object_initialize_child(OBJECT(soc), "rt-cpu", &soc->rt_cpu,
+        object_initialize_child(OBJECT(soc), "rt-cluster", &soc->rt_cluster,
+                                TYPE_CPU_CLUSTER);
+        qdev_prop_set_uint32(DEVICE(&soc->rt_cluster), "cluster-id", 1);
+        object_initialize_child(OBJECT(&soc->rt_cluster), "rt-cpu", &soc->rt_cpu,
                                 TYPE_RISCV_HART_ARRAY);
         rt_clic = artinchip_d33x_rt_init(soc, prcm);
+        qdev_realize(DEVICE(&soc->app_cluster), NULL, &error_fatal);
+        qdev_realize(DEVICE(&soc->rt_cluster), NULL, &error_fatal);
     }
 
     memory_region_init_ram(&soc->sram, OBJECT(soc), "d33x.sram",
@@ -659,13 +673,6 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                        qdev_get_gpio_in(plic, D33X_QSPI0_IRQ));
 }
 
-static void artinchip_d33x_init(Object *obj)
-{
-    ArtInChipD33xState *soc = ARTINCHIP_D33X(obj);
-
-    object_initialize_child(obj, "cpus", &soc->cpus, TYPE_RISCV_HART_ARRAY);
-}
-
 static const Property artinchip_d33x_properties[] = {
     DEFINE_PROP_STRING("cpu-type", ArtInChipD33xState, cpu_type),
     DEFINE_PROP_UINT64("resetvec", ArtInChipD33xState, resetvec, 0),
@@ -686,7 +693,6 @@ static const TypeInfo artinchip_d33x_info = {
     .name = TYPE_ARTINCHIP_D33X,
     .parent = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(ArtInChipD33xState),
-    .instance_init = artinchip_d33x_init,
     .class_init = artinchip_d33x_class_init,
 };
 

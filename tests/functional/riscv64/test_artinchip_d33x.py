@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import tempfile
 import time
 
 from qemu_test import (QemuSystemTest, exec_command_and_wait_for_pattern,
@@ -201,6 +202,32 @@ park:
                          '-smp', '3')
         self.vm.launch()
         wait_for_console_pattern(self, 'R', failure_message='F')
+
+    def test_mixed_width_gdb(self):
+        gdb = shutil.which('gdb-multiarch')
+        if not gdb:
+            self.skipTest('gdb-multiarch is unavailable')
+        self.set_machine('artinchip-d33x-demo132-nand')
+        self.require_accelerator('tcg')
+        with tempfile.TemporaryDirectory(prefix='d33x-gdb-') as directory:
+            socket = Path(directory) / 'gdb'
+            self.vm.add_args('-S', '-bios', 'none', '-smp', '3', '-gdb',
+                             f'unix:{socket},server=on,wait=off')
+            self.vm.launch()
+            result = subprocess.run([
+                gdb, '-nx', '-batch',
+                '-ex', f'target extended-remote {socket}',
+                '-ex', 'printf "Application hart width: %u\\n", sizeof($pc)',
+                '-ex', 'add-inferior', '-ex', 'inferior 2', '-ex', 'attach 2',
+                '-ex', 'printf "Real-time hart width: %u\\n", sizeof($pc)',
+                '-ex', 'printf "Real-time hart ID: %u\\n", $mhartid',
+            ], capture_output=True, text=True, timeout=15, check=False)
+            self.vm.shutdown()
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn('Application hart width: 8', output)
+        self.assertIn('Real-time hart width: 4', output)
+        self.assertIn('Real-time hart ID: 2', output)
 
     def launch_with_nand(self, image, rom, *args):
         self.set_machine('artinchip-d33x-demo132-nand')

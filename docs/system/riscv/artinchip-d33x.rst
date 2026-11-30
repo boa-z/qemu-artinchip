@@ -304,7 +304,11 @@ The experimental ``-smp 3`` configuration includes an E907F held at reset
 until the PRCM enables its clock and releases reset. The core uses a private
 CLIC, timer and SYSMAP over shared RAM and peripheral mappings. SYSMAP
 stores region boundaries and attributes without simulating cache policy.
-This configuration assigns the E907F hart ID 2. The SDK real-time image
-programs SYSMAP and reaches its first timer interrupt. The interrupt
-currently exchanges its stack pointer with a zero ``mscratch``, producing
-a store fault before the first handler completes.
+This configuration assigns the E907F hart ID 2. The application harts and
+the real-time hart appear as separate GDB processes with RV64 and RV32
+register descriptions. Use ``target extended-remote`` to connect, then
+``add-inferior``, ``inferior 2`` and ``attach 2`` to inspect the E907F.
+The SDK real-time image programs SYSMAP and reaches its first software
+interrupt, CLIC source 7. GDB observes a zero ``mscratch`` before entry.
+The interrupt entry exchanges it with the current stack pointer, producing
+a store fault in ``th.ipush`` before the handler completes.
