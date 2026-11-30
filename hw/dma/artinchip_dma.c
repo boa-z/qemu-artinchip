@@ -43,7 +43,9 @@
 #define DMA_LINK_END     0xfffff800
 #define DMA_MAX_LENGTH   MAKE_64BIT_MASK(0, 25)
 #define DMA_MAX_CHUNK    (4 * KiB)
-#define DMA_PORT_COUNT   64
+#define DMA_PORT_BITS    6
+#define DMA_V32_PORT_BITS 7
+#define DMA_PORT_COUNT   (1 << DMA_V32_PORT_BITS)
 #define DMA_QUANTUM_NS   1000
 #define DMA_SRC_REQUEST  BIT(2)
 #define DMA_DST_REQUEST  BIT(3)
@@ -174,6 +176,7 @@ static bool artinchip_dma_endpoint(ArtInChipDMAState *s, unsigned port,
 
 static bool artinchip_dma_valid(ArtInChipDMAState *s, ArtInChipDMAChannel *ch)
 {
+    unsigned port_bits = s->v32_channels ? DMA_V32_PORT_BITS : DMA_PORT_BITS;
     unsigned src_width = 1 << extract32(ch->config, 9, 2);
     unsigned dst_width = 1 << extract32(ch->config, 25, 2);
     bool src_request = ch->mode & DMA_SRC_REQUEST;
@@ -200,11 +203,11 @@ static bool artinchip_dma_valid(ArtInChipDMAState *s, ArtInChipDMAChannel *ch)
            ch->src >= src_offset && ch->dst >= dst_offset &&
            !((ch->src - src_offset) % src_width) &&
            !((ch->dst - dst_offset) % dst_width) && ch->mode != DMA_MODE_MASK &&
-           artinchip_dma_endpoint(s, extract32(ch->config, 0, 6), ch->src,
-                                 src_width, src_fixed,
+           artinchip_dma_endpoint(s, extract32(ch->config, 0, port_bits),
+                                 ch->src, src_width, src_fixed,
                                  src_request, false, ch->left) &&
-           artinchip_dma_endpoint(s, extract32(ch->config, 16, 6), ch->dst,
-                                 dst_width, dst_fixed,
+           artinchip_dma_endpoint(s, extract32(ch->config, 16, port_bits),
+                                 ch->dst, dst_width, dst_fixed,
                                  dst_request, true, ch->left);
 }
 
@@ -234,22 +237,23 @@ static unsigned artinchip_dma_load(ArtInChipDMAState *s,
         unsigned dst_type = extract32(cfg, 25, 3);
         unsigned src_width = extract32(cfg, 12, 3);
         unsigned dst_width = extract32(cfg, 28, 3);
+        uint32_t port_mask = s->v32_channels ?
+            MAKE_64BIT_MASK(0, DMA_V32_PORT_BITS) :
+            MAKE_64BIT_MASK(0, DMA_PORT_BITS);
         bool src_io = src_type != DMA_V30_MEMORY;
         bool dst_io = dst_type != DMA_V30_MEMORY;
 
         if (le32_to_cpu(descriptor[0]) != s->link_id) {
             return DMA_IRQ_ERROR;
         }
-        if ((s->v32_channels && ((cfg & (BIT(6) | BIT(22))) ||
-             (next != DMA_V30_LINK_END && extract32(cfg2, 16, 8)))) ||
-            (cfg2 & 0xffff) ||
+        if ((cfg2 & 0xffff) ||
             (next != DMA_V30_LINK_END &&
              extract32(cfg2, 16, 8) != 0 && extract32(cfg2, 16, 8) != 0xff) ||
             src_type == 3 || src_type > 4 || dst_type == 3 || dst_type > 4 ||
             src_width > (src_io ? 2 : 4) || dst_width > (dst_io ? 2 : 4)) {
             return DMA_V30_ADDR_ERR;
         }
-        ch->config = cfg & (0x3f | (0x3f << 16));
+        ch->config = cfg & (port_mask | (port_mask << 16));
         ch->mode = 0;
         if (src_io) {
             ch->config |= DMA_SRC_FIXED | (src_width << 9);
@@ -280,10 +284,12 @@ static unsigned artinchip_dma_load(ArtInChipDMAState *s,
 static bool artinchip_dma_port_ready(ArtInChipDMAState *s,
                                     ArtInChipDMAChannel *ch)
 {
+    unsigned port_bits = s->v32_channels ? DMA_V32_PORT_BITS : DMA_PORT_BITS;
+
     return (!(ch->mode & DMA_SRC_REQUEST) ||
-            s->ports[extract32(ch->config, 0, 6)].rx_request) &&
+            s->ports[extract32(ch->config, 0, port_bits)].rx_request) &&
            (!(ch->mode & DMA_DST_REQUEST) ||
-            s->ports[extract32(ch->config, 16, 6)].tx_request);
+            s->ports[extract32(ch->config, 16, port_bits)].tx_request);
 }
 
 static bool artinchip_dma_copy(ArtInChipDMAState *s, ArtInChipDMAChannel *ch,

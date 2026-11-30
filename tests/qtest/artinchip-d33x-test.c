@@ -556,6 +556,108 @@ static void test_codec(void)
     qtest_quit(qts);
 }
 
+static void codec_dma_start(QTestState *qts, uint32_t config,
+                            uint32_t source, uint32_t destination,
+                            unsigned length, bool linked)
+{
+    uint32_t task_address = SRAM + 0x200;
+    unsigned chunk = linked ? length / 2 : length;
+    uint32_t task[] = {
+        cpu_to_le32(0xa1c86688), cpu_to_le32(config), cpu_to_le32(0x100),
+        cpu_to_le32(source), cpu_to_le32(destination), cpu_to_le32(chunk),
+        cpu_to_le32(0xff0000), cpu_to_le32(0xfffffffc),
+    };
+
+    qtest_writel(qts, CMU + 0xf10, 0x08053100);
+    qtest_writel(qts, CMU + 0x230, BIT(12));
+    qtest_writel(qts, CMU + 0x830, BIT(24) | BIT(20) | BIT(17) | BIT(16));
+    qtest_writel(qts, CMU + 0x400, BIT(24) | BIT(22) | BIT(21));
+    qtest_memwrite(qts, task_address, task, sizeof(task));
+    if (linked) {
+        task[3] = cpu_to_le32(source + chunk);
+        qtest_memwrite(qts, task_address + sizeof(task), task, sizeof(task));
+        qtest_writel(qts, task_address + 28, task_address + sizeof(task));
+    }
+    qtest_writel(qts, DMA0, 7);
+    qtest_writel(qts, DMA0 + 0x108, task_address);
+    qtest_writel(qts, DMA0 + 0x100, 1);
+    qtest_clock_step(qts, 2000);
+    g_assert_cmpuint(qtest_readl(qts, DMA0 + 0x11c), ==, chunk);
+    g_assert_cmphex(qtest_readl(qts, DMA0 + 0x40), ==, 0);
+}
+
+static void test_codec_dma_playback(void)
+{
+    g_autofree char *path = NULL;
+    g_autofree char *option = NULL;
+    g_autofree char *quoted = NULL;
+    g_autofree char *wav = NULL;
+    uint32_t samples[64];
+    gsize size;
+    int fd = g_file_open_tmp("d33x-dma-audio-XXXXXX", &path, NULL);
+    QTestState *qts;
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    option = g_strdup_printf("wav,id=pcm,path=%s,out.channels=2,"
+                             "out.frequency=48000", path);
+    quoted = g_shell_quote(option);
+    qts = qtest_initf(MACHINE " -audiodev %s"
+                      " -global artinchip-codec.audiodev=pcm", quoted);
+    for (unsigned index = 0; index < ARRAY_SIZE(samples); index++) {
+        samples[index] = cpu_to_le32(0xe0004000);
+    }
+    qtest_memwrite(qts, DDR, samples, sizeof(samples));
+    codec_dma_start(qts, (2u << 28) | (111u << 16) | (2u << 9) | 1,
+                    DDR, CODEC + ARTINCHIP_CODEC_TX_DATA, sizeof(samples),
+                    true);
+    qtest_writel(qts, CODEC + 0x24, 0x30);
+    qtest_writel(qts, CODEC + 0x34, 3);
+    qtest_writel(qts, CODEC + 0x60, 2);
+    qtest_writel(qts, CODEC + 0x38, BIT(7));
+    qtest_clock_step(qts, 2000);
+    qtest_clock_step(qts, 2000);
+    g_assert_cmphex(qtest_readl(qts, DMA0 + 0x40), ==, 7);
+    g_assert_cmphex(qtest_readl(qts, PLIC_PENDING_80) & BIT(0), ==, BIT(0));
+    qtest_clock_step(qts, 30000000);
+    g_assert_cmpuint(qtest_readl(qts, CODEC + 0x4c), ==, ARRAY_SIZE(samples));
+    qtest_qmp_assert_success(qts, "{'execute':'quit'}");
+    qtest_wait_qemu(qts);
+    qtest_quit(qts);
+
+    g_assert_true(g_file_get_contents(path, &wav, &size, NULL));
+    g_assert_cmpint(unlink(path), ==, 0);
+    g_assert_cmpuint(size, ==, 44 + sizeof(samples));
+    g_assert_cmpmem(wav, 4, "RIFF", 4);
+    g_assert_cmpmem(wav + 36, 4, "data", 4);
+    for (unsigned index = 0; index < ARRAY_SIZE(samples); index++) {
+        g_assert_cmpint(abs(lduw_le_p(wav + 44 + index * 4) - 0x4000), <=, 1);
+        g_assert_cmpint(abs(lduw_le_p(wav + 46 + index * 4) - 0xe000), <=, 1);
+    }
+}
+
+static void test_codec_dma_capture(gconstpointer opaque)
+{
+    bool adc = GPOINTER_TO_INT(opaque);
+    unsigned port = adc ? 112 : 111;
+    unsigned data = adc ? ARTINCHIP_CODEC_ADC_DATA : ARTINCHIP_CODEC_DMIC_DATA;
+    QTestState *qts = qtest_init(MACHINE " -audio driver=none");
+
+    qtest_writel(qts, DDR, UINT32_MAX);
+    codec_dma_start(qts, (2u << 25) | (1u << 16) | (1u << 12) | port,
+                    CODEC + data, DDR, 4, false);
+    qtest_writel(qts, CODEC + (adc ? 0x88 : 0x38), BIT(3));
+    qtest_writel(qts, CODEC + (adc ? 0x84 : 0x30), 1);
+    qtest_writel(qts, CODEC + (adc ? 0x70 : 0), adc ? BIT(6) : BIT(4));
+    qtest_writel(qts, CODEC + 0x60, 1);
+    qtest_clock_step(qts, 10000000);
+    qtest_clock_step(qts, 2000);
+    g_assert_cmphex(qtest_readl(qts, DMA0 + 0x40), ==, 7);
+    g_assert_cmphex(qtest_readl(qts, DDR), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, CODEC + (adc ? 0x94 : 0x44)), ==, 2);
+    qtest_quit(qts);
+}
+
 static void test_gtc(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -1446,6 +1548,12 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/i2c", test_i2c);
     qtest_add_func("/artinchip-d33x/gpai", test_gpai);
     qtest_add_func("/artinchip-d33x/codec", test_codec);
+    qtest_add_func("/artinchip-d33x/codec-dma-playback",
+                   test_codec_dma_playback);
+    qtest_add_data_func("/artinchip-d33x/codec-dma-dmic", GINT_TO_POINTER(0),
+                        test_codec_dma_capture);
+    qtest_add_data_func("/artinchip-d33x/codec-dma-adc", GINT_TO_POINTER(1),
+                        test_codec_dma_capture);
     qtest_add_func("/artinchip-d33x/gtc", test_gtc);
     qtest_add_func("/artinchip-d33x/mbox", test_mbox);
 #ifndef _WIN32

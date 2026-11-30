@@ -48,9 +48,11 @@ GPIO outputs. Interrupts, capture, synchronization, other counter modes,
 and the priority of coincident output events remain unverified.
 DMA0, DMA1 and R_DMA use the shared ArtInChip DMA engine with the v3.2
 interrupt groups and respectively 12, 4 and 4 channels. The model supports
-memory copies from 32-bit-addressed linked descriptors, CMU and PRCM
-gating and reset, and completion interrupts. Peripheral handshakes,
-AXI transfer timing, and the full v3.2 error and pause behavior are pending.
+memory copies and codec FIFO transfers from 32-bit-addressed linked
+descriptors, CMU and PRCM gating and reset, and completion interrupts.
+It accepts the SDK Linux driver's ``0xff`` next-address byte for
+32-bit links. Other peripheral handshake routes, 40-bit addressing, AXI
+transfer timing, and the full v3.2 error and pause behavior are pending.
 MTOP v4.0 samples descriptor reads and RAM transfers by these three DMA
 masters in periodic or software-triggered windows and raises the update
 interrupt through the PLIC. CPU and other bus masters are outside the
@@ -88,7 +90,13 @@ configuration attaches the shared model's PHY at MDIO address 1. The SDK
 Demo132 device tree leaves the MAC nodes disabled. The MAC version register
 follows the published register manual's reset value ``0x101``.
 The audio codec reuses the v1.0 model with separate CMU APB and module
-clocks and reset. The D33x audio DMA routes are pending.
+clocks and reset. DMA0 request 111 serves playback and digital microphone
+capture. Request 112 serves analog capture. QTest verifies that descriptors
+wait for codec requests, that playback reaches a WAV backend with matching
+stereo samples, and that both capture FIFOs write samples to guest RAM.
+The stock Demo132 NAND Linux driver also played a 4096-frame stereo
+fixture using its cyclic DMA descriptors. All supplied samples reached the
+WAV backend unchanged, followed by one period of silence.
 The real-time global counter reuses GTC v1.0 at ``0x09050000``. The PRCM
 provides the 24 MHz input and reset. At the default divisor the counter
 advances at 4 MHz when enabled.
