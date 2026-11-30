@@ -447,8 +447,12 @@ length. The DDR controller and PHY have separate CMU APB clock and reset
 controls. The controller implements ``SWCTL``/``SWSTAT`` and readback for
 the configuration and five port register sets used by PBP. The PHY
 implements configuration readback for the DDR3 and lane setup before
-training, including the cold probe at ``0x185001e4``. DFI and PHY training
-completion and the Boot ROM callback ABI remain pending.
+training, including the cold probe at ``0x185001e4``. The diagnostic Boot
+ROM implements the legacy image magic comparison callback at ``0x09d2``.
+It compares four bytes at the supplied address and returns zero for a match
+or minus one for a mismatch. The native PBP still waits for ``PGSR0.IDONE``.
+DFI and PHY training completion and the remaining Boot ROM callbacks are
+pending.
 
 Supply the OOB-interleaved images from the preceding procedures to run
 the stock firmware tests. Separate tests check entry into both vendor PBPs
