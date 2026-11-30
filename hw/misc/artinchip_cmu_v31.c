@@ -30,6 +30,7 @@
 #define CMU_SDMC2 (CMU_SDMC0 + 4 * (CMU_SDMC_COUNT - 1))
 #define CMU_SYSCFG 0x800
 #define CMU_PWMCS 0x814
+#define CMU_MTOP 0x81c
 #define CMU_ADCIM 0x9a0
 #define CMU_AHB_CLOCK 0x110
 #define PRCM_AHB 0x110
@@ -77,6 +78,7 @@ struct ArtInChipCMUV31State {
     Clock *adcim_bus;
     Clock *adcim;
     Clock *pwmcs;
+    Clock *mtop;
     Clock *dma[CMU_DMA_COUNT];
     qemu_irq qspi_enable;
     qemu_irq qspi_reset;
@@ -88,6 +90,8 @@ struct ArtInChipCMUV31State {
     qemu_irq rtc_enable;
     qemu_irq adcim_reset;
     qemu_irq pwmcs_reset;
+    qemu_irq mtop_reset;
+    qemu_irq mtop_axi_enable;
     qemu_irq dma_reset[CMU_DMA_COUNT];
     qemu_irq dma_axi_enable[CMU_DMA_COUNT];
     bool rt_domain;
@@ -190,6 +194,8 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     uint32_t adcim = s->regs[CMU_ADCIM / 4];
     uint32_t adcim_gates = CMU_PRE | CMU_MODULE | CMU_RESET_N;
     uint32_t pwmcs = s->regs[CMU_PWMCS / 4];
+    uint32_t mtop = s->regs[CMU_MTOP / 4];
+    bool mtop_released = mtop & CMU_RESET_N;
     uint32_t ahb = s->regs[CMU_AHB_CLOCK / 4];
     uint64_t pll_int1 = cmu_v31_pll_rate(s->regs[CMU_PLL_INT1 / 4], 0);
     uint64_t ahb_rate = ahb & BIT(12) ? pll_int1 / (extract32(ahb, 0, 3) + 1) :
@@ -230,6 +236,10 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     clock_update_hz(s->pwmcs, (pwmcs & (CMU_AHB | CMU_RESET_N)) ==
                     (CMU_AHB | CMU_RESET_N) ? ahb_rate : 0);
     qemu_set_irq(s->pwmcs_reset, !(pwmcs & CMU_RESET_N));
+    clock_update_hz(s->mtop, mtop_released && (mtop & CMU_APB) ?
+                    ahb_rate / 2 : 0);
+    qemu_set_irq(s->mtop_axi_enable, mtop_released && (mtop & CMU_AXI));
+    qemu_set_irq(s->mtop_reset, !mtop_released);
     cmu_v31_update_dma(s, ahb_rate);
     qemu_set_irq(s->qspi_enable, (gate & (CMU_AHB | CMU_RESET_N)) ==
                  (CMU_AHB | CMU_RESET_N));
@@ -319,6 +329,11 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
             value &= CMU_AHB | CMU_RESET_N;
         }
         break;
+    case CMU_MTOP:
+        if (!s->rt_domain) {
+            value &= CMU_APB | CMU_AXI | CMU_RESET_N;
+        }
+        break;
     case CMU_ADCIM:
         value &= CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N | 0x3f;
         break;
@@ -356,7 +371,8 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
                          offset == PRCM_PLL_INT || offset == PRCM_RTC ||
                          (offset >= PRCM_XPWM0 && offset <= PRCM_XPWM3))) ||
         offset == CMU_QSPI0 || offset == CMU_SYSCFG ||
-        (!s->rt_domain && (offset == CMU_PWMCS || offset == CMU_AHB_CLOCK)) ||
+        (!s->rt_domain && (offset == CMU_PWMCS || offset == CMU_AHB_CLOCK ||
+                           offset == CMU_MTOP)) ||
         offset == CMU_DMA0 || (!s->rt_domain && offset == CMU_DMA1) ||
         offset == CMU_ADCIM || offset == CMU_PLL_INT1 ||
         offset == CMU_DDR || offset == CMU_DDR_PHY ||
@@ -391,6 +407,7 @@ static void cmu_v31_init(Object *obj)
     s->adcim_bus = qdev_init_clock_out(dev, "adcim-bus");
     s->adcim = qdev_init_clock_out(dev, "adcim");
     s->pwmcs = qdev_init_clock_out(dev, "pwmcs");
+    s->mtop = qdev_init_clock_out(dev, "mtop");
     for (unsigned index = 0; index < CMU_DMA_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("dma%u", index);
 
@@ -426,6 +443,8 @@ static void cmu_v31_init(Object *obj)
     qdev_init_gpio_out_named(dev, &s->rtc_enable, "rtc-enable", 1);
     qdev_init_gpio_out_named(dev, &s->adcim_reset, "adcim-reset", 1);
     qdev_init_gpio_out_named(dev, &s->pwmcs_reset, "pwmcs-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->mtop_reset, "mtop-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->mtop_axi_enable, "mtop-axi-enable", 1);
     qdev_init_gpio_out_named(dev, s->dma_reset, "dma-reset", CMU_DMA_COUNT);
     qdev_init_gpio_out_named(dev, s->dma_axi_enable, "dma-axi-enable",
                             CMU_DMA_COUNT);

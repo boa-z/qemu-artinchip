@@ -8,6 +8,7 @@ system_ss.add(when: 'CONFIG_ARTINCHIP_PSADC', if_true: files('artinchip_psadc.c'
 system_ss.add(when: 'CONFIG_ARTINCHIP_CMU', if_true: files('artinchip_cmu.c'))
 system_ss.add(when: 'CONFIG_ARTINCHIP_CMU_V31', if_true: files('artinchip_cmu_v31.c'))
 system_ss.add(when: 'CONFIG_ARTINCHIP_CMU_V32', if_true: files('artinchip_cmu_v32.c'))
+system_ss.add(when: 'CONFIG_ARTINCHIP_MTOP', if_true: files('artinchip_mtop.c'))
 system_ss.add(when: 'CONFIG_ARTINCHIP_WRI', if_true: files('artinchip_wri.c'))
 system_ss.add(when: 'CONFIG_ARTINCHIP_SYSCFG', if_true: files('artinchip_syscfg.c'))
 

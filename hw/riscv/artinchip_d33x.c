@@ -13,6 +13,7 @@
 #include "hw/misc/artinchip_adcim.h"
 #include "hw/misc/artinchip_cmu_v31.h"
 #include "hw/misc/artinchip_d33x_ddr.h"
+#include "hw/misc/artinchip_mtop.h"
 #include "hw/misc/artinchip_syscfg.h"
 #include "hw/misc/artinchip_wri.h"
 #include "hw/riscv/artinchip_d33x.h"
@@ -53,6 +54,8 @@
 #define D33X_RT_GPIO_BASE 0x01700000
 #define D33X_SYSCFG_BASE 0x18000000
 #define D33X_DDRC_BASE 0x18400000
+#define D33X_MTOP_BASE 0x184ff000
+#define D33X_MTOP_IRQ 111
 #define D33X_DDR_PHY_BASE 0x18500000
 #define D33X_ADCIM_BASE 0x19250000
 #define D33X_EPWM_BASE 0x11200000
@@ -109,6 +112,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *qspi = qdev_new(TYPE_ARTINCHIP_QSPI);
     DeviceState *cmu = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
+    DeviceState *mtop = qdev_new(TYPE_ARTINCHIP_MTOP);
     DeviceState *prcm = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *syscfg = qdev_new(TYPE_ARTINCHIP_SYSCFG);
     DeviceState *ddr = qdev_new(TYPE_ARTINCHIP_D33X_DDR);
@@ -184,6 +188,17 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 0, D33X_EPWM_BASE);
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 1, D33X_EPWM_GLOBAL_BASE);
 
+    object_property_add_child(OBJECT(soc), "mtop", OBJECT(mtop));
+    qdev_connect_clock_in(mtop, "clock", qdev_get_clock_out(cmu, "mtop"));
+    qdev_connect_gpio_out_named(cmu, "mtop-axi-enable", 0,
+                               qdev_get_gpio_in_named(mtop, "axi-enable", 0));
+    qdev_connect_gpio_out_named(cmu, "mtop-reset", 0,
+                               qdev_get_gpio_in_named(mtop, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(mtop), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(mtop), 0, D33X_MTOP_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(mtop), 0,
+                       qdev_get_gpio_in(plic, D33X_MTOP_IRQ));
+
     for (unsigned index = 0; index < 3; index++) {
         DeviceState *dma = qdev_new(TYPE_ARTINCHIP_DMA);
         bool rt = index == 2;
@@ -193,12 +208,16 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
         hwaddr base = rt ? D33X_RT_DMA_BASE :
                       D33X_DMA0_BASE + D33X_DMA_STRIDE * index;
         unsigned irq = rt ? D33X_RT_DMA_IRQ : D33X_DMA0_IRQ + index;
+        unsigned mtop_port = (rt ? 2 : 1) * ARTINCHIP_MTOP_PORTS_PER_GROUP +
+                             (rt ? 1 : index + 1);
         qemu_irq axi_enable = qdev_get_gpio_in_named(dma, "axi-enable", 0);
 
         object_property_add_child(OBJECT(soc), rt ? "r-dma" : clock_name,
                                   OBJECT(dma));
         qdev_prop_set_bit(dma, "v30", true);
         qdev_prop_set_uint8(dma, "v32-channels", index ? 4 : 12);
+        artinchip_dma_set_accounting(dma, artinchip_mtop_account, mtop,
+                                     mtop_port);
         qdev_connect_clock_in(dma, "clock",
                               qdev_get_clock_out(clock_controller, clock_name));
         qdev_connect_gpio_out_named(clock_controller, "dma-axi-enable", gate,

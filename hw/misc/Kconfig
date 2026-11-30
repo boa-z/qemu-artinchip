@@ -15,6 +15,10 @@ config ARTINCHIP_CMU_V31
 config ARTINCHIP_CMU_V32
     bool
 
+config ARTINCHIP_MTOP
+    bool
+    select PTIMER
+
 config ARTINCHIP_GPAI
     bool
 
