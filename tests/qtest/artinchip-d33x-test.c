@@ -222,6 +222,47 @@ static void test_ddr_zq_pending(void)
     qtest_quit(qts);
 }
 
+static void test_ddr_training_registers(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const hwaddr phy = 0x18500000;
+    const uint32_t apb = BIT(25) | BIT(20);
+
+    qtest_writel(qts, CMU + 0xfe8, 0xa1c00214);
+    qtest_writel(qts, CMU + 0x214, apb);
+    qtest_writew(qts, phy + 0xc6, BIT(1));
+    g_assert_cmphex(qtest_readl(qts, phy + 0xc4), ==, BIT(17));
+    qtest_writel(qts, phy + 0x04, 0x40444690);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x174), ==, 0);
+    qtest_writel(qts, phy + 0x04, 0x40444609);
+    g_assert_cmphex(qtest_readw(qts, phy + 0x174), ==, 0);
+    qtest_writel(qts, phy + 0x258, 0x1f000000);
+    qtest_writel(qts, phy + 0x358, 0x1f000000);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x258), ==, 0x1f000000);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x358), ==, 0x1f000000);
+    qtest_writel(qts, phy + 0xa4, 0x201);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x158), ==, 0);
+    qtest_writel(qts, phy + 0xb0, BIT(1));
+    g_assert_cmphex(qtest_readl(qts, phy + 0xb0), ==, BIT(1));
+    g_assert_cmphex(qtest_readl(qts, phy + 0x158), ==, 0);
+    qtest_writel(qts, phy + 0x22c, 0x141c262c);
+    qtest_writel(qts, phy + 0x32c, 0x18202a30);
+    qtest_writew(qts, phy + 0x32e, 0x1f24);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x22c), ==, 0x141c262c);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x32c), ==, 0x1f242a30);
+
+    qtest_writel(qts, CMU + 0xfe8, 0xa1c00214);
+    qtest_writel(qts, CMU + 0x214, BIT(20));
+    qtest_writel(qts, CMU + 0xfe8, 0xa1c00214);
+    qtest_writel(qts, CMU + 0x214, apb);
+    g_assert_cmphex(qtest_readl(qts, phy + 0xc4), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x22c), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x32c), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x358), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, phy + 0xb0), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_board_registers(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -802,6 +843,8 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/ddr-apb", test_ddr_apb);
     qtest_add_func("/artinchip-d33x/ddr-dfi", test_ddr_dfi);
     qtest_add_func("/artinchip-d33x/ddr-zq-pending", test_ddr_zq_pending);
+    qtest_add_func("/artinchip-d33x/ddr-training-registers",
+                   test_ddr_training_registers);
     qtest_add_func("/artinchip-d33x/adcim", test_adcim);
     qtest_add_func("/artinchip-d33x/nand-idma", test_nand_idma);
     qtest_add_func("/artinchip-d33x/board-registers", test_board_registers);
