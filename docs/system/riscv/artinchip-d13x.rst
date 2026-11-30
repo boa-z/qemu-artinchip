@@ -244,6 +244,16 @@ The unmodified image remounts LittleFS after QMP reset and preserves a
 file across separate QEMU processes. The SDK reports 0 MiB from the
 default SID fuse values. The board provides 8 MiB at the D13x PSRAM base.
 
+The optional stock-firmware functional test accepts the imported NOR image
+via an absolute path. It checks the SPL and FIT handoff, reads
+``/data/readme.txt`` from the RT-Thread shell and runs the SDK's DMA memory
+copy test. It then verifies boot and file reads after both a QMP reset and
+the shell's watchdog-backed ``reboot`` command. QEMU opens the image with a
+temporary snapshot::
+
+  QEMU_TEST_D133CBV_NOR=/path/to/demo88-nor.raw \
+    meson test -C build --print-errorlogs func-riscv32-artinchip_d13x
+
 The D13x SoC shares the existing CAN, ADCIM, TSEN and PSADC models.
 The GPAI V1.0 model handles CPU-driven single and periodic sampling,
 FIFO counts and interrupt delivery to CLIC. It supplies deterministic
@@ -429,8 +439,9 @@ Support status
        The stock RT-Thread image reads and writes FAT files on SDMC1.
        Clock, reset and missing-card interrupt routing are tested.
    * - WRI, watchdog, RTC and I2C
-     - WRI power-on, W1C and watchdog reset flags are tested. RTC and
-       four I2C controllers are mapped. I2C2 is tested with the GT911.
+     - WRI power-on, W1C and watchdog reset flags are tested. QTest checks
+       RTC write protection, counter progression, the alarm interrupt at
+       CLIC source 50 and its acknowledgement. I2C2 is tested with the GT911.
    * - Audio codec
      - The shared codec models the v1.1 PCM playback and digital input
        paths at ``0x18610000``. On stock Demo88 NOR RT-Thread, playing a

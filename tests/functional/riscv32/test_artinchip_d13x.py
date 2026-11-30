@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+import os
 import shutil
 import struct
 import subprocess
 from pathlib import Path
 
-from qemu_test import QemuSystemTest, wait_for_console_pattern
+from qemu_test import (QemuSystemTest, exec_command_and_wait_for_pattern,
+                       wait_for_console_pattern)
 
 
 class ArtInChipD13x(QemuSystemTest):
@@ -130,11 +132,15 @@ class ArtInChipD13x(QemuSystemTest):
         with open(backend, 'wb') as flash:
             flash.write(image)
             flash.truncate(16 * 1024 * 1024)
+        self._launch_nor_backend(backend)
+
+    def _launch_nor_backend(self, backend):
         self.set_machine('artinchip-d133cbv-nor')
         self.require_accelerator('tcg')
         self.vm.set_console()
+        drive = f'if=none,id=nor,format=raw,snapshot=on,file={backend}'
         self.vm.add_args('-accel', 'tcg', '-machine', 'boot-nor=on',
-                         '-drive', f'if=none,id=nor,format=raw,file={backend}',
+                         '-audio', 'driver=none', '-drive', drive,
                          '-device', 'w25q128,bus=qspi0,drive=nor')
         self.vm.launch()
 
@@ -150,6 +156,29 @@ class ArtInChipD13x(QemuSystemTest):
         image = self._spl_image(bytes(4))
         self._launch_nor(image[:-1] + b'\xff')
         wait_for_console_pattern(self, 'Demo88 boot ROM: invalid SPL image')
+
+    def _check_vendor_nor_shell(self, watchdog=False):
+        markers = ['Demo88 boot ROM: SPI NOR SPL', 'tinySPL (full)',
+                   'FDT CRC32 verify OK.', 'Board: demo88-nor']
+        if watchdog:
+            markers.append('Reset action: Watchdog-Reset, reason: Command-Reboot')
+        for marker in [*markers, 'aic />']:
+            wait_for_console_pattern(self, marker)
+        exec_command_and_wait_for_pattern(self, 'cat /data/readme.txt',
+                                          'This is a file that stored in /data')
+
+    def test_vendor_nor_reset(self):
+        image = os.environ.get('QEMU_TEST_D133CBV_NOR')
+        if not image:
+            self.skipTest('Set QEMU_TEST_D133CBV_NOR to a stock D133CBV NOR image')
+        self._launch_nor_backend(image)
+        self._check_vendor_nor_shell()
+        exec_command_and_wait_for_pattern(self, 'test_dma_memcpy 4096',
+                                          'DMA test succeed!')
+        self.vm.cmd('system_reset')
+        self._check_vendor_nor_shell()
+        exec_command_and_wait_for_pattern(self, 'reboot', 'Restarting system')
+        self._check_vendor_nor_shell(watchdog=True)
 
     def test_nested_interrupts(self):
         self.set_machine('artinchip-demo88-nand')

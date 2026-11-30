@@ -2,6 +2,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
+#include "qemu/timer.h"
 #include "qemu/units.h"
 #include "libqtest.h"
 
@@ -13,6 +14,21 @@
 #define WRI_FLAGS 0x1900f000
 #define WDT_CONTROL 0x19000000
 #define WDT_RESET_THRESHOLD 0x19000048
+#define CMU_RTC 0x18020908
+#define CMU_RTC_BUS_ENABLE BIT(12)
+#define RTC_BASE 0x19030000
+#define RTC_CONTROL (RTC_BASE + 0x000)
+#define RTC_INIT (RTC_BASE + 0x004)
+#define RTC_IRQ_ENABLE (RTC_BASE + 0x008)
+#define RTC_IRQ_STATUS (RTC_BASE + 0x00c)
+#define RTC_TIME (RTC_BASE + 0x020)
+#define RTC_ALARM (RTC_BASE + 0x030)
+#define RTC_KEY (RTC_BASE + 0x0fc)
+#define RTC_COUNTER (RTC_BASE + 0x800)
+#define RTC_COUNT_ENABLE BIT(0)
+#define RTC_ALARM_ENABLE BIT(2)
+#define RTC_ALARM_IRQ BIT(0)
+#define CLIC_RTC_IP (0x20801000 + 50 * 4)
 #define GTC_CONTROL 0x19050000
 #define GTC_COUNT_LO 0x19050008
 #define CMU_QSPI0 0x18020460
@@ -703,6 +719,42 @@ static void test_warm_reset_flags(void)
     qtest_quit(qts);
 }
 
+static void test_rtc_alarm(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+
+    qtest_writel(qts, CMU_RTC, CMU_RTC_BUS_ENABLE);
+    qtest_writeb(qts, RTC_CONTROL, RTC_COUNT_ENABLE);
+    g_assert_cmphex(qtest_readb(qts, RTC_CONTROL), ==, 0);
+
+    qtest_writeb(qts, RTC_KEY, 0xac);
+    qtest_writeb(qts, RTC_TIME, 0xfe);
+    qtest_writeb(qts, RTC_TIME + 4, 0x01);
+    qtest_writeb(qts, RTC_INIT, 1);
+    qtest_writeb(qts, RTC_ALARM, 0x00);
+    qtest_writeb(qts, RTC_ALARM + 4, 0x02);
+    qtest_writeb(qts, RTC_IRQ_ENABLE, RTC_ALARM_IRQ);
+    qtest_writeb(qts, RTC_CONTROL, RTC_COUNT_ENABLE | RTC_ALARM_ENABLE);
+    qtest_writeb(qts, RTC_KEY, 0);
+    g_assert_cmphex(qtest_readl(qts, RTC_COUNTER), ==, 0x1fe);
+
+    qtest_clock_step(qts, NANOSECONDS_PER_SECOND);
+    g_assert_cmphex(qtest_readl(qts, RTC_COUNTER), ==, 0x1ff);
+    g_assert_cmphex(qtest_readb(qts, RTC_IRQ_STATUS), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_RTC_IP), ==, 0);
+
+    qtest_clock_step(qts, NANOSECONDS_PER_SECOND);
+    g_assert_cmphex(qtest_readl(qts, RTC_COUNTER), ==, 0x200);
+    g_assert_cmphex(qtest_readb(qts, RTC_IRQ_STATUS), ==, RTC_ALARM_IRQ);
+    g_assert_cmphex(qtest_readb(qts, CLIC_RTC_IP), ==, 1);
+
+    qtest_writeb(qts, RTC_KEY, 0xac);
+    qtest_writeb(qts, RTC_IRQ_STATUS, RTC_ALARM_IRQ);
+    g_assert_cmphex(qtest_readb(qts, RTC_IRQ_STATUS), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_RTC_IP), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_gpai_single_sample(void)
 {
     QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
@@ -749,6 +801,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/ve-jpeg-encode", test_ve_jpeg_encode);
     qtest_add_func("/artinchip-demo88/gt911-route", test_gt911_route);
     qtest_add_func("/artinchip-demo88/warm-reset-flags", test_warm_reset_flags);
+    qtest_add_func("/artinchip-demo88/rtc-alarm", test_rtc_alarm);
     qtest_add_func("/artinchip-demo88/gpai-single-sample",
                    test_gpai_single_sample);
     return g_test_run();
