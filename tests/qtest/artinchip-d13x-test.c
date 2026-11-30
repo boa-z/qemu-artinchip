@@ -69,10 +69,14 @@
 #define CLIC_QSPI0_IP (0x20801000 + 44 * 4)
 #define CLIC_USB_EHCI_IP (0x20801000 + 35 * 4)
 #define CLIC_USB_OHCI_IP (0x20801000 + 36 * 4)
+#define CLIC_USB1_EHCI_IP (0x20801000 + 37 * 4)
+#define CLIC_USB1_OHCI_IP (0x20801000 + 38 * 4)
 #define CLIC_GMAC0_IP (0x20801000 + 39 * 4)
 #define CMU_USBD 0x1802041c
 #define CMU_USBH0 0x18020420
+#define CMU_USBH1 0x18020424
 #define CMU_USB_PHY0 0x18020430
+#define CMU_USB_PHY1 0x18020434
 #define CMU_GMAC0 0x18020440
 #define GMAC0_BASE 0x10280000
 #define GMAC_DMA_CONFIG (GMAC0_BASE + 0x04)
@@ -113,6 +117,7 @@
 #define UDC_FIFO_STRIDE 0x1000
 #define CLIC_UDC_IP (0x20801000 + 34 * 4)
 #define USB_HOST0_BASE 0x10210000
+#define USB_HOST1_BASE 0x10220000
 #define EHCI_USBSTS (USB_HOST0_BASE + 0x14)
 #define EHCI_USBINTR (USB_HOST0_BASE + 0x18)
 #define EHCI_CONFIGFLAG (USB_HOST0_BASE + 0x50)
@@ -1438,12 +1443,13 @@ static void test_gmac_rx_vlan(void)
 }
 #endif
 
-static void d13x_udc_host_transfer(QTestState *qts, uint32_t qh, unsigned ep,
-                                   unsigned pid, unsigned size, uint32_t buffer)
+static void d13x_ehci_transfer(QTestState *qts, uint32_t host, uint32_t qh,
+                               unsigned ep, unsigned pid, unsigned size,
+                               uint32_t buffer)
 {
     uint32_t qtd = qh + 0x80;
 
-    qtest_writel(qts, USB_HOST0_BASE + 0x10, 1);
+    qtest_writel(qts, host + 0x10, 1);
     qtest_clock_step(qts, 2000000);
     qtest_writel(qts, qh, qh | 2);
     qtest_writel(qts, qh + 4, (64 << 16) | 0xe000 | (ep << 8));
@@ -1452,12 +1458,77 @@ static void d13x_udc_host_transfer(QTestState *qts, uint32_t qh, unsigned ep,
     qtest_writel(qts, qh + 0x14, 1);
     qtest_writel(qts, qtd, 1);
     qtest_writel(qts, qtd + 4, 1);
-    qtest_writel(qts, qtd + 8, (size << 16) | (pid << 8) | 0xc80);
+    qtest_writel(qts, qtd + 8, (size << 16) | (pid << 8) | 0x8c80);
     qtest_writel(qts, qtd + 12, buffer);
-    qtest_writel(qts, USB_HOST0_BASE + 0x28, qh);
-    qtest_writel(qts, USB_HOST0_BASE + 0x10, 0x21);
+    qtest_writel(qts, host + 0x28, qh);
+    qtest_writel(qts, host + 0x10, 0x21);
     qtest_clock_step(qts, 2000000);
     g_assert_cmphex(qtest_readl(qts, qtd + 8) & 0x7fff00f8, ==, 0);
+}
+
+static void test_usb_host1(void)
+{
+    const uint32_t host = USB_HOST1_BASE;
+    const uint32_t ohci = USB_HOST1_BASE + 0x400;
+    const uint32_t setup = PSRAM_BASE + 0x9000;
+    const uint32_t data = PSRAM_BASE + 0xa000;
+    const uint32_t qh = PSRAM_BASE + 0xb000;
+    const uint32_t hcca = PSRAM_BASE + 0xc000;
+    const uint8_t descriptor[] = { 18, 1, 0, 2, 0, 0, 0, 64, 0xf4, 0x46 };
+    uint8_t received[sizeof(descriptor)];
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor "
+        "-drive if=none,id=usb,format=raw,file=null-co:// "
+        "-device usb-storage,bus=usb-bus.1,port=1,drive=usb");
+
+    qtest_writel(qts, CMU_SYSCFG, 0x3000);
+    qtest_writel(qts, CMU_USBH0, 0x3000);
+    qtest_writel(qts, SYSCFG_USB0_CFG, 1);
+    g_assert_cmphex(qtest_readb(qts, USB_HOST0_BASE), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, host), ==, 0);
+    qtest_writel(qts, CMU_USBH1, 0x3000);
+    qtest_writel(qts, CMU_USB_PHY1, 0x2100);
+    g_assert_cmphex(qtest_readb(qts, host), ==, 0x10);
+
+    qtest_writel(qts, host + 0x18, EHCI_PORT_CHANGE);
+    qtest_writel(qts, host + 0x50, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB1_EHCI_IP), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB_EHCI_IP), ==, 0);
+    qtest_writel(qts, host + 0x54, 0x1100);
+    qtest_clock_step(qts, 50000000);
+    qtest_writel(qts, host + 0x54, 0x1000);
+    g_assert_cmphex(qtest_readl(qts, host + 0x54) & 5, ==, 5);
+    qtest_writel(qts, host + 0x14, EHCI_PORT_CHANGE);
+    qtest_writel(qts, host + 0x18, BIT(0));
+
+    qtest_writel(qts, setup, 0x01000680);
+    qtest_writel(qts, setup + 4, sizeof(descriptor) << 16);
+    d13x_ehci_transfer(qts, host, qh, 0, 2, 8, setup);
+    qtest_writel(qts, host + 0x14, BIT(0));
+    d13x_ehci_transfer(qts, host, qh + 0x100, 0, 1, sizeof(descriptor), data);
+    qtest_memread(qts, data, received, sizeof(received));
+    g_assert_cmpmem(received, sizeof(received), descriptor, sizeof(descriptor));
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB1_EHCI_IP), ==, 1);
+    qtest_writel(qts, host + 0x14, BIT(0));
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB1_EHCI_IP), ==, 0);
+
+    qtest_memset(qts, hcca, 0, 0x100);
+    qtest_writel(qts, ohci + 0x18, hcca);
+    qtest_writel(qts, ohci + 0x10, OHCI_INT_MASTER | OHCI_INT_SOF);
+    qtest_writel(qts, ohci + 0x04, 0x80);
+    qtest_clock_step(qts, 1100000);
+    g_assert_cmphex(qtest_readw(qts, hcca + 0x80), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB1_OHCI_IP), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB_OHCI_IP), ==, 0);
+    qtest_writel(qts, ohci + 0x0c, OHCI_INT_SOF);
+    g_assert_cmphex(qtest_readb(qts, CLIC_USB1_OHCI_IP), ==, 0);
+
+    qtest_writel(qts, SYSCFG_USB0_CFG, 0);
+    qtest_writel(qts, CMU_USBH1, 0x1000);
+    g_assert_cmphex(qtest_readb(qts, host), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, USB_HOST0_BASE), ==, 0x10);
+    qtest_writel(qts, CMU_USBH1, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, ohci + 0x18), ==, 0);
+    qtest_quit(qts);
 }
 
 static void test_udc_pio(void)
@@ -1501,7 +1572,7 @@ static void test_udc_pio(void)
     qtest_writel(qts, UDC_OUT_CONF, BIT(31) | BIT(26));
     qtest_writel(qts, setup_buffer, 0x01000680);
     qtest_writel(qts, setup_buffer + 4, 0x00070000);
-    d13x_udc_host_transfer(qts, qh, 0, 2, 8, setup_buffer);
+    d13x_ehci_transfer(qts, USB_HOST0_BASE, qh, 0, 2, 8, setup_buffer);
     g_assert_cmphex(qtest_readb(qts, CLIC_UDC_IP), ==, 1);
     g_assert_cmphex(qtest_readl(qts, UDC_RX_POP), ==, (6 << 17) | (8 << 4));
     g_assert_cmphex(qtest_readl(qts, UDC_FIFO), ==, 0x01000680);
@@ -1526,8 +1597,8 @@ static void test_udc_pio(void)
     g_assert_cmphex(qtest_readb(qts, CLIC_UDC_IP), ==, 1);
     qtest_writel(qts, UDC_IMR, in_irq);
 
-    d13x_udc_host_transfer(qts, qh + 0x100, 0, 1, sizeof(response),
-                           data_buffer);
+    d13x_ehci_transfer(qts, USB_HOST0_BASE, qh + 0x100, 0, 1,
+                       sizeof(response), data_buffer);
     qtest_memread(qts, data_buffer, received, sizeof(received));
     g_assert_cmpmem(received, sizeof(received), response, sizeof(response));
     g_assert_cmphex(qtest_readl(qts, UDC_IN_ISR), ==, 1);
@@ -1552,7 +1623,8 @@ static void test_udc_pio(void)
     qtest_writel(qts, UDC_IMR, fifo_empty | in_irq);
     g_assert_cmphex(qtest_readb(qts, CLIC_UDC_IP), ==, 0);
 
-    d13x_udc_host_transfer(qts, qh + 0x200, 1, 1, sizeof(bulk), data_buffer);
+    d13x_ehci_transfer(qts, USB_HOST0_BASE, qh + 0x200, 1, 1, sizeof(bulk),
+                       data_buffer);
     qtest_memread(qts, data_buffer, received, sizeof(bulk));
     g_assert_cmpmem(received, sizeof(bulk), bulk, sizeof(bulk));
     g_assert_cmphex(qtest_readl(qts, UDC_IN_ISR + 4), ==, 1);
@@ -1562,8 +1634,8 @@ static void test_udc_pio(void)
     qtest_writel(qts, UDC_IMR, in_irq);
     g_assert_cmphex(qtest_readb(qts, CLIC_UDC_IP), ==, 0);
 
-    d13x_udc_host_transfer(qts, qh + 0x300, 2, 1, sizeof(periodic),
-                           data_buffer);
+    d13x_ehci_transfer(qts, USB_HOST0_BASE, qh + 0x300, 2, 1,
+                       sizeof(periodic), data_buffer);
     qtest_memread(qts, data_buffer, received, sizeof(periodic));
     g_assert_cmpmem(received, sizeof(periodic), periodic, sizeof(periodic));
     g_assert_cmphex(qtest_readl(qts, UDC_IN_ISR + 8), ==, 1);
@@ -1728,6 +1800,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/uart1-backend", test_uart1_backend);
 #endif
     qtest_add_func("/artinchip-demo88/usb-host", test_usb_host);
+    qtest_add_func("/artinchip-demo88/usb-host1", test_usb_host1);
     qtest_add_func("/artinchip-demo88/usb-ehci-pending-irq",
                    test_usb_ehci_pending_irq);
     qtest_add_func("/artinchip-demo88/graphics-pipeline",

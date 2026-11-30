@@ -450,12 +450,17 @@ Support status
        SDK FIT. The shell, FAT remap and persistence across QEMU processes
        are tested. The first-good-block lookup covers marked bad blocks
        and relocated SPL pages. The vendor ROM and PBP are not modeled.
-   * - USB0
-     - EHCI/OHCI host 0 at ``0x10210000``, wired to CLIC sources 35 and 36.
+   * - USB0 and USB1
+     - EHCI/OHCI host 0 at ``0x10210000``, wired to CLIC sources 35 and 36,
+       and host 1 at ``0x10220000``, wired to sources 37 and 38.
        The NAND and NOR SPLs both read a USB Mass Storage disk. Clock,
        reset, OHCI interrupt routing and delivery of a pending EHCI port
-       change interrupt are tested. Device mode uses the shared UDC.
-       Host 1 is unimplemented.
+       change interrupt are tested. USB0 device mode uses the shared UDC.
+       Host 1 remains in host mode during USB0 role changes and uses
+       separate host and PHY clocks and resets. QTest verifies that host 1
+       writes a USB device descriptor and an OHCI frame number to PSRAM,
+       and delivers transfer and frame interrupts. Attach devices to the
+       host 1 bus with ``bus=usb-bus.1``.
    * - Display and Graphics Engines, LVDS
      - Shared DE and GE register paths and functional LVDS output. The
        reference RT-Thread firmware initializes the framebuffer and GE
