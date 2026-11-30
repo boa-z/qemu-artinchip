@@ -221,6 +221,12 @@ park:
                 '-ex', 'add-inferior', '-ex', 'inferior 2', '-ex', 'attach 2',
                 '-ex', 'printf "Real-time hart width: %u\\n", sizeof($pc)',
                 '-ex', 'printf "Real-time hart ID: %u\\n", $mhartid',
+                '-ex', 'printf "Real-time interrupt level: %u\\n", $mintstatus',
+                '-ex', 'set $mtvt = 0x40100200',
+                '-ex', 'printf "Real-time vector table: %#x\\n", $mtvt',
+                '-ex', 'inferior 1',
+                '-ex', 'printf "Application hart CLIC CSR absent: %u\\n", '
+                       '$_isvoid($mintstatus)',
             ], capture_output=True, text=True, timeout=15, check=False)
             self.vm.shutdown()
         output = result.stdout + result.stderr
@@ -228,6 +234,9 @@ park:
         self.assertIn('Application hart width: 8', output)
         self.assertIn('Real-time hart width: 4', output)
         self.assertIn('Real-time hart ID: 2', output)
+        self.assertIn('Real-time interrupt level: 0', output)
+        self.assertIn('Real-time vector table: 0x40100200', output)
+        self.assertIn('Application hart CLIC CSR absent: 1', output)
 
     def launch_with_nand(self, image, rom, *args):
         self.set_machine('artinchip-d33x-demo132-nand')
