@@ -15,12 +15,15 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD21xDDRPHY, ARTINCHIP_D21X_DDR_PHY)
 #define PHY_PIR_INIT BIT(0)
 #define PHY_PGSR0 0x010
 #define PHY_PGSR0_IDONE BIT(0)
+#define PHY_ACBDLR 0x034
 #define PHY_DX0_GCR 0x1c0
 #define PHY_DX1_GCR 0x200
 #define PHY_CONFIG_WORDS (PHY_DX1_GCR / 4 + 1)
+#define PHY_BDLR_BASE 0x1cc
 #define PHY_LCDLR_BASE 0x1e0
 #define PHY_LANE_STRIDE 0x40
 #define PHY_LANES 2
+#define PHY_BDLR_COUNT 5
 #define PHY_LCDLR_COUNT 3
 #define DDRC_MMIO_SIZE 0x10000
 #define DDRC_STAT 0x004
@@ -39,6 +42,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD21xDDRPHY, ARTINCHIP_D21X_DDR_PHY)
 struct ArtInChipD21xDDRPHY {
     SysBusDevice parent_obj;
     MemoryRegion mmio;
+    uint32_t bdlr[PHY_LANES * PHY_BDLR_COUNT];
     uint32_t lcdlr[PHY_LANES * PHY_LCDLR_COUNT];
     bool apb_reset;
     MemoryRegion controller;
@@ -166,20 +170,27 @@ static void d21x_ddrc_apb_reset(void *opaque, int line, int level)
     }
 }
 
-static uint32_t *d21x_phy_lcdlr(ArtInChipD21xDDRPHY *s, hwaddr offset)
+static uint32_t *d21x_phy_lane_delay(ArtInChipD21xDDRPHY *s, hwaddr offset)
 {
-    unsigned int lane;
-    unsigned int reg;
+    unsigned lane;
+    unsigned lane_offset;
 
-    if (offset < PHY_LCDLR_BASE) {
+    if (offset < PHY_DX0_GCR ||
+        offset >= PHY_DX0_GCR + PHY_LANES * PHY_LANE_STRIDE) {
         return NULL;
     }
-    lane = (offset - PHY_LCDLR_BASE) / PHY_LANE_STRIDE;
-    reg = ((offset - PHY_LCDLR_BASE) % PHY_LANE_STRIDE) / sizeof(uint32_t);
-    if (lane >= PHY_LANES || reg >= PHY_LCDLR_COUNT) {
-        return NULL;
+    lane = (offset - PHY_DX0_GCR) / PHY_LANE_STRIDE;
+    lane_offset = offset - lane * PHY_LANE_STRIDE;
+    if (lane_offset >= PHY_BDLR_BASE && lane_offset < PHY_LCDLR_BASE) {
+        return &s->bdlr[lane * PHY_BDLR_COUNT +
+                        (lane_offset - PHY_BDLR_BASE) / sizeof(uint32_t)];
     }
-    return &s->lcdlr[lane * PHY_LCDLR_COUNT + reg];
+    if (lane_offset >= PHY_LCDLR_BASE &&
+        lane_offset < PHY_LCDLR_BASE + PHY_LCDLR_COUNT * sizeof(uint32_t)) {
+        return &s->lcdlr[lane * PHY_LCDLR_COUNT +
+                         (lane_offset - PHY_LCDLR_BASE) / sizeof(uint32_t)];
+    }
+    return NULL;
 }
 
 static uint32_t *d21x_phy_config_register(ArtInChipD21xDDRPHY *s, hwaddr offset)
@@ -191,6 +202,7 @@ static uint32_t *d21x_phy_config_register(ArtInChipD21xDDRPHY *s, hwaddr offset)
     case 0x018:
     case 0x028:
     case 0x02c:
+    case PHY_ACBDLR:
     case 0x038 ... 0x068:
     case 0x08c:
     case 0x180:
@@ -199,7 +211,7 @@ static uint32_t *d21x_phy_config_register(ArtInChipD21xDDRPHY *s, hwaddr offset)
     case PHY_DX1_GCR:
         return &s->phy_config[offset / 4];
     default:
-        return d21x_phy_lcdlr(s, offset);
+        return d21x_phy_lane_delay(s, offset);
     }
 }
 
@@ -279,6 +291,7 @@ static void d21x_phy_apb_reset(void *opaque, int line, int level)
 
     s->apb_reset = level;
     if (level) {
+        memset(s->bdlr, 0, sizeof(s->bdlr));
         memset(s->lcdlr, 0, sizeof(s->lcdlr));
         memset(s->phy_config, 0, sizeof(s->phy_config));
     }
@@ -332,7 +345,7 @@ static void d21x_phy_init(Object *obj)
 
 static const VMStateDescription d21x_phy_vmstate = {
     .name = TYPE_ARTINCHIP_D21X_DDR_PHY,
-    .version_id = 3,
+    .version_id = 4,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(lcdlr, ArtInChipD21xDDRPHY,
@@ -349,6 +362,8 @@ static const VMStateDescription d21x_phy_vmstate = {
         VMSTATE_BOOL_V(core_clock, ArtInChipD21xDDRPHY, 3),
         VMSTATE_BOOL_V(core_reset, ArtInChipD21xDDRPHY, 3),
         VMSTATE_BOOL_V(init_pending, ArtInChipD21xDDRPHY, 3),
+        VMSTATE_UINT32_ARRAY_V(bdlr, ArtInChipD21xDDRPHY,
+                               PHY_LANES * PHY_BDLR_COUNT, 4),
         VMSTATE_END_OF_LIST()
     },
 };
