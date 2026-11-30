@@ -482,6 +482,15 @@ Support status
        RX DMA between PSRAM and a socket backend, with interrupts at CLIC
        source 39. Receive tests also cover enabled address slots, unicast
        hash filtering, hash-or-perfect matching and inverse source filtering.
+       VLAN receive filtering compares the full tag or its 12-bit VID,
+       supports inverse matching and optional S-VLAN recognition, and
+       sets the VLAN status bit in successful RX descriptors. QTest
+       verifies filtering and preservation of the tag in the PSRAM payload.
+       The `D13x MAC register manual
+       <https://aicdoc.artinchip.com/topics/ic/mac/mac-register-d13x.html>`__
+       describes the tag comparison fields. Untagged frames continue
+       through the MAC address filter.
+       VLAN hash filtering and transmit tag manipulation are unimplemented.
        With libslirp enabled, use ``-nic user,model=artinchip-gmac``
        for user networking.
        The reference NOR firmware configuration leaves Ethernet disabled.
