@@ -86,6 +86,7 @@
 #define GMAC_MAC_RX (GMAC0_BASE + 0x20)
 #define GMAC_TX_CONTROL (GMAC0_BASE + 0x24)
 #define GMAC_RX_CONTROL (GMAC0_BASE + 0x28)
+#define GMAC_VLAN_TX (GMAC0_BASE + 0x38)
 #define GMAC_VLAN_FILTER (GMAC0_BASE + 0x3c)
 #define GMAC_MAC_FILTER (GMAC0_BASE + 0x40)
 #define GMAC_HASH_LOW (GMAC0_BASE + 0x48)
@@ -1420,6 +1421,111 @@ static void test_gmac_rx_filter(void)
     close(sockets[0]);
 }
 
+static void test_gmac_tx_vlan(void)
+{
+    const uint32_t descriptor = PSRAM_BASE + 0x1000;
+    const uint32_t payload = PSRAM_BASE + 0x2000;
+    const uint32_t tx_complete = BIT(16) | BIT(0);
+    const uint16_t old_tag = 0x321a;
+    const uint16_t new_tag = 0xb523;
+    const uint32_t override = BIT(18);
+    const uint32_t service = BIT(19);
+    const struct VlanTxCase {
+        uint32_t control;
+        unsigned first_op;
+        unsigned last_op;
+        uint16_t input_type;
+        uint16_t output_type;
+        bool changed_tag;
+    } cases[] = {
+        { 2 << 16, 0, 2, 0,      0,      false },
+        { 0,       2, 1, 0,      0x8100, true  },
+        { 0,       1, 2, 0x8100, 0,      false },
+        { 0,       3, 2, 0,      0,      false },
+        { override, 2, 2, 0,    0,      false },
+        { override | service | (3 << 16), 1, 0, 0x8100, 0x88a8, true },
+        { override | (1 << 16), 3, 2, 0x88a8, 0, false },
+        { override | (2 << 16), 1, 3, 0,      0x8100, true },
+        { 0,       0, 1, 0x88a8, 0x88a8, false },
+    };
+    uint8_t original[60] = {}, input[64], expected[64], received[64];
+    uint32_t wire_len;
+    int sockets[2];
+    GPollFD ready;
+    QTestState *qts;
+
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), ==, 0);
+    qts = qtest_initf("-M artinchip-d133cbv-nor "
+                      "-nic socket,fd=%d,model=artinchip-gmac", sockets[1]);
+    close(sockets[1]);
+    ready = (GPollFD) { .fd = sockets[0], .events = G_IO_IN };
+
+    memset(original, 0xff, 6);
+    stw_be_p(original + 12, 0x88b5);
+    memset(original + 14, 0x42, sizeof(original) - 14);
+    qtest_writel(qts, CMU_GMAC0, 0x3100);
+    qtest_writel(qts, GMAC_DMA_CONFIG, BIT(9));
+    qtest_writel(qts, GMAC_DMA_IRQ_ENABLE, tx_complete);
+    qtest_writel(qts, GMAC_MAC_TX, 1);
+    qtest_writel(qts, GMAC_VLAN_FILTER, BIT(18));
+
+    for (unsigned index = 0; index < ARRAY_SIZE(cases); index++) {
+        const struct VlanTxCase *test = &cases[index];
+        unsigned input_tag = test->input_type ? 4 : 0;
+        unsigned output_tag = test->output_type ? 4 : 0;
+        unsigned input_len = sizeof(original) + input_tag;
+        unsigned expected_len = sizeof(original) + output_tag;
+        uint16_t output_tci = test->changed_tag ? new_tag : old_tag;
+
+        memcpy(input, original, 12);
+        memcpy(input + 12 + input_tag, original + 12, sizeof(original) - 12);
+        if (input_tag) {
+            stw_be_p(input + 12, test->input_type);
+            stw_be_p(input + 14, old_tag);
+        }
+        memcpy(expected, original, 12);
+        memcpy(expected + 12 + output_tag, original + 12,
+               sizeof(original) - 12);
+        if (output_tag) {
+            stw_be_p(expected + 12, test->output_type);
+            stw_be_p(expected + 14, output_tci);
+        }
+
+        qtest_writel(qts, GMAC_VLAN_TX, test->control | new_tag);
+        qtest_memwrite(qts, payload, input, input_len);
+        qtest_writel(qts, descriptor, 0x90000000 | (test->first_op << 18));
+        qtest_writel(qts, descriptor + 4, 13);
+        qtest_writel(qts, descriptor + 8, payload);
+        qtest_writel(qts, descriptor + 32, 0);
+        qtest_writel(qts, GMAC_TX_DESC, descriptor);
+        qtest_writel(qts, GMAC_TX_CONTROL, 0x81);
+        g_assert_cmphex(qtest_readl(qts, descriptor), ==, 0x10000000);
+        g_assert_cmphex(qtest_readb(qts, CLIC_GMAC0_IP), ==, 0);
+        qtest_writel(qts, descriptor + 32,
+                     0xe0200000 | (test->last_op << 18));
+        qtest_writel(qts, descriptor + 36, input_len - 13);
+        qtest_writel(qts, descriptor + 40, payload + 13);
+        qtest_writel(qts, GMAC_TX_CONTROL, 0x81);
+        g_assert_cmphex(qtest_readl(qts, descriptor + 32), ==,
+                        0x60200000 | (output_tag ? BIT(7) : 0));
+
+        g_assert_cmpint(g_poll(&ready, 1, 1000), ==, 1);
+        g_assert_cmpint(recv(sockets[0], &wire_len, sizeof(wire_len),
+                             MSG_WAITALL), ==, sizeof(wire_len));
+        g_assert_cmpuint(be32_to_cpu(wire_len), ==, expected_len);
+        g_assert_cmpint(recv(sockets[0], received, expected_len, MSG_WAITALL),
+                        ==, expected_len);
+        g_assert_cmpmem(received, expected_len, expected, expected_len);
+        qtest_memread(qts, payload, received, input_len);
+        g_assert_cmpmem(received, input_len, input, input_len);
+        g_assert_cmphex(qtest_readb(qts, CLIC_GMAC0_IP), ==, 1);
+        qtest_writel(qts, GMAC_DMA_STATUS, tx_complete);
+        g_assert_cmphex(qtest_readb(qts, CLIC_GMAC0_IP), ==, 0);
+    }
+    qtest_quit(qts);
+    close(sockets[0]);
+}
+
 static void test_gmac_rx_vlan(void)
 {
     const uint32_t descriptor = PSRAM_BASE + 0x1000;
@@ -1869,6 +1975,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/gmac-packets", test_gmac_packets);
     qtest_add_func("/artinchip-demo88/gmac-rx-filter", test_gmac_rx_filter);
     qtest_add_func("/artinchip-demo88/gmac-rx-vlan", test_gmac_rx_vlan);
+    qtest_add_func("/artinchip-demo88/gmac-tx-vlan", test_gmac_tx_vlan);
 #endif
     qtest_add_func("/artinchip-demo88/rtc-alarm", test_rtc_alarm);
     qtest_add_func("/artinchip-demo88/gpai-single-sample",

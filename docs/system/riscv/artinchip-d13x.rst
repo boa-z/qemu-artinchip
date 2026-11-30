@@ -519,7 +519,11 @@ Support status
        <https://aicdoc.artinchip.com/topics/ic/mac/mac-register-d13x.html>`__
        describes the tag comparison fields. Untagged frames continue
        through the MAC address filter.
-       VLAN hash filtering and transmit tag manipulation are unimplemented.
+       Transmit DMA can remove, insert or replace the outer VLAN tag under
+       control of the first enhanced descriptor or the MAC override.
+       Tests check C-VLAN and S-VLAN bytes on the socket, descriptor
+       writeback and the CLIC interrupt across separate DMA polls.
+       VLAN hash filtering is unimplemented.
        With libslirp enabled, use ``-nic user,model=artinchip-gmac``
        for user networking.
        The reference NOR firmware configuration leaves Ethernet disabled.
