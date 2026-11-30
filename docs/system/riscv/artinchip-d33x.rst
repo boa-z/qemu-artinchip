@@ -14,7 +14,10 @@ at ``0x18500288`` to check whether DDR has already been initialized.
 The SoC shares the ArtInChip SDMC and watchdog models. SDMC0 through SDMC2
 expose the ``sdmc0`` through ``sdmc2`` card buses. The CMU provides their
 clock and reset signals. Watchdog expiry raises the board reset and records
-the cause in WRI. The watchdog model uses a fixed 32 kHz tick.
+the cause in WRI. The watchdog model uses a fixed 32 kHz tick. The two mapped
+RT XPWM instances support continuous PWM with PRCM clock and reset, a PWM
+output, polarity control and period-boundary updates. Pulse and FIFO modes
+and the analog voltage regulator are outside the implemented model.
 
 Building and running the boot ROM
 --------------------------------
@@ -48,11 +51,12 @@ The functional tests cover entry into the vendor PBP2 and rejection of an
 invalid NAND page table. Set ``QEMU_TEST_D33X_NAND`` to the converted NAND
 backend and ``QEMU_TEST_RISCV64_GCC`` to the cross compiler to run both tests.
 The qtests cover clock authorization, NAND iDMA, SD card command response,
-interrupt routing, SDMC reset and watchdog expiry.
+interrupt routing, SDMC reset, watchdog expiry and RT XPWM output timing.
 
 An independent SPL diagnostic loads the vendor SPL into DDR and supplies
 the initial QSPI clock state. In that run, SPL loads the NAND FIT, OpenSBI
-enters U-Boot, and U-Boot reads its environment from SPI NAND. U-Boot next
-faults writing RT XPWM at ``0x01240250``. The direct Linux path reaches the
+enters U-Boot, and U-Boot reads its environment from SPI NAND and configures
+the CPU regulator PWM. The next access fault is in USB Host0 at
+``0x10210800``. The direct Linux path reaches the
 ADCIM probe at ``0x19250000``. DDR training, secondary-hart release, the E907
 real-time core and boot through to a Linux shell remain outstanding.

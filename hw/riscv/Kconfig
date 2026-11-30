@@ -133,6 +133,7 @@ config ARTINCHIP_D33X_DEMO132
     select ARTINCHIP_SYSCFG
     select ARTINCHIP_WDT
     select ARTINCHIP_WRI
+    select ARTINCHIP_XPWM
     select DEVICE_TREE
     select DW8250
     select RISCV_ACLINT

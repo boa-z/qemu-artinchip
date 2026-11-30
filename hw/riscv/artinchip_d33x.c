@@ -16,6 +16,7 @@
 #include "hw/rtc/artinchip_rtc.h"
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
+#include "hw/timer/artinchip_xpwm.h"
 #include "hw/watchdog/artinchip_wdt.h"
 #include "system/address-spaces.h"
 #include "system/system.h"
@@ -44,6 +45,8 @@
 #define D33X_WRI_BASE 0x0900f000
 #define D33X_WDT_BASE 0x19000000
 #define D33X_WDT_IRQ 139
+#define D33X_RPWM_BASE 0x01240000
+#define D33X_RPWM_STRIDE 0x100
 
 static DeviceState *artinchip_d33x_gpio(ArtInChipD33xState *soc,
                                       DeviceState *plic, const char *name,
@@ -65,6 +68,7 @@ static DeviceState *artinchip_d33x_gpio(ArtInChipD33xState *soc,
 
 static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
 {
+    static const unsigned rt_pwm_channels[] = { 0, 2 };
     ArtInChipD33xState *soc = ARTINCHIP_D33X(dev);
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *uart = qdev_new(TYPE_DW8250);
@@ -119,6 +123,21 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     qdev_prop_set_bit(prcm, "rt-domain", true);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(prcm), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(prcm), 0, D33X_PRCM_BASE);
+
+    for (unsigned index = 0; index < ARRAY_SIZE(rt_pwm_channels); index++) {
+        unsigned channel = rt_pwm_channels[index];
+        g_autofree char *name = g_strdup_printf("xpwm%u", channel);
+        DeviceState *xpwm = qdev_new(TYPE_ARTINCHIP_XPWM);
+        SysBusDevice *pwm_bus = SYS_BUS_DEVICE(xpwm);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(xpwm));
+        qdev_connect_clock_in(xpwm, "clock", qdev_get_clock_out(prcm, name));
+        qdev_connect_gpio_out_named(prcm, "xpwm-reset", channel,
+                                   qdev_get_gpio_in_named(xpwm, "reset", 0));
+        sysbus_realize_and_unref(pwm_bus, &error_fatal);
+        sysbus_mmio_map(pwm_bus, 0,
+                        D33X_RPWM_BASE + channel * D33X_RPWM_STRIDE);
+    }
 
     object_property_add_child(OBJECT(soc), "syscfg", OBJECT(syscfg));
     qdev_prop_set_bit(syscfg, "v21", true);
