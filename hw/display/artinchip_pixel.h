@@ -6,6 +6,29 @@
 #include "qemu/bitops.h"
 #include "qemu/bswap.h"
 
+static inline void artinchip_pixel_unrotate(unsigned width, unsigned height,
+                                             unsigned rotation,
+                                             unsigned *x, unsigned *y)
+{
+    unsigned col = *x;
+    unsigned row = *y;
+
+    switch (rotation) {
+    case 1:
+        *x = row;
+        *y = height - 1 - col;
+        break;
+    case 2:
+        *x = width - 1 - col;
+        *y = height - 1 - row;
+        break;
+    case 3:
+        *x = width - 1 - row;
+        *y = col;
+        break;
+    }
+}
+
 static inline unsigned artinchip_pixel_alpha(uint32_t pixel, uint32_t ctrl)
 {
     unsigned alpha = pixel >> 24;

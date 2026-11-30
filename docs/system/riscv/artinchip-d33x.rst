@@ -64,6 +64,9 @@ SDK device tree. RT UART0 uses the second serial backend. The model does
 not yet connect UART clock and reset controls or DMA requests.
 USB Host0 and Host1 share the ArtInChip EHCI/OHCI wrapper and use the CMU
 gates and the SYSCFG USB PLL. SYSCFG selects the DRD role for port 0.
+The Demo132 SDK device tree disables both hosts. In a diagnostic copy
+with Host1 enabled, the SDK Linux EHCI driver enumerates USB mass storage
+and reads its data through ``/dev/sda``.
 The shared ArtInChip UDC model exposes eight endpoints on D33x, with
 programmable TX FIFO depths, CMU gating and reset, and PLIC interrupt 68.
 The four application I2C and two RT I2C controllers share the ArtInChip
@@ -117,7 +120,8 @@ Display and graphics
 --------------------
 
 ARTVG v1.0 fetches commands and packed RGB surfaces from guest RAM. It
-supports solid fill, untransformed blits, and a subset of alpha blending,
+supports solid fill, packed RGB blits with quarter-turn rotation and
+mirroring, and a subset of alpha blending,
 with completion and error interrupts. DE v2.0 port 0 fetches its command
 descriptors and scanout buffer from guest RAM. The display clock drives
 vblank and the pending buffer becomes active at the frame boundary. The
@@ -137,8 +141,9 @@ has left it off. The SDK ``artvg_clear_drm``, ``artvg_blit_drm`` and
 root filesystem and the separately built kernel. The clear and blend tests
 check all 614,400 pixels of the 1024 by 600 QMP screen dump, including
 40,000 overlapping pixels in the blend test. The blit test compares the
-28,800-pixel image against the SDK source asset with rotation and mirroring
-disabled.
+28,800-pixel image against the SDK source asset. The SDK
+``artvg_ge_blit_drm`` test also compares the entire scanout after a
+90-degree rotation and horizontal mirroring of a 240 by 120 source image.
 
 Building and running the boot ROM
 --------------------------------

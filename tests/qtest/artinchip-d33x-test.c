@@ -1331,6 +1331,16 @@ static void test_artvg(void)
         0x00d00009, BIT(16) | (3 << 11) | (1 << 8) | 1, 0,
     };
     const uint32_t invalid[] = { 0x00080005, 1 };
+    const uint32_t rotate[] = {
+        0x00100020, 1, 0x00020003, 12, BIT(7) | BIT(4), input, 0, 0, 0,
+        0x01000020, 0, 0x00030002, 16, 1, output, 0, 0, 0,
+        0x00d00005, 0,
+    };
+    const uint32_t rotated[] = {
+        0xff000006, 0xff000003,
+        0xff000005, 0xff000002,
+        0xff000004, 0xff000001,
+    };
 
     qtest_memset(qts, output, 0x5a, 32);
     qtest_writel(qts, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
@@ -1367,6 +1377,21 @@ static void test_artvg(void)
     artvg_submit(qts, invalid, ARRAY_SIZE(invalid), 0);
     artvg_complete(qts, 2);
     g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff80007f);
+
+    qtest_memset(qts, output, 0x5a, 48);
+    for (unsigned index = 0; index < ARRAY_SIZE(rotated); index++) {
+        qtest_writel(qts, input + index * 4, 0xff000001 + index);
+    }
+    artvg_submit(qts, rotate, ARRAY_SIZE(rotate), 0);
+    artvg_complete(qts, 1);
+    for (unsigned row = 0; row < 3; row++) {
+        unsigned addr = output + row * 16;
+
+        g_assert_cmphex(qtest_readl(qts, addr), ==, 0x5a5a5a5a);
+        g_assert_cmphex(qtest_readl(qts, addr + 4), ==, rotated[row * 2]);
+        g_assert_cmphex(qtest_readl(qts, addr + 8), ==, rotated[row * 2 + 1]);
+        g_assert_cmphex(qtest_readl(qts, addr + 12), ==, 0x5a5a5a5a);
+    }
     qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(22));
     g_assert_cmphex(qtest_readl(qts, ARTVG + 0xffc), ==, 0);
     qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(24));

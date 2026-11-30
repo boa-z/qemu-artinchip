@@ -31,6 +31,9 @@
 #define VG_DONE BIT(0)
 #define VG_ERROR BIT(1)
 #define VG_SOLID_FILL BIT(14)
+#define VG_H_FLIP BIT(7)
+#define VG_V_FLIP BIT(6)
+#define VG_ROTATION_MASK (BIT(5) | BIT(4))
 #define VG_PIXEL_BUDGET (32 * MiB)
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipARTVGState, ARTINCHIP_ARTVG)
@@ -139,13 +142,18 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     bool alpha = blend & BIT(0);
     unsigned width = extract32(out[1], 0, 14);
     unsigned height = extract32(out[1], 16, 14);
+    unsigned rotation = extract32(func, 4, 2);
+    unsigned src_width = rotation & 1 ? height : width;
+    unsigned src_height = rotation & 1 ? width : height;
     VGSurface input, background, output;
     g_autofree uint8_t *src_pixels = NULL;
     g_autofree uint8_t *dst_pixels = NULL;
     g_autofree uint8_t *line = NULL;
 
     if (!width || !height || width * height > *budget || width > 4096 ||
-        height > 4096 || (func & ~VG_SOLID_FILL) ||
+        height > 4096 ||
+        (fill ? func != VG_SOLID_FILL :
+         (func & ~(VG_ROTATION_MASK | VG_H_FLIP | VG_V_FLIP))) ||
         (out[0] & ~(MAKE_64BIT_MASK(8, 7) | MAKE_64BIT_MASK(2, 2))) ||
         (blend & ~(BIT(16) | MAKE_64BIT_MASK(8, 6) | BIT(0))) ||
         (s->regs[VG_FILTER / 4] & BIT(0)) ||
@@ -156,10 +164,10 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     *budget -= width * height;
     if (!fill) {
         if (!(src[0] & BIT(0)) || (src[0] & (BIT(1) | BIT(6))) ||
-            !vg_surface(src, true, false, width, height, &input)) {
+            !vg_surface(src, true, false, src_width, src_height, &input)) {
             return false;
         }
-        src_pixels = vg_read_surface(&input, width, height);
+        src_pixels = vg_read_surface(&input, src_width, src_height);
         if (!src_pixels) {
             return false;
         }
@@ -181,9 +189,25 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     for (unsigned row = 0; row < height; row++) {
         for (unsigned col = 0; col < width; col++) {
             unsigned index = row * width + col;
-            uint32_t pixel = fill ? s->regs[VG_FILL_COLOR / 4] :
-                artinchip_rgb_load(src_pixels + index * input.bpp,
-                                  input.format);
+            uint32_t pixel = s->regs[VG_FILL_COLOR / 4];
+
+            if (!fill) {
+                unsigned src_col = col;
+                unsigned src_row = row;
+                unsigned src_index;
+
+                artinchip_pixel_unrotate(src_width, src_height, rotation,
+                                         &src_col, &src_row);
+                if (func & VG_H_FLIP) {
+                    src_col = src_width - 1 - src_col;
+                }
+                if (func & VG_V_FLIP) {
+                    src_row = src_height - 1 - src_row;
+                }
+                src_index = src_row * src_width + src_col;
+                pixel = artinchip_rgb_load(src_pixels + src_index * input.bpp,
+                                           input.format);
+            }
 
             if (alpha) {
                 uint32_t back = artinchip_rgb_load(

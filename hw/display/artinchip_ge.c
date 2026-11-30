@@ -132,33 +132,11 @@ static bool ge_surface_valid(const GESurface *surface, bool write)
                         row_bytes, write);
 }
 
-static void ge_unrotate(unsigned width, unsigned height, unsigned rotation,
-                        unsigned *x, unsigned *y)
-{
-    unsigned col = *x;
-    unsigned row = *y;
-
-    switch (rotation) {
-    case 1:
-        *x = row;
-        *y = height - 1 - col;
-        break;
-    case 2:
-        *x = width - 1 - col;
-        *y = height - 1 - row;
-        break;
-    case 3:
-        *x = width - 1 - row;
-        *y = col;
-        break;
-    }
-}
-
 static uint32_t ge_sample(const GESurface *src, const uint8_t *pixels,
                           unsigned col, unsigned row, unsigned rotation,
                           uint32_t ctrl)
 {
-    ge_unrotate(src->width, src->height, rotation, &col, &row);
+    artinchip_pixel_unrotate(src->width, src->height, rotation, &col, &row);
     if (ctrl & BIT(6)) {
         col = src->width - 1 - col;
     }
@@ -501,7 +479,8 @@ static bool ge_render(ArtInChipGEState *s)
                 unsigned x = col;
                 unsigned y = row;
 
-                ge_unrotate(scaled_w, scaled_h, rotation, &x, &y);
+                artinchip_pixel_unrotate(scaled_w, scaled_h, rotation,
+                                         &x, &y);
                 x = ge_scaled_coord(regs + GE_SCALER_H / 4, x, src.width);
                 y = ge_scaled_coord(regs + GE_SCALER_V / 4, y, src.height);
                 pixel = ge_sample(&src, pixels, x, y, 0, ctrl);
