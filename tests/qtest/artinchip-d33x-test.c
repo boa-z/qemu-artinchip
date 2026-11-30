@@ -133,6 +133,47 @@ static void test_ddr_apb(void)
     qtest_quit(qts);
 }
 
+static void test_ddr_dfi(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint64_t controller = 0x18400000;
+    const uint64_t phy = 0x18500000;
+    const uint32_t gate = BIT(25) | BIT(24) | BIT(20) | BIT(16);
+
+    qtest_writel(qts, CMU + 0xfe8, 0xa1c00210);
+    qtest_writel(qts, CMU + 0x210, gate);
+    qtest_writel(qts, CMU + 0xfe8, 0xa1c00214);
+    qtest_writel(qts, CMU + 0x214, gate);
+    qtest_writel(qts, controller + 0x320, 0);
+    qtest_writel(qts, controller + 0x1b0, BIT(5) | BIT(0));
+    g_assert_cmphex(qtest_readl(qts, controller + 0x1bc), ==, 0);
+    qtest_writel(qts, controller + 0x320, 1);
+    g_assert_cmphex(qtest_readl(qts, controller + 0x1bc), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x15c), ==, 0);
+
+    qtest_writel(qts, CMU + 0xf80, 0x00052700);
+    g_assert_cmphex(qtest_readl(qts, controller + 0x1bc), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, controller + 0x04), ==, 0);
+    qtest_writel(qts, controller + 0x320, 0);
+    qtest_writel(qts, controller + 0x1b0, BIT(0));
+    g_assert_cmphex(qtest_readl(qts, controller + 0x04), ==, 0);
+    qtest_writel(qts, controller + 0x320, 1);
+    g_assert_cmphex(qtest_readl(qts, controller + 0x04), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x15c), ==, 1);
+
+    qtest_writel(qts, controller + 0x320, 0);
+    qtest_writel(qts, controller + 0x1b0, 0);
+    qtest_writel(qts, controller + 0x320, 1);
+    g_assert_cmphex(qtest_readl(qts, controller + 0x04), ==, 1);
+
+    qtest_writel(qts, CMU + 0xfe8, 0xa1c00214);
+    qtest_writel(qts, CMU + 0x214, gate & ~BIT(24));
+    g_assert_cmphex(qtest_readl(qts, controller + 0x1bc), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, controller + 0x04), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x15c), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_board_registers(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -300,6 +341,7 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/artinchip-d33x/cmu", test_cmu);
     qtest_add_func("/artinchip-d33x/ddr-apb", test_ddr_apb);
+    qtest_add_func("/artinchip-d33x/ddr-dfi", test_ddr_dfi);
     qtest_add_func("/artinchip-d33x/nand-idma", test_nand_idma);
     qtest_add_func("/artinchip-d33x/board-registers", test_board_registers);
     qtest_add_func("/artinchip-d33x/sdmc", test_sdmc);

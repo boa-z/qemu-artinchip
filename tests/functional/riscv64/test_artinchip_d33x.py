@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 from qemu_test import QemuSystemTest, wait_for_console_pattern
 
@@ -48,6 +49,15 @@ class ArtInChipD33x(QemuSystemTest):
         for marker in ('D33x boot ROM: SPI NAND PBP2', 'Pre-Boot Program',
                        'Going to init DDR3.', 'DRAM CLK : 936 MHz'):
             wait_for_console_pattern(self, marker)
+        self.skipTestIfNoHMP()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            status = self.vm.cmd('human-monitor-command',
+                                 command_line='xp /1wx 0x18400004')
+            if status.strip().endswith(': 0x00000001'):
+                return
+            time.sleep(0.05)
+        self.fail('PBP2 did not bring the DDR controller into normal mode')
 
     def test_invalid_nand_table(self):
         image = self.scratch_file('bad-nand.raw')

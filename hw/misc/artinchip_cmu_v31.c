@@ -59,6 +59,8 @@ struct ArtInChipCMUV31State {
     MemoryRegion mmio;
     uint32_t regs[CMU_SIZE / 4];
     Clock *qspi;
+    Clock *ddrc;
+    Clock *ddr_phy;
     Clock *usb_host[CMU_USB_COUNT];
     Clock *usb_phy[CMU_USB_COUNT];
     Clock *sdmc[CMU_SDMC_COUNT];
@@ -154,6 +156,8 @@ static uint64_t cmu_v31_rt_ahb_rate(ArtInChipCMUV31State *s)
 static void cmu_v31_update(ArtInChipCMUV31State *s)
 {
     uint32_t gate = s->regs[CMU_QSPI0 / 4];
+    uint32_t phy_gate = s->regs[CMU_DDR_PHY / 4];
+    uint32_t ddr_core = CMU_MODULE | CMU_RESET_N;
     uint64_t fra0 = cmu_v31_fra0_rate(s);
 
     if (s->rt_domain) {
@@ -174,6 +178,9 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
                  !(s->regs[CMU_DDR / 4] & CMU_APB_RESET_N));
     qemu_set_irq(s->ddr_apb_reset[1],
                  !(s->regs[CMU_DDR_PHY / 4] & CMU_APB_RESET_N));
+    clock_update_hz(s->ddrc, cmu_v31_gated_rate(fra0, s->regs[CMU_DDR / 4],
+                                              ddr_core));
+    clock_update_hz(s->ddr_phy, (phy_gate & ddr_core) == ddr_core ? fra0 : 0);
     clock_update_hz(s->syscfg, s->regs[CMU_SYSCFG / 4] & CMU_APB ?
                     CMU_HOSC_HZ : 0);
     qemu_set_irq(s->qspi_enable, (gate & (CMU_AHB | CMU_RESET_N)) ==
@@ -313,6 +320,8 @@ static void cmu_v31_init(Object *obj)
                           TYPE_ARTINCHIP_CMU_V31, CMU_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->mmio);
     s->qspi = qdev_init_clock_out(dev, "qspi0");
+    s->ddrc = qdev_init_clock_out(dev, "ddrc");
+    s->ddr_phy = qdev_init_clock_out(dev, "ddr-phy");
     s->syscfg = qdev_init_clock_out(dev, "syscfg");
     for (unsigned index = 0; index < CMU_USB_COUNT; index++) {
         g_autofree char *host = g_strdup_printf("usbh%u", index);
