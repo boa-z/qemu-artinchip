@@ -287,7 +287,7 @@ static bool udc_packet(USBDevice *dev, USBPacket *packet)
     uint32_t *ctrl, *size_word, *irq;
     unsigned len_mask = ep ? 0x7ffff : 0x7f;
     unsigned pkt_mask = ep ? 0x3ff : (in ? 3 : 1);
-    unsigned mps, remain, packets;
+    unsigned mps, remain, packets, type;
     size_t size = usb_packet_size(packet) - packet->actual_length;
     bool dma = s->regs[UDC_INIT / 4] & UDC_DMA;
 
@@ -300,9 +300,11 @@ static bool udc_packet(USBDevice *dev, USBPacket *packet)
     size_word = &s->regs[size_reg / 4 + ep];
     irq = &s->regs[irq_reg / 4 + ep];
     mps = ep ? *ctrl & 0x7ff : 64 >> (*ctrl & 3);
+    type = extract32(*ctrl, 18, 2);
     remain = *size_word & len_mask;
     packets = (*size_word >> 19) & pkt_mask;
-    if ((ep && (!mps || extract32(*ctrl, 18, 2) != 2)) ||
+    if ((ep && (!mps || (type != USB_ENDPOINT_XFER_BULK &&
+                         !(in && type == USB_ENDPOINT_XFER_INT)))) ||
         (!setup && (*ctrl & UDC_EP_STALL))) {
         packet->status = USB_RET_STALL;
         return true;

@@ -445,13 +445,14 @@ attachment.
 USB requests reach the guest driver as endpoint tokens. The device
 descriptors and class protocol come from the guest gadget stack.
 Transfer modes include endpoint buffer DMA and programmed FIFO access.
-The model covers EP0 control and four pairs of bulk endpoints. Each DMA
-packet must fit in one memory region. QTest covers multi-packet bulk IN,
-bulk OUT, and an OUT packet that crosses the end of SRAM. The D21x USB
+The model covers EP0 control, four pairs of bulk endpoints and interrupt
+IN transfers. Each DMA packet must fit in one memory region. QTest covers
+multi-packet bulk IN, bulk OUT, periodic interrupt IN and an OUT packet
+that crosses the end of SRAM. The D21x USB
 register manual marks ``USB_DEV_CONF[26:23]`` reserved and describes the
 endpoint DMA registers as buffer addresses. The Luban header names bit
 23 as a descriptor DMA enable but the driver uses buffer DMA. A D21x
-descriptor format remains unverified. Periodic transfers, OTG negotiation
+descriptor format remains unverified. Isochronous transfers, OTG negotiation
 and physical USB host export remain open. Live migration with the optional
 bridge is disabled.
 
@@ -468,6 +469,11 @@ QTest covers a SETUP buffer armed before reset and exercises control and
 bulk traffic through the emulated USB1 EHCI controller. In the corrected
 Luban build, an ADB client running in the guest selected the USB transport
 with ``adb -d`` and received the output of a shell command over the loopback.
+With CDC Ethernet host modules built from the same SDK, the ECM gadget
+also completes bidirectional ICMP over the loopback. Toggling the gadget
+network interface leaves the host carrier up on a build that rejects
+interrupt IN. With interrupt IN enabled, the host sees carrier down and
+back up through the ECM notifications.
 
 UART DMA
 --------
@@ -1124,8 +1130,8 @@ the software test coverage. Every row is pending physical board comparison.
    * - USB device controller
      - Partially implemented
      - The controller at ``0x10200000`` uses PLIC source 34 and the
-       ``0x41c`` CMU register. EP0 control, bulk endpoints, buffer DMA,
-       PIO FIFOs and USB0 role routing are implemented.
+       ``0x41c`` CMU register. EP0 control, bulk endpoints, interrupt IN,
+       buffer DMA, PIO FIFOs and USB0 role routing are implemented.
    * - DVP and TP2825B
      - Partially implemented
      - The DVP at ``0x18830000`` uses PLIC source 57 and the ``0x890``
