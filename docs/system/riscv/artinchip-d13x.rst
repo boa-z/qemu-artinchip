@@ -398,6 +398,10 @@ Support status
        Demonstrated JEDEC ID and CLIC IRQ 44 with a W25N01GV backend.
        QSPI v1.1 internal DMA programs and reads NAND data through PSRAM
        and signals completion or a memory transaction error to CLIC.
+       Bit mode reads NAND JEDEC ID with automatic chip select and with
+       software chip select held across separate transmit and receive
+       operations. Each phase accepts up to 32 bits in whole bytes.
+       Sub-byte transfers and bit-clock timing are unimplemented.
        Burst timing, display modes and on-die ECC correction are
        unimplemented. The NAND model reports an ECC failure for unreadable
        pages and exposes backend OOB bytes to the guest.
