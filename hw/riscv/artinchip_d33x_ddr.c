@@ -4,6 +4,7 @@
 #include "hw/core/clock.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/resettable.h"
 #include "hw/core/sysbus.h"
 #include "hw/misc/artinchip_d33x_ddr.h"
@@ -31,9 +32,58 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD33xDDR, ARTINCHIP_D33X_DDR)
 #define DDR_PHY_ZQ_START BIT(0)
 #define DDR_PHY_ZQ_REFERENCE0 0x098
 #define DDR_PHY_ZQ_REFERENCE1 0x09c
+#define DDR_PHY_ZQ_RESULT 0x160
 #define DDR_PHY_ZQ_STATUS 0x164
 #define DDR_PHY_WL_DQS_STATUS 0x174
 #define DDR_PHY_INIT_PROBE 0x288
+
+typedef enum Demo132ReplayStage {
+    REPLAY_IDLE,
+    REPLAY_ZQ,
+    REPLAY_WRITE_LEVEL,
+    REPLAY_DQS_GATE,
+    REPLAY_READ_TRAINING,
+    REPLAY_WRITE_ARMED,
+    REPLAY_WRITE_TRAINING,
+} Demo132ReplayStage;
+
+/* Synthetic results from the Demo132 DDR3 cold-boot replay experiment. */
+static const struct {
+    uint16_t offset;
+    Demo132ReplayStage stage;
+    uint32_t value;
+} demo132_replay_results[] = {
+    { DDR_PHY_ZQ_RESULT, REPLAY_ZQ, 0x0f0f0505 },
+    { 0x280, REPLAY_WRITE_LEVEL, 0x001a0000 },
+    { 0x380, REPLAY_WRITE_LEVEL, 0x00210000 },
+    { 0x284, REPLAY_DQS_GATE, 0x22334455 },
+    { 0x384, REPLAY_DQS_GATE, 0x33445566 },
+    { 0x1c4, REPLAY_READ_TRAINING, 0 },
+    { 0x294, REPLAY_READ_TRAINING, 0x18202a30 },
+    { 0x298, REPLAY_READ_TRAINING, 0x1c242e34 },
+    { 0x2a0, REPLAY_READ_TRAINING, 0x10182228 },
+    { 0x2a4, REPLAY_READ_TRAINING, 0x141c262c },
+    { 0x2ac, REPLAY_READ_TRAINING, 0x17000000 },
+    { 0x2ec, REPLAY_READ_TRAINING, 0x10101414 },
+    { 0x394, REPLAY_READ_TRAINING, 0x18202a30 },
+    { 0x398, REPLAY_READ_TRAINING, 0x1c242e34 },
+    { 0x3a0, REPLAY_READ_TRAINING, 0x10182228 },
+    { 0x3a4, REPLAY_READ_TRAINING, 0x141c262c },
+    { 0x3ac, REPLAY_READ_TRAINING, 0x19000000 },
+    { 0x3ec, REPLAY_READ_TRAINING, 0x10101818 },
+    { 0x2c0, REPLAY_WRITE_TRAINING, 0x8008 },
+    { 0x2c4, REPLAY_WRITE_TRAINING, 0x202020 },
+    { 0x2c8, REPLAY_WRITE_TRAINING, 0x242424 },
+    { 0x2cc, REPLAY_WRITE_TRAINING, 0x900c },
+    { 0x2e0, REPLAY_WRITE_TRAINING, 0x181818 },
+    { 0x2e4, REPLAY_WRITE_TRAINING, 0x1a1a1a },
+    { 0x3c0, REPLAY_WRITE_TRAINING, 0x8008 },
+    { 0x3c4, REPLAY_WRITE_TRAINING, 0x202020 },
+    { 0x3c8, REPLAY_WRITE_TRAINING, 0x242424 },
+    { 0x3cc, REPLAY_WRITE_TRAINING, 0x900c },
+    { 0x3e0, REPLAY_WRITE_TRAINING, 0x181818 },
+    { 0x3e4, REPLAY_WRITE_TRAINING, 0x1a1a1a },
+};
 
 struct ArtInChipD33xDDR {
     SysBusDevice parent_obj;
@@ -49,6 +99,8 @@ struct ArtInChipD33xDDR {
     uint32_t dfi_control;
     bool dfi_complete;
     bool normal_mode;
+    bool experimental_demo132_training;
+    uint8_t replay_stage;
 };
 
 static void d33x_ddr_update_dfi(ArtInChipD33xDDR *s)
@@ -58,12 +110,14 @@ static void d33x_ddr_update_dfi(ArtInChipD33xDDR *s)
         !clock_is_enabled(s->phy_clock)) {
         s->dfi_complete = false;
         s->normal_mode = false;
+        s->replay_stage = REPLAY_IDLE;
         return;
     }
 
     if (s->dfi_control & DDRC_DFI_INIT_START) {
         s->normal_mode = false;
         s->dfi_complete = true;
+        s->replay_stage = REPLAY_IDLE;
     } else if (s->dfi_complete &&
                (s->dfi_control & DDRC_DFI_COMPLETE_ENABLE)) {
         s->normal_mode = true;
@@ -210,11 +264,94 @@ static bool phy_config_register(hwaddr offset)
     }
 }
 
+static void demo132_replay_trigger(ArtInChipD33xDDR *s, hwaddr reg,
+                                  uint32_t previous, uint32_t value)
+{
+    static const struct {
+        hwaddr reg;
+        uint32_t bit;
+        uint32_t value;
+        Demo132ReplayStage stage;
+    } requests[] = {
+        { 0x04, BIT(4), 0x40444690, REPLAY_WRITE_LEVEL },
+        { 0x04, BIT(0), 0x40444609, REPLAY_DQS_GATE },
+        { 0xa4, BIT(0), 0x00000201, REPLAY_READ_TRAINING },
+        { 0xb0, BIT(1), 0x00000183, REPLAY_WRITE_ARMED },
+        { 0xb0, BIT(25), 0x02000183, REPLAY_WRITE_TRAINING },
+    };
+    uint32_t rising = value & ~previous;
+
+    if (!s->normal_mode) {
+        return;
+    }
+    if (reg == DDR_PHY_ZQ_CONTROL && (rising & DDR_PHY_ZQ_START)) {
+        s->replay_stage = REPLAY_IDLE;
+        if (value == 0x1ff0fc01 &&
+            s->phy_config[DDR_PHY_ZQ_REFERENCE0 / 4] == 0x80db &&
+            s->phy_config[DDR_PHY_ZQ_REFERENCE1 / 4] == 0x80aa) {
+            s->replay_stage = REPLAY_ZQ;
+            qemu_log_mask(LOG_UNIMP, "d33x-ddr-phy: replaying synthetic "
+                          "Demo132 DDR3 training results\n");
+        }
+        return;
+    }
+    for (size_t index = 0; index < ARRAY_SIZE(requests); index++) {
+        if (reg == requests[index].reg && value == requests[index].value &&
+            (rising & requests[index].bit) &&
+            s->replay_stage + 1 == requests[index].stage) {
+            s->replay_stage = requests[index].stage;
+            return;
+        }
+    }
+}
+
+static bool demo132_replay_read(ArtInChipD33xDDR *s, hwaddr reg,
+                               uint32_t *value)
+{
+    switch (reg) {
+    case DDR_PHY_ZQ_STATUS:
+        *value = s->replay_stage == REPLAY_ZQ &&
+            (s->phy_config[DDR_PHY_ZQ_CONTROL / 4] & DDR_PHY_ZQ_START)
+            ? BIT(28) : 0;
+        return true;
+    case DDR_PHY_WL_DQS_STATUS:
+        *value = 0;
+        if (s->replay_stage == REPLAY_WRITE_LEVEL &&
+            (s->phy_config[0x04 / 4] & BIT(4))) {
+            *value = BIT(11) | (3 << 16);
+        } else if (s->replay_stage == REPLAY_DQS_GATE &&
+                   (s->phy_config[0x04 / 4] & BIT(0))) {
+            *value = BIT(10) | 3;
+        }
+        return true;
+    case DDR_PHY_RW_TRAINING_STATUS:
+        *value = 0;
+        if (s->replay_stage == REPLAY_READ_TRAINING &&
+            (s->phy_config[0xa4 / 4] & BIT(0))) {
+            *value = BIT(0);
+        } else if (s->replay_stage == REPLAY_WRITE_TRAINING &&
+                   (s->phy_config[0xb0 / 4] & BIT(1))) {
+            *value = BIT(6) | BIT(7);
+        }
+        return true;
+    }
+    for (size_t index = 0; index < ARRAY_SIZE(demo132_replay_results);
+         index++) {
+        if (reg == demo132_replay_results[index].offset &&
+            s->replay_stage >= demo132_replay_results[index].stage) {
+            *value = demo132_replay_results[index].value;
+            return true;
+        }
+    }
+    return false;
+}
+
 static MemTxResult phy_read(void *opaque, hwaddr offset, uint64_t *value,
                            unsigned size, MemTxAttrs attrs)
 {
     ArtInChipD33xDDR *s = opaque;
     hwaddr reg = offset & ~3;
+    uint32_t result;
 
     if (offset == DDR_PHY_INIT_PROBE) {
         *value = 0;
@@ -222,6 +359,11 @@ static MemTxResult phy_read(void *opaque, hwaddr offset, uint64_t *value,
     }
     if (!s->phy_reset && offset == DDR_PHY_READY) {
         *value = s->normal_mode ? DDR_PHY_READY_BIT : 0;
+        return MEMTX_OK;
+    }
+    if (!s->phy_reset && s->experimental_demo132_training &&
+        demo132_replay_read(s, reg, &result)) {
+        *value = extract32(result, (offset & 3) * 8, size * 8);
         return MEMTX_OK;
     }
     if (!s->phy_reset && (reg == DDR_PHY_ZQ_STATUS ||
@@ -251,7 +393,11 @@ static MemTxResult phy_write(void *opaque, hwaddr offset, uint64_t value,
         uint32_t previous = *reg;
 
         *reg = deposit32(*reg, (offset & 3) * 8, size * 8, value);
-        if ((offset & ~3) == DDR_PHY_ZQ_CONTROL &&
+        if (s->experimental_demo132_training) {
+            demo132_replay_trigger(s, offset & ~3, previous, *reg);
+        }
+        if (s->replay_stage == REPLAY_IDLE &&
+            (offset & ~3) == DDR_PHY_ZQ_CONTROL &&
             (*reg & DDR_PHY_ZQ_START) && !(previous & DDR_PHY_ZQ_START)) {
             qemu_log_mask(LOG_UNIMP,
                           "d33x-ddr-phy: ZQ calibration pending "
@@ -328,7 +474,7 @@ static void d33x_ddr_init(Object *obj)
 
 static const VMStateDescription d33x_ddr_vmstate = {
     .name = TYPE_ARTINCHIP_D33X_DDR,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(config, ArtInChipD33xDDR, DDRC_CONFIG_SIZE / 4),
@@ -340,8 +486,14 @@ static const VMStateDescription d33x_ddr_vmstate = {
         VMSTATE_UINT32_V(dfi_control, ArtInChipD33xDDR, 2),
         VMSTATE_BOOL_V(dfi_complete, ArtInChipD33xDDR, 2),
         VMSTATE_BOOL_V(normal_mode, ArtInChipD33xDDR, 2),
+        VMSTATE_UINT8_V(replay_stage, ArtInChipD33xDDR, 3),
         VMSTATE_END_OF_LIST()
     },
+};
+
+static const Property d33x_ddr_properties[] = {
+    DEFINE_PROP_BOOL("experimental-demo132-training", ArtInChipD33xDDR,
+                     experimental_demo132_training, false),
 };
 
 static void d33x_ddr_class_init(ObjectClass *klass, const void *data)
@@ -350,6 +502,7 @@ static void d33x_ddr_class_init(ObjectClass *klass, const void *data)
 
     dc->user_creatable = false;
     dc->vmsd = &d33x_ddr_vmstate;
+    device_class_set_props(dc, d33x_ddr_properties);
     RESETTABLE_CLASS(klass)->phases.hold = d33x_ddr_reset;
 }
 

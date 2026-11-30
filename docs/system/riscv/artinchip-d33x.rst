@@ -100,6 +100,24 @@ production container must first be converted to this layout. Then run::
 For direct Linux debugging, supply the SDK's ``fw_dynamic.elf`` with
 ``-bios``, ``Image`` with ``-kernel`` and ``u-boot.dtb`` with ``-dtb``.
 
+Experimental Demo132 DDR3 training replay
+----------------------------------------
+
+The downstream property ``experimental-demo132-training`` allows the stock
+Demo132 NAND to exercise the full boot path from PBP2 through Linux. Add
+the following option to the NAND command above::
+
+  -global artinchip-d33x-ddr.experimental-demo132-training=on
+
+The replay is disabled by default. It matches the observed DDR3 936 MHz
+PBP2 sequence after the DFI handshake, including the ZQ request with
+references ``0x80db`` and ``0x80aa``, write leveling, DQS gating, and read
+and write training. Each matched stage exposes synthetic completion and
+result values from a QEMU/GDB boot experiment. The values, including ZQ
+result ``0x0f0f0505``, have no physical calibration or timing validation.
+Other DDR configurations and PBP2 revisions require separate validation.
+Use the same replay setting on both ends of a migration.
+
 Validation status
 -----------------
 
@@ -109,7 +127,9 @@ cover rejection of an invalid NAND page table and refusal to load SPL when
 PBP2 returns without publishing the initialized DDR size. Set
 ``QEMU_TEST_D33X_NAND`` to the
 converted NAND backend and ``QEMU_TEST_RISCV64_GCC`` to the cross compiler
-to run the vendor PBP2 test.
+to run the vendor PBP2 tests. One test checks the default pending ZQ
+status. Another enables the replay and checks the SPL hand-off, Linux
+shell, and read-write NAND UBIFS root mount.
 The qtests cover clock authorization, DDR APB reset and register access,
 the DFI handshake, ZQ and training control readback and pending status,
 NAND iDMA, SD card command response,
@@ -144,5 +164,5 @@ Set ``QEMU_TEST_D33X_SPL`` to the vendor ``u-boot-spl-dtb.bin`` and
 at ``0x40060100``. With ``QEMU_TEST_D33X_NAND`` set, the shell test checks
 the read-write UBIFS root mount, an IIO conversion on GPAI channel 15 and
 GTC MMIO.
-Full NAND cold boot still requires DDR training. Secondary-hart release
-and the E907 real-time core remain outstanding.
+Default NAND cold boot still requires a validated DDR training model.
+Secondary-hart release and the E907 real-time core remain outstanding.
