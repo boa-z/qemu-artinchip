@@ -79,6 +79,22 @@ class ArtInChipD33x(QemuSystemTest):
         self.launch_with_nand(image, self.build_boot_rom())
         wait_for_console_pattern(self, 'D33x boot ROM: invalid NAND page table')
 
+    def test_vendor_nand_demo132_training_replay(self):
+        image = os.getenv('QEMU_TEST_D33X_NAND')
+        if not image:
+            self.skipTest('Set QEMU_TEST_D33X_NAND to a stock NAND backend')
+        self.launch_with_nand(image, self.build_boot_rom(), '-global',
+                              'artinchip-d33x-ddr.'
+                              'experimental-demo132-training=on')
+        for marker in ('D33x boot ROM: SPI NAND PBP2', 'DDR3 initialized',
+                       'D33x boot ROM: SPI NAND SPL', 'Starting kernel',
+                       'VFS: Mounted root (ubifs filesystem)', '[aic@] #'):
+            wait_for_console_pattern(self, marker,
+                                     failure_message='DDR init failed')
+        output = exec_command_and_wait_for_pattern(self, 'cat /proc/mounts',
+                                                   '[aic@] #')
+        self.assertIn(b'ubi0:rootfs / ubifs rw,', output)
+
     def test_pbp2_without_ddr_size(self):
         def checksum_word(data):
             words = struct.iter_unpack('<I', data)
