@@ -187,6 +187,9 @@ static void test_cmu(void)
 
     g_assert_cmphex(qtest_readl(qts, CMU + 0xffc), ==, 0x301);
     g_assert_cmphex(qtest_readl(qts, PRCM + 0xffc), ==, 0x201);
+    g_assert_cmphex(qtest_readl(qts, PRCM + 0x184), ==, 0x30040000);
+    qtest_writel(qts, PRCM + 0x184, 0x40100000);
+    g_assert_cmphex(qtest_readl(qts, PRCM + 0x184), ==, 0x40100000);
     qtest_writel(qts, CMU + 0x210, BIT(24));
     g_assert_cmphex(qtest_readl(qts, CMU + 0x210), ==, 0);
     qtest_writel(qts, CMU + 0xfe8, 0xa1c00210);
@@ -205,6 +208,8 @@ static void test_cmu(void)
     g_assert_cmphex(qtest_readl(qts, CMU + 0xf0c), ==, BIT(2) | BIT(4));
     qtest_writel(qts, CMU + 0xf00, 0);
     g_assert_cmphex(qtest_readl(qts, CMU + 0xf0c), ==, BIT(2));
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, PRCM + 0x184), ==, 0x30040000);
     qtest_quit(qts);
 }
 

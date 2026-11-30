@@ -34,8 +34,18 @@ class ArtInChipD33x(QemuSystemTest):
 .globl _start
 _start:
     li t0, 0x08020000
-    la t1, rt_entry
-    sw t1, 0x184(t0)
+    la a0, rt_entry
+    la a1, rt_end
+    lw a2, 0x184(t0)
+    li a3, 0x30040000
+    bne a2, a3, failed
+copy_rt:
+    lbu a3, 0(a0)
+    sb a3, 0(a2)
+    addi a0, a0, 1
+    addi a2, a2, 1
+    bltu a0, a1, copy_rt
+    fence iorw, iorw
     li t2, 0x08020fe8
     li t3, 0xa1c00180
     li t1, 0x01000000
@@ -57,6 +67,7 @@ wait_reply:
     bne t1, t5, failed
     li a0, 82
     j report
+    .balign 64
 rt_entry:
     csrr t0, misa
     srli t0, t0, 30
@@ -87,24 +98,54 @@ wait_tick:
     li t4, 0x104f1000
     li t1, 0x800
     sw t1, 8(t4)
+    li sp, 0x30043000
+    li t0, 0x30044000
+    csrw mscratch, t0
+    li t0, 0x30000
+    csrs 0x7e1, t0
+    li t5, 0x56789abc
+    li s0, 0
     csrsi mstatus, 8
-    j park
+wait_irq_return:
+    beqz s0, wait_irq_return
+    li t0, 0x30043000
+    bne sp, t0, failed_rv32
+    csrr t0, mscratch
+    li t1, 0x30044000
+    bne t0, t1, failed_rv32
+    csrr t0, 0x346
+    bnez t0, failed_rv32
+    li t0, 0x56789abc
+    bne t5, t0, failed_rv32
+    addi s0, s0, 1
+    sw s0, 0x14(t4)
+    j rt_park
     .balign 64
 rt_mailbox_trap:
+    .insn 4, 0x0040000b
+    li t0, 0x30044000 - 72
+    bne sp, t0, failed_rv32
+    csrr t0, mscratch
+    li t1, 0x30043000
+    bne t0, t1, failed_rv32
+    csrr t0, 0x346
+    bgez t0, failed_rv32
     csrr t0, mcause
     bgez t0, failed_rv32
     andi t0, t0, 0xff
     li t1, 89
     bne t0, t1, failed_rv32
-    li t4, 0x104f1000
-    lw t1, 0x1c(t4)
-    addi t1, t1, 1
-    sw t1, 0x14(t4)
-    j park
+    lw s0, 0x1c(t4)
+    li t5, 0x800
+    sw t5, 0x0c(t4)
+    .insn 4, 0x0050000b
 failed_rv32:
     li t4, 0x104f1000
     sw zero, 0x14(t4)
-    j park
+rt_park:
+    wfi
+    j rt_park
+rt_end:
 failed:
     li a0, 70
 report:
