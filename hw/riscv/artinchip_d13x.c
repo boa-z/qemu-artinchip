@@ -63,8 +63,9 @@
 #define D13X_USBD_BASE 0x10200000
 #define D13X_USBD_IRQ 34
 #define D13X_USB_HOST_BASE 0x10210000
-#define D13X_EHCI_IRQ 35
-#define D13X_OHCI_IRQ 36
+#define D13X_USB_HOST_STRIDE 0x10000
+#define D13X_USB_HOST_COUNT 2
+#define D13X_USB_HOST_IRQ 35
 #define D13X_GMAC0_BASE 0x10280000
 #define D13X_GMAC0_IRQ 39
 #define D13X_QSPI0_BASE 0x10400000
@@ -127,7 +128,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *clic, *coret;
     DeviceState *cmu, *gtc, *gpio, *sid;
-    DeviceState *dma, *qspi, *usb, *udc, *usb_role;
+    DeviceState *dma, *qspi, *udc, *usb_role;
     DeviceState *gmac;
     DeviceState *display, *lvds, *ge, *ve;
     DeviceState *codec;
@@ -340,25 +341,6 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     sysbus_connect_irq(SYS_BUS_DEVICE(udc), 0,
                        qdev_get_gpio_in(clic, D13X_USBD_IRQ));
 
-    usb = qdev_new(TYPE_ARTINCHIP_USB_HOST);
-    object_property_add_child(OBJECT(soc), "usbh0", OBJECT(usb));
-    qdev_connect_clock_in(usb, "host-clock",
-                          qdev_get_clock_out(cmu, "usbh0-clock"));
-    qdev_connect_clock_in(usb, "phy-clock",
-                          qdev_get_clock_out(cmu, "usbphy0-clock"));
-    qdev_connect_gpio_out_named(cmu, "usb-host-reset", 0,
-                                qdev_get_gpio_in_named(usb, "reset", 0));
-    qdev_connect_gpio_out_named(cmu, "usb-phy-reset", 0,
-                                qdev_get_gpio_in_named(usb, "reset", 1));
-    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(usb), errp)) {
-        return;
-    }
-    sysbus_mmio_map(SYS_BUS_DEVICE(usb), 0, D13X_USB_HOST_BASE);
-    sysbus_connect_irq(SYS_BUS_DEVICE(usb), 0,
-                       qdev_get_gpio_in(clic, D13X_EHCI_IRQ));
-    sysbus_connect_irq(SYS_BUS_DEVICE(usb), 1,
-                       qdev_get_gpio_in(clic, D13X_OHCI_IRQ));
-
     usb_role = qdev_new(TYPE_SPLIT_IRQ);
     object_property_add_child(OBJECT(soc), "usb0-role", OBJECT(usb_role));
     qdev_prop_set_uint16(usb_role, "num-lines", 2);
@@ -369,8 +351,36 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
                                qdev_get_gpio_in(usb_role, 0));
     qdev_connect_gpio_out(usb_role, 0,
                          qdev_get_gpio_in_named(udc, "device-mode", 0));
-    qdev_connect_gpio_out(usb_role, 1,
-                         qdev_get_gpio_in_named(usb, "device-mode", 0));
+
+    for (unsigned index = 0; index < D13X_USB_HOST_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("usbh%u", index);
+        g_autofree char *host_clock = g_strdup_printf("usbh%u-clock", index);
+        g_autofree char *phy_clock = g_strdup_printf("usbphy%u-clock", index);
+        DeviceState *usb = qdev_new(TYPE_ARTINCHIP_USB_HOST);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(usb);
+        unsigned irq = D13X_USB_HOST_IRQ + index * 2;
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(usb));
+        qdev_connect_clock_in(usb, "host-clock",
+                              qdev_get_clock_out(cmu, host_clock));
+        qdev_connect_clock_in(usb, "phy-clock",
+                              qdev_get_clock_out(cmu, phy_clock));
+        qdev_connect_gpio_out_named(cmu, "usb-host-reset", index,
+                                    qdev_get_gpio_in_named(usb, "reset", 0));
+        qdev_connect_gpio_out_named(cmu, "usb-phy-reset", index,
+                                    qdev_get_gpio_in_named(usb, "reset", 1));
+        if (!sysbus_realize_and_unref(busdev, errp)) {
+            return;
+        }
+        if (!index) {
+            qdev_connect_gpio_out(usb_role, 1,
+                                 qdev_get_gpio_in_named(usb, "device-mode", 0));
+        }
+        sysbus_mmio_map(busdev, 0,
+                        D13X_USB_HOST_BASE + index * D13X_USB_HOST_STRIDE);
+        sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(clic, irq));
+        sysbus_connect_irq(busdev, 1, qdev_get_gpio_in(clic, irq + 1));
+    }
 
     gmac = qdev_new(TYPE_ARTINCHIP_GMAC);
     object_property_add_child(OBJECT(soc), "gmac0", OBJECT(gmac));
