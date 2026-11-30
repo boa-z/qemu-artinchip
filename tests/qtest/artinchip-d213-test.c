@@ -541,6 +541,79 @@ static void test_ddr_phy_lane_delay(void)
     qtest_quit(qts);
 }
 
+static void test_ddr_phy_apb(void)
+{
+    const uint32_t clk_ddr = 0x18020210;
+    const uint32_t phy = 0x18500000;
+    const uint32_t apb_enable = BIT(14);
+    const uint32_t apb_reset_n = BIT(15);
+    QTestState *qts = qtest_init("-M artinchip-d213-evb");
+
+    qtest_writel(qts, clk_ddr, apb_enable | apb_reset_n);
+    qtest_writel(qts, phy + 0x044, 0x40b);
+    qtest_writel(qts, phy + 0x184, 0x5d);
+    qtest_writel(qts, phy + 0x1c0, 0x2006);
+    qtest_writel(qts, phy + 0x200, 0x2206);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x044), ==, 0x40b);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x184), ==, 0x5d);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x1c0), ==, 0x2006);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x200), ==, 0x2206);
+    qtest_writel(qts, phy + 0x010, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x010), ==, 0);
+
+    qtest_writel(qts, clk_ddr, apb_reset_n);
+    qtest_writel(qts, phy + 0x044, 0x805);
+    qtest_writel(qts, clk_ddr, apb_enable | apb_reset_n);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x044), ==, 0x40b);
+    qtest_writel(qts, clk_ddr, apb_enable);
+    qtest_writel(qts, clk_ddr, apb_enable | apb_reset_n);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x044), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x184), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, phy + 0x200), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_ddr_controller_apb(void)
+{
+    const uint32_t clk_ddr = 0x18020210;
+    const uint32_t ddrc = 0x18400000;
+    const uint32_t apb_enable = BIT(10);
+    const uint32_t apb_reset_n = BIT(11);
+    QTestState *qts = qtest_init("-M artinchip-d213-evb");
+
+    qtest_writel(qts, clk_ddr, apb_enable | apb_reset_n);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x324), ==, 1);
+    qtest_writel(qts, ddrc + 0x320, 0);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x324), ==, 0);
+    qtest_writel(qts, ddrc + 0x320, 3);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x320), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x324), ==, 1);
+    qtest_writel(qts, ddrc + 0x1b0, 1);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x1b0), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x004), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x1bc), ==, 0);
+
+    qtest_writel(qts, ddrc + 0x404, 0x1234);
+    qtest_writel(qts, ddrc + 0x6c4, 0x5678);
+    qtest_writel(qts, ddrc + 0x490, 0);
+    qtest_writel(qts, ddrc + 0x750, 1);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x404), ==, 0x1234);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x6c4), ==, 0x5678);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x490), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x750), ==, 1);
+
+    qtest_writel(qts, clk_ddr, apb_reset_n);
+    qtest_writel(qts, ddrc + 0x404, 0xabcd);
+    qtest_writel(qts, clk_ddr, apb_enable | apb_reset_n);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x404), ==, 0x1234);
+    qtest_writel(qts, clk_ddr, apb_enable);
+    qtest_writel(qts, clk_ddr, apb_enable | apb_reset_n);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x404), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x750), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, ddrc + 0x324), ==, 1);
+    qtest_quit(qts);
+}
+
 static void test_boot_clock_registers(void)
 {
     const uint32_t pll_fra0 = 0x18020020;
@@ -3512,6 +3585,9 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/gpio-pull-up", test_gpio_pull_up);
     qtest_add_func("/artinchip-d213/ddr-phy-lane-delay",
                    test_ddr_phy_lane_delay);
+    qtest_add_func("/artinchip-d213/ddr-phy-apb", test_ddr_phy_apb);
+    qtest_add_func("/artinchip-d213/ddr-controller-apb",
+                   test_ddr_controller_apb);
     qtest_add_func("/artinchip-d213/boot-clock-registers",
                    test_boot_clock_registers);
     qtest_add_func("/artinchip-d213/watchdog", test_watchdog);

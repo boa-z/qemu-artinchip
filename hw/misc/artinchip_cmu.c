@@ -66,6 +66,9 @@
 #define CMU_PLL_REG_GATE BIT(31)
 #define CMU_PLL_POWER   (BIT(31) | BIT(0))
 #define CMU_DDR_MASK    0x1fff1f
+#define CMU_DDRC_APB_CLOCK_ENABLE BIT(10)
+#define CMU_DDRC_APB_RESET_N BIT(11)
+#define CMU_DDR_PHY_APB_CLOCK_ENABLE BIT(14)
 #define CMU_DDR_PHY_APB_RESET_N BIT(15)
 #define CMU_PLL_COMMON_INDEX 7
 
@@ -122,6 +125,9 @@ struct ArtInChipCMUState {
     Clock *qspi_clock[ARTINCHIP_D21X_QSPI_COUNT];
     qemu_irq gtc_reset;
     qemu_irq rtc_bus_enable;
+    qemu_irq ddrc_apb_clock_enable;
+    qemu_irq ddrc_apb_reset;
+    qemu_irq ddr_phy_apb_clock_enable;
     qemu_irq ddr_phy_apb_reset;
     qemu_irq syscfg_reset;
     qemu_irq dma_reset;
@@ -192,6 +198,16 @@ static void artinchip_cmu_update_sid(ArtInChipCMUState *s)
     clock_update_hz(s->sid_bus_clock, s->sid & CMU_BUS_ENABLE ? 24000000 : 0);
     clock_update_hz(s->sid_module_clock,
                     s->sid & CMU_MOD_ENABLE ? 24000000 : 0);
+}
+
+static void artinchip_cmu_update_ddr(ArtInChipCMUState *s)
+{
+    qemu_set_irq(s->ddrc_apb_clock_enable,
+                 !!(s->ddr & CMU_DDRC_APB_CLOCK_ENABLE));
+    qemu_set_irq(s->ddrc_apb_reset, !(s->ddr & CMU_DDRC_APB_RESET_N));
+    qemu_set_irq(s->ddr_phy_apb_clock_enable,
+                 !!(s->ddr & CMU_DDR_PHY_APB_CLOCK_ENABLE));
+    qemu_set_irq(s->ddr_phy_apb_reset, !(s->ddr & CMU_DDR_PHY_APB_RESET_N));
 }
 
 static void artinchip_cmu_update_display(ArtInChipCMUState *s)
@@ -349,8 +365,7 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case CMU_DDR:
         s->ddr = value & CMU_DDR_MASK;
-        qemu_set_irq(s->ddr_phy_apb_reset,
-                     !(s->ddr & CMU_DDR_PHY_APB_RESET_N));
+        artinchip_cmu_update_ddr(s);
         break;
     case CMU_DISP:
         s->disp = value & 0x3df7;
@@ -688,6 +703,12 @@ static void artinchip_cmu_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), &s->gpai_reset, "gpai-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->tsen_reset, "tsen-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->psadc_reset, "psadc-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->ddrc_apb_clock_enable,
+                            "ddrc-apb-clock-enable", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->ddrc_apb_reset,
+                            "ddrc-apb-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->ddr_phy_apb_clock_enable,
+                            "ddr-phy-apb-clock-enable", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->ddr_phy_apb_reset,
                              "ddr-phy-apb-reset", 1);
     memory_region_init_io(&s->iomem, obj, &artinchip_cmu_ops, s,
@@ -718,7 +739,7 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     artinchip_cmu_update_codec(s);
     s->disp = 0;
     s->ddr = 0;
-    qemu_irq_raise(s->ddr_phy_apb_reset);
+    artinchip_cmu_update_ddr(s);
     for (size_t index = 0; index < ARRAY_SIZE(cmu_boot_registers); index++) {
         s->boot_registers[index] = cmu_boot_registers[index].reset;
     }
@@ -773,7 +794,7 @@ static int artinchip_cmu_post_load(void *opaque, int version_id)
 {
     ArtInChipCMUState *s = opaque;
 
-    qemu_set_irq(s->ddr_phy_apb_reset, !(s->ddr & CMU_DDR_PHY_APB_RESET_N));
+    artinchip_cmu_update_ddr(s);
     qemu_set_irq(s->rtc_bus_enable, s->rtc != 0);
     for (unsigned index = 0; index < ARTINCHIP_D21X_QSPI_COUNT; index++) {
         clock_set_hz(s->qspi_clock[index],
