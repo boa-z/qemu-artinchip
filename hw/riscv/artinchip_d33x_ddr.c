@@ -1,7 +1,9 @@
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
 #include "qemu/log.h"
+#include "hw/core/clock.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/core/resettable.h"
 #include "hw/core/sysbus.h"
 #include "hw/misc/artinchip_d33x_ddr.h"
@@ -18,19 +20,53 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD33xDDR, ARTINCHIP_D33X_DDR)
 #define DDRC_SWCTL 0x320
 #define DDRC_SWSTAT 0x324
 #define DDRC_SW_DONE BIT(0)
+#define DDRC_DFI_COMPLETE_ENABLE BIT(0)
 #define DDRC_DFI_INIT_START BIT(5)
+#define DDRC_DFI_INIT_COMPLETE BIT(0)
+#define DDRC_STAT_NORMAL 1
+#define DDR_PHY_READY 0x15c
+#define DDR_PHY_READY_BIT BIT(0)
 #define DDR_PHY_INIT_PROBE 0x288
 
 struct ArtInChipD33xDDR {
     SysBusDevice parent_obj;
     MemoryRegion controller;
     MemoryRegion phy;
+    Clock *controller_clock;
+    Clock *phy_clock;
     uint32_t config[DDRC_CONFIG_SIZE / 4];
     uint32_t phy_config[DDR_PHY_CONFIG_SIZE / 4];
     bool controller_reset;
     bool phy_reset;
     bool sw_done;
+    uint32_t dfi_control;
+    bool dfi_complete;
+    bool normal_mode;
 };
+
+static void d33x_ddr_update_dfi(ArtInChipD33xDDR *s)
+{
+    if (s->controller_reset || s->phy_reset ||
+        !clock_is_enabled(s->controller_clock) ||
+        !clock_is_enabled(s->phy_clock)) {
+        s->dfi_complete = false;
+        s->normal_mode = false;
+        return;
+    }
+
+    if (s->dfi_control & DDRC_DFI_INIT_START) {
+        s->normal_mode = false;
+        s->dfi_complete = true;
+    } else if (s->dfi_complete &&
+               (s->dfi_control & DDRC_DFI_COMPLETE_ENABLE)) {
+        s->normal_mode = true;
+    }
+}
+
+static void d33x_ddr_clock_update(void *opaque, ClockEvent event)
+{
+    d33x_ddr_update_dfi(opaque);
+}
 
 static bool ddrc_config_register(hwaddr offset)
 {
@@ -79,8 +115,10 @@ static MemTxResult ddrc_read(void *opaque, hwaddr offset, uint64_t *value,
         *value = s->sw_done ? DDRC_SW_DONE : 0;
         return MEMTX_OK;
     case DDRC_STAT:
+        *value = s->normal_mode ? DDRC_STAT_NORMAL : 0;
+        return MEMTX_OK;
     case DDRC_DFISTAT:
-        *value = 0;
+        *value = s->dfi_complete ? DDRC_DFI_INIT_COMPLETE : 0;
         return MEMTX_OK;
     default:
         if (offset < DDRC_CONFIG_SIZE && ddrc_config_register(offset)) {
@@ -102,14 +140,16 @@ static MemTxResult ddrc_write(void *opaque, hwaddr offset, uint64_t value,
         return MEMTX_ERROR;
     }
     switch (offset) {
-    case DDRC_SWCTL:
-        s->sw_done = value & DDRC_SW_DONE;
-        if (s->sw_done &&
-            (s->config[DDRC_DFIMISC / 4] & DDRC_DFI_INIT_START)) {
-            qemu_log_mask(LOG_UNIMP,
-                          "d33x-ddrc: DFI initialization awaits PHY support\n");
+    case DDRC_SWCTL: {
+        bool done = value & DDRC_SW_DONE;
+
+        if (done && !s->sw_done) {
+            s->dfi_control = s->config[DDRC_DFIMISC / 4];
+            d33x_ddr_update_dfi(s);
         }
+        s->sw_done = done;
         break;
+    }
     case DDRC_SWSTAT:
     case DDRC_STAT:
     case DDRC_DFISTAT:
@@ -134,6 +174,10 @@ static bool phy_config_register(hwaddr offset)
     case 0x020:
     case 0x088:
     case 0x08c:
+    case 0x094:
+    case 0x098:
+    case 0x09c:
+    case 0x0a0:
     case 0x0a4:
     case 0x0b8:
     case 0x0c0:
@@ -158,6 +202,10 @@ static MemTxResult phy_read(void *opaque, hwaddr offset, uint64_t *value,
 
     if (offset == DDR_PHY_INIT_PROBE) {
         *value = 0;
+        return MEMTX_OK;
+    }
+    if (!s->phy_reset && offset == DDR_PHY_READY) {
+        *value = s->normal_mode ? DDR_PHY_READY_BIT : 0;
         return MEMTX_OK;
     }
     if (!s->phy_reset && phy_config_register(offset & ~3)) {
@@ -210,6 +258,7 @@ static void d33x_ddr_apb_reset(void *opaque, int index, int level)
         if (level) {
             memset(s->config, 0, sizeof(s->config));
             s->sw_done = true;
+            s->dfi_control = 0;
         }
     } else {
         s->phy_reset = level;
@@ -217,6 +266,7 @@ static void d33x_ddr_apb_reset(void *opaque, int index, int level)
             memset(s->phy_config, 0, sizeof(s->phy_config));
         }
     }
+    d33x_ddr_update_dfi(s);
 }
 
 static void d33x_ddr_reset(Object *obj, ResetType type)
@@ -228,6 +278,13 @@ static void d33x_ddr_reset(Object *obj, ResetType type)
 static void d33x_ddr_init(Object *obj)
 {
     ArtInChipD33xDDR *s = ARTINCHIP_D33X_DDR(obj);
+    DeviceState *dev = DEVICE(obj);
+
+    s->controller_clock = qdev_init_clock_in(dev, "controller-clock",
+                                            d33x_ddr_clock_update, s,
+                                            ClockUpdate);
+    s->phy_clock = qdev_init_clock_in(dev, "phy-clock", d33x_ddr_clock_update,
+                                     s, ClockUpdate);
 
     memory_region_init_io(&s->controller, obj, &ddrc_ops, s, "d33x-ddrc",
                           DDR_MMIO_SIZE);
@@ -240,7 +297,7 @@ static void d33x_ddr_init(Object *obj)
 
 static const VMStateDescription d33x_ddr_vmstate = {
     .name = TYPE_ARTINCHIP_D33X_DDR,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(config, ArtInChipD33xDDR, DDRC_CONFIG_SIZE / 4),
@@ -249,6 +306,9 @@ static const VMStateDescription d33x_ddr_vmstate = {
         VMSTATE_BOOL(controller_reset, ArtInChipD33xDDR),
         VMSTATE_BOOL(phy_reset, ArtInChipD33xDDR),
         VMSTATE_BOOL(sw_done, ArtInChipD33xDDR),
+        VMSTATE_UINT32_V(dfi_control, ArtInChipD33xDDR, 2),
+        VMSTATE_BOOL_V(dfi_complete, ArtInChipD33xDDR, 2),
+        VMSTATE_BOOL_V(normal_mode, ArtInChipD33xDDR, 2),
         VMSTATE_END_OF_LIST()
     },
 };

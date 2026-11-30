@@ -133,6 +133,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(prcm), 0, D33X_PRCM_BASE);
 
     object_property_add_child(OBJECT(soc), "ddr", OBJECT(ddr));
+    qdev_connect_clock_in(ddr, "controller-clock", qdev_get_clock_out(cmu, "ddrc"));
+    qdev_connect_clock_in(ddr, "phy-clock", qdev_get_clock_out(cmu, "ddr-phy"));
     qdev_connect_gpio_out_named(cmu, "ddr-apb-reset", 0,
                                qdev_get_gpio_in_named(ddr, "apb-reset", 0));
     qdev_connect_gpio_out_named(cmu, "ddr-apb-reset", 1,
