@@ -9,6 +9,11 @@ point. With ``boot-nand=on`` the machine instead uses a functional Boot ROM
 replacement to load SPL from QSPI0 CS0 at reset. Both modes supply DDR
 immediately; neither runs the vendor DDR training program.
 
+The `D213ECV-DEMO-V4-0 board
+<https://aicdoc.artinchip.com/topics/product/d213ecV4.html>`_ is supported
+by both Luban and Luban-Lite. The Luban Linux board configuration is
+``d211_demo128_nand_defconfig``.
+
 Build and test
 --------------
 

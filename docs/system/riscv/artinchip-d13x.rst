@@ -1,11 +1,15 @@
-ArtInChip D13x Demo88
-====================
+ArtInChip D133CBV-QFN88-V1-0 and D13x Demo88 NAND
+================================================
 
-The experimental ``artinchip-demo88-nand`` and ``artinchip-demo88-nor``
+The experimental ``artinchip-demo88-nand`` and ``artinchip-d133cbv-nor``
 machines run on the RV32 system target. Both supply 8 MiB of PSRAM at
 ``0x40000000`` to the same D13x SoC.
 The SoC contains one ``thead-e907fd`` hart, the SRAM and reset ROM
 windows, the machine-mode CLIC, the 4 MHz core timer, and UART0.
+
+The NOR machine corresponds to the `D133CBV-QFN88-V1-0
+<https://aicdoc.artinchip.com/topics/product/d133cbv-v1-0.html>`_ and uses
+the Luban-Lite ``d13x_demo88-nor_rt-thread_helloworld_defconfig``.
 
 Build and test
 --------------
@@ -15,8 +19,8 @@ Build both ArtInChip machines from the same source tree::
   ../configure --target-list=riscv32-softmmu,riscv64-softmmu
   ninja
   ./run ./pyvenv/bin/meson test --no-rebuild --num-processes 1 \
-    func-riscv32-thead_e907fd func-riscv32-artinchip_demo88 \
-    qtest-riscv32/artinchip-demo88-test \
+    func-riscv32-thead_e907fd func-riscv32-artinchip_d13x \
+    qtest-riscv32/artinchip-d13x-test \
     func-riscv64-artinchip_d213 qtest-riscv64/artinchip-d213-test
 
 The E907FD test exercises double-precision arithmetic, ``sync.i``,
@@ -220,7 +224,7 @@ Use the SDK burner image or import the complete AIC.FW container::
 
 Attach the resulting 16 MiB image to QSPI0 CS0::
 
-  ./qemu-system-riscv32 -M artinchip-demo88-nor,boot-nor=on -display none \
+  ./qemu-system-riscv32 -M artinchip-d133cbv-nor,boot-nor=on -display none \
     -serial stdio -monitor none -audio driver=none \
     -drive if=none,format=raw,id=nor,file=demo88-nor.raw \
     -device w25q128,bus=qspi0,drive=nor

@@ -66,8 +66,8 @@ undocumented; you can get a complete list by running
 .. toctree::
    :maxdepth: 1
 
+   riscv/artinchip-d13x
    riscv/artinchip-d213
-   riscv/artinchip-demo88
    riscv/k230
    riscv/microblaze-v-generic
    riscv/microchip-icicle-kit

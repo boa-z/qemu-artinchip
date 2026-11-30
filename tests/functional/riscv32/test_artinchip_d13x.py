@@ -8,7 +8,7 @@ from pathlib import Path
 from qemu_test import QemuSystemTest, wait_for_console_pattern
 
 
-class ArtInChipDemo88(QemuSystemTest):
+class ArtInChipD13x(QemuSystemTest):
     timeout = 15
 
     def test_nand_boot_missing_image(self):
@@ -130,7 +130,7 @@ class ArtInChipDemo88(QemuSystemTest):
         with open(backend, 'wb') as flash:
             flash.write(image)
             flash.truncate(16 * 1024 * 1024)
-        self.set_machine('artinchip-demo88-nor')
+        self.set_machine('artinchip-d133cbv-nor')
         self.require_accelerator('tcg')
         self.vm.set_console()
         self.vm.add_args('-accel', 'tcg', '-machine', 'boot-nor=on',
