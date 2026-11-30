@@ -33,6 +33,8 @@
 #define AIC_BOOT_SPI0 (4 << 4)
 #define PBP_HEADER_SIZE 32
 #define PBP_SRAM_BASE (D21X_SRAM_BASE + 0x3000)
+#define PBP_ROM_VERIFY_MAGIC_ENTRY 0x09d2
+#define PBP_ROM_VERIFY_MAGIC_CODE 0x8000
 #define D21X_MTIMECMP (D21X_CLINT_BASE + RISCV_ACLINT_SWI_SIZE + \
                       RISCV_ACLINT_DEFAULT_MTIMECMP)
 
@@ -134,6 +136,17 @@ static bool artinchip_d21x_load_pbp(const uint8_t *image, uint32_t length,
     uint32_t size = ldl_le_p(image + AIC_PBP_LENGTH);
     uint32_t private = ldl_le_p(image + AIC_PRIVATE_OFFSET);
     uint32_t private_size = ldl_le_p(image + AIC_PRIVATE_LENGTH);
+    uint32_t verify_magic_entry = cpu_to_le32(0x62e0706f);
+    uint32_t verify_magic[] = {
+        cpu_to_le32(0x00054283), cpu_to_le32(0x00154303),
+        cpu_to_le32(0x00831313), cpu_to_le32(0x0062e2b3),
+        cpu_to_le32(0x00254303), cpu_to_le32(0x01031313),
+        cpu_to_le32(0x0062e2b3), cpu_to_le32(0x00354303),
+        cpu_to_le32(0x01831313), cpu_to_le32(0x0062e2b3),
+        cpu_to_le32(0x02059593), cpu_to_le32(0x0205d593),
+        cpu_to_le32(0x00b2c533), cpu_to_le32(0x00a03533),
+        cpu_to_le32(0x40a00533), cpu_to_le32(0x00008067),
+    };
     uint32_t trampoline[] = {
         cpu_to_le32(PBP_SRAM_BASE | 0x137),
         cpu_to_le32(D21X_MTIMECMP | 0x2b7),
@@ -174,6 +187,14 @@ static bool artinchip_d21x_load_pbp(const uint8_t *image, uint32_t length,
     if (address_space_write_rom(&address_space_memory, PBP_SRAM_BASE,
                                 MEMTXATTRS_UNSPECIFIED, image,
                                 length) != MEMTX_OK ||
+        address_space_write_rom(&address_space_memory,
+                                PBP_ROM_VERIFY_MAGIC_ENTRY,
+                                MEMTXATTRS_UNSPECIFIED, &verify_magic_entry,
+                                sizeof(verify_magic_entry)) != MEMTX_OK ||
+        address_space_write_rom(&address_space_memory,
+                                PBP_ROM_VERIFY_MAGIC_CODE,
+                                MEMTXATTRS_UNSPECIFIED, verify_magic,
+                                sizeof(verify_magic)) != MEMTX_OK ||
         address_space_write_rom(&address_space_memory, D21X_BROM_BASE,
                                 MEMTXATTRS_UNSPECIFIED, trampoline,
                                 sizeof(trampoline)) != MEMTX_OK) {

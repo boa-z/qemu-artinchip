@@ -4,6 +4,48 @@
 .option norelax
 .globl _start
 _start:
+#ifdef PBP_VERIFY_MAGIC
+    la t0, fail
+    csrw mtvec, t0
+    li s0, 0x9d2
+    la s1, image_magic
+    li s2, 0x20434941
+    mv a0, s1
+    mv a1, s2
+    jalr s0
+    bnez a0, fail
+
+    mv a0, s1
+    li a1, 0xdeadbeef20434941
+    jalr s0
+    bnez a0, fail
+
+    la a0, second_magic
+    mv a1, s2
+    jalr s0
+    li t0, -1
+    bne a0, t0, fail
+
+    la a0, second_magic
+    li a1, 0xfa298436
+    jalr s0
+    bnez a0, fail
+
+    li s3, 1
+    li s4, 0x100000000
+    li s5, -1
+check_mismatch:
+    mv a0, s1
+    xor a1, s2, s3
+    jalr s0
+    bne a0, s5, fail
+    slli s3, s3, 8
+    bne s3, s4, check_mismatch
+
+    la a0, pass_message
+    j print
+    .balign 4
+#else
 #ifdef NAND_BOOT
     li t0, 0x45
     bne a0, t0, fail
@@ -164,6 +206,7 @@ maee_done:
     csrw satp, zero
     la a0, pass_message
     j print
+#endif
 
 fail:
     la a0, fail_message
@@ -183,6 +226,18 @@ stop:
     wfi
     j stop
 
+#ifdef PBP_VERIFY_MAGIC
+.balign 4
+    .byte 0
+image_magic:
+    .ascii "AIC "
+second_magic:
+    .byte 0x36, 0x84, 0x29, 0xfa
+pass_message:
+    .asciz "D213 PBP verify magic PASS\r\n"
+fail_message:
+    .asciz "D213 PBP verify magic FAIL\r\n"
+#else
 .balign 4
 trap:
     csrr t0, mcause
@@ -207,3 +262,4 @@ pass_message:
     .asciz "D213 bare-metal PASS\r\n"
 fail_message:
     .asciz "D213 bare-metal FAIL\r\n"
+#endif

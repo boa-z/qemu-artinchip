@@ -56,7 +56,7 @@ class ArtInChipD213(QemuSystemTest):
         words = struct.iter_unpack('<I', data + padding)
         return ~sum(word for (word,) in words) & 0xffffffff
 
-    def _nand_image(self, payload):
+    def _nand_image(self, payload, *, pbp=None):
         page_size = 2048
         oob = b'\xff' * 64
         load = 0x42000000
@@ -67,10 +67,18 @@ class ArtInChipD213(QemuSystemTest):
         struct.pack_into('<I', spl, 4, self._checksum(spl))
 
         outer = bytearray(256)
+        if pbp is not None:
+            program = bytearray(32) + pbp
+            struct.pack_into('<4sII', program, 0, b'PBP ', 0, 0x10001)
+            struct.pack_into('<I', program, 4, self._checksum(program))
+            struct.pack_into('<II', outer, 0x48, len(outer), len(program))
+            outer.extend(program)
+
+        spl_offset = (len(outer) + 511) & ~511
         struct.pack_into('<4sIII', outer, 0, b'AIC ', 0, 0x10001, len(outer))
-        struct.pack_into('<I', outer, 0x50, 512)
+        struct.pack_into('<I', outer, 0x50, spl_offset)
         struct.pack_into('<I', outer, 4, self._checksum(outer))
-        wrapped = outer + bytes(256) + spl
+        wrapped = outer.ljust(spl_offset, b'\x00') + spl
 
         pages = [wrapped[offset:offset + page_size]
                  for offset in range(0, len(wrapped), page_size)]
@@ -117,6 +125,31 @@ class ArtInChipD213(QemuSystemTest):
         self.vm.cmd('system_reset')
         wait_for_console_pattern(self, 'D213 bare-metal PASS',
                                  failure_message='D213 bare-metal FAIL')
+
+    def test_pbp_verify_magic(self):
+        self._set_nand_boot()
+        gcc = shutil.which('riscv64-unknown-elf-gcc')
+        objcopy = shutil.which('riscv64-unknown-elf-objcopy')
+        if not gcc or not objcopy:
+            self.skipTest('RISC-V bare-metal toolchain is unavailable')
+
+        source = self.data_file('riscv64', 'artinchip_d213.S')
+        firmware = self.scratch_file('d213-pbp.elf')
+        binary = self.scratch_file('d213-pbp.bin')
+        subprocess.run([gcc, '-march=rv64gc', '-mabi=lp64d', '-nostdlib',
+                        '-DPBP_VERIFY_MAGIC',
+                        '-Wl,-n,-Ttext=0x103120,--build-id=none',
+                        '-o', firmware, source], check=True)
+        subprocess.run([objcopy, '-O', 'binary', firmware, binary], check=True)
+        nand = self._nand_image(b'', pbp=Path(binary).read_bytes())
+
+        self.vm.set_console()
+        self.vm.add_args('-machine', 'boot-pbp=on',
+                         '-drive', f'if=none,id=nand,format=raw,file={nand}',
+                         '-device', 'w25n01gv,bus=qspi0,drive=nand')
+        self.vm.launch()
+        wait_for_console_pattern(self, 'D213 PBP verify magic PASS',
+                                 failure_message='D213 PBP verify magic FAIL')
 
     def test_nand_bad_table(self):
         self._set_nand_boot()
