@@ -90,7 +90,9 @@
 #define D33X_WDT_BASE 0x19000000
 #define D33X_WDT_IRQ 139
 #define D33X_RPWM_BASE 0x01240000
-#define D33X_RPWM_STRIDE 0x100
+#define D33X_XPWM_BASE 0x11240000
+#define D33X_XPWM_STRIDE 0x100
+#define D33X_XPWM_IRQ 144
 #define D33X_USB_DEV_BASE 0x10200000
 #define D33X_USB_DEV_IRQ 68
 #define D33X_USB_HOST0_BASE 0x10210000
@@ -152,6 +154,27 @@ static void artinchip_d33x_i2c(ArtInChipD33xState *soc, DeviceState *clock,
         sysbus_realize_and_unref(busdev, &error_fatal);
         sysbus_mmio_map(busdev, 0, base + index * D33X_I2C_STRIDE);
         sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(plic, irq + index));
+    }
+}
+
+static void artinchip_d33x_xpwm(ArtInChipD33xState *soc, DeviceState *cmu,
+                               unsigned channel, DeviceState *plic)
+{
+    g_autofree char *clock_name = g_strdup_printf("xpwm%u", channel);
+    g_autofree char *name = plic ? g_strdup_printf("app-%s", clock_name) : NULL;
+    DeviceState *xpwm = qdev_new(TYPE_ARTINCHIP_XPWM);
+    SysBusDevice *busdev = SYS_BUS_DEVICE(xpwm);
+    hwaddr base = plic ? D33X_XPWM_BASE : D33X_RPWM_BASE;
+
+    object_property_add_child(OBJECT(soc), name ?: clock_name, OBJECT(xpwm));
+    qdev_connect_clock_in(xpwm, "clock", qdev_get_clock_out(cmu, clock_name));
+    qdev_connect_gpio_out_named(cmu, "xpwm-reset", channel,
+                               qdev_get_gpio_in_named(xpwm, "reset", 0));
+    sysbus_realize_and_unref(busdev, &error_fatal);
+    sysbus_mmio_map(busdev, 0, base + channel * D33X_XPWM_STRIDE);
+    if (plic) {
+        sysbus_connect_irq(busdev, 0,
+                           qdev_get_gpio_in(plic, D33X_XPWM_IRQ + channel));
     }
 }
 
@@ -334,18 +357,10 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     }
 
     for (unsigned index = 0; index < ARRAY_SIZE(rt_pwm_channels); index++) {
-        unsigned channel = rt_pwm_channels[index];
-        g_autofree char *name = g_strdup_printf("xpwm%u", channel);
-        DeviceState *xpwm = qdev_new(TYPE_ARTINCHIP_XPWM);
-        SysBusDevice *pwm_bus = SYS_BUS_DEVICE(xpwm);
-
-        object_property_add_child(OBJECT(soc), name, OBJECT(xpwm));
-        qdev_connect_clock_in(xpwm, "clock", qdev_get_clock_out(prcm, name));
-        qdev_connect_gpio_out_named(prcm, "xpwm-reset", channel,
-                                   qdev_get_gpio_in_named(xpwm, "reset", 0));
-        sysbus_realize_and_unref(pwm_bus, &error_fatal);
-        sysbus_mmio_map(pwm_bus, 0,
-                        D33X_RPWM_BASE + channel * D33X_RPWM_STRIDE);
+        artinchip_d33x_xpwm(soc, prcm, rt_pwm_channels[index], NULL);
+    }
+    for (unsigned channel = 0; channel < 4; channel++) {
+        artinchip_d33x_xpwm(soc, cmu, channel, plic);
     }
 
     object_property_add_child(OBJECT(soc), "syscfg", OBJECT(syscfg));

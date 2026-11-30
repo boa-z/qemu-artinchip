@@ -23,6 +23,9 @@
 #define SDMC1 0x10450000
 #define PLIC 0x20000000
 #define RT_XPWM2 0x01240200
+#define APP_XPWM0 0x11240000
+#define APP_XPWM2 0x11240200
+#define APP_XPWM2_IRQ 146
 #define USB_HOST0 0x10210000
 #define USB_HOST1 0x10220000
 #define USB_DEV 0x10200000
@@ -573,6 +576,48 @@ static void test_rt_pwm(void)
     qtest_quit(qts);
 }
 
+static void test_app_pwm(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t gate = BIT(24) | BIT(21);
+    const hwaddr claim = PLIC + 0x200004;
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/app-xpwm2", "pwm");
+    qtest_writel(qts, PLIC + APP_XPWM2_IRQ * 4, 1);
+    qtest_writel(qts, PLIC + 0x2010, BIT(APP_XPWM2_IRQ % 32));
+    qtest_writel(qts, CMU + 0x998, gate);
+    qtest_writel(qts, APP_XPWM2 + 0x50, 8);
+    qtest_writel(qts, APP_XPWM2 + 0x60, 3);
+    qtest_writel(qts, APP_XPWM2 + 0x08, UINT32_MAX);
+    qtest_writel(qts, APP_XPWM2 + 0x0c, BIT(8));
+    qtest_writel(qts, APP_XPWM2, (23 << 16) | BIT(0));
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 2000);
+    g_assert_cmphex(qtest_readl(qts, APP_XPWM2 + 0x28), ==, 2);
+    g_assert_cmphex(qtest_readl(qts, APP_XPWM0), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, RT_XPWM2), ==, 0);
+
+    qtest_writel(qts, CMU + 0x998, BIT(24));
+    qtest_clock_step(qts, 10000);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+    qtest_writel(qts, CMU + 0x998, gate);
+    qtest_clock_step(qts, 1000);
+    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, APP_XPWM2_IRQ);
+    qtest_writel(qts, APP_XPWM2 + 0x08, BIT(8));
+    qtest_writel(qts, claim, APP_XPWM2_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+    qtest_clock_step(qts, 5000);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    qtest_writel(qts, CMU + 0x998, 0);
+    qtest_writel(qts, CMU + 0x998, gate);
+    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, APP_XPWM2 + 0x50), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_usb_host(void)
 {
     g_autofree char *path = NULL;
@@ -982,6 +1027,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/sdmc", test_sdmc);
     qtest_add_func("/artinchip-d33x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d33x/rt-pwm", test_rt_pwm);
+    qtest_add_func("/artinchip-d33x/app-pwm", test_app_pwm);
     qtest_add_func("/artinchip-d33x/rt-uart", test_rt_uart);
     qtest_add_func("/artinchip-d33x/epwm", test_epwm);
     qtest_add_data_func("/artinchip-d33x/dma0", GUINT_TO_POINTER(0), test_dma);
