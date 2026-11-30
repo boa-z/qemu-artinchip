@@ -947,18 +947,18 @@ the software test coverage. Every row is pending physical board comparison.
    * - PWMCS ePWM
      - Partially implemented
      - Six v1.0 channels use the register windows at ``0x18200000`` and
-       ``0x1820f000``. QTest covers up-count waveforms, compare events,
-       PLL_INT1 division, independent APB and module gates, and CMU reset.
-       CVRA and CVRB support zero, period, and up-count compare sources
-       with independent prescalers and event flags. QTest verifies the
+       ``0x1820f000``. QTest covers up, down, and up/down waveforms,
+       compare events, PLL_INT1 division, independent APB and module
+       gates, and CMU reset. CVRA and CVRB support zero, period, and
+       direction-specific compare sources with independent prescalers
+       and event flags. QTest verifies the
        resulting ADC samples in both queues and their PLIC interrupt.
        The same counter events drive independently prescaled ePWM
        interrupts on PLIC source 25. QTest covers compare A and B,
        the shared level interrupt, per-channel flag clearing, and reset.
        Global interrupt status is readable. Global status writes,
-       down-count modes, pulse-count events, capture, quadrature
-       decoding, fault protection, pinmux routing, and CPM trigger
-       sources remain open.
+       pulse-count events, capture, quadrature decoding, fault protection,
+       pinmux routing, and CPM trigger sources remain open.
        The separate PWM controller also remains unimplemented. See the
        `D21x ePWM register guide
        <https://aicdoc.artinchip.com/topics/ic/pwmcs/d21x/pwmcs-epwm-register-d21x.html>`__.
