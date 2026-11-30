@@ -1383,6 +1383,10 @@ static void test_artvg(void)
         0x00b00020, BIT(20) | 1, 0x00020002, 16, 1, output, 0, 0, 0,
         0x00d00009, BIT(16) | (3 << 11) | (1 << 8) | 1, 0,
     };
+    const uint32_t keyed_blend[] = {
+        0x00d00009, BIT(16) | (3 << 11) | (1 << 8) | BIT(1) | 1,
+        0x00ff0000, 0,
+    };
     const uint32_t invalid[] = { 0x00080005, 1 };
     const uint32_t rotate[] = {
         0x00100020, 1, 0x00020003, 12, BIT(7) | BIT(4), input, 0, 0, 0,
@@ -1430,6 +1434,14 @@ static void test_artvg(void)
     artvg_submit(qts, invalid, ARRAY_SIZE(invalid), 0);
     artvg_complete(qts, 2);
     g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff80007f);
+
+    qtest_writel(qts, output + 4, 0xff0000ff);
+    qtest_writel(qts, output + 8, 0xff0000ff);
+    qtest_writel(qts, input, 0x8000ff00);
+    artvg_submit(qts, keyed_blend, ARRAY_SIZE(keyed_blend), 0);
+    artvg_complete(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff00807f);
+    g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff0000ff);
 
     qtest_memset(qts, output, 0x5a, 48);
     for (unsigned index = 0; index < ARRAY_SIZE(rotated); index++) {
