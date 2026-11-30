@@ -23,6 +23,8 @@
 #define USB_HOST0 0x10210000
 #define USB_HOST1 0x10220000
 #define ADCIM 0x19250000
+#define EPWM 0x11200000
+#define EPWM_GLOBAL 0x1120f000
 
 static void test_cmu(void)
 {
@@ -373,6 +375,62 @@ static void test_usb_host(void)
     unlink(path);
 }
 
+static void test_epwm(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t clock_enable = BIT(21) | BIT(24);
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/epwm", "pwm");
+    g_assert_cmphex(qtest_readl(qts, EPWM + 0x0c), ==, 0);
+    qtest_writel(qts, CMU + 0xf10, (24 << 8) | BIT(16) | BIT(18));
+    qtest_writel(qts, CMU + 0x110, BIT(12) | 5);
+    qtest_writel(qts, CMU + 0x814, clock_enable);
+    g_assert_cmphex(qtest_readl(qts, EPWM + 0x0c), ==, 0x83);
+    qtest_writel(qts, EPWM, 9);
+    qtest_writel(qts, EPWM + 0x14, 3);
+    qtest_writel(qts, EPWM + 0x18, 6);
+    qtest_writel(qts, EPWM + 0x20, 2 | (1 << 4));
+    qtest_writel(qts, EPWM + 0x24, 2 | (1 << 8));
+    qtest_writel(qts, EPWM + 0x0c, 0);
+    qtest_writel(qts, EPWM_GLOBAL + 0x20, 1);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_writel(qts, EPWM_GLOBAL + 0x14, 1);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_true(qtest_get_irq(qts, 1));
+    qtest_clock_step(qts, 21);
+    g_assert_cmpuint(qtest_readl(qts, EPWM + 0x08), ==, 2);
+    qtest_writel(qts, EPWM + 0x14, 5);
+    g_assert_cmphex(qtest_readl(qts, EPWM + 0x1c), ==, BIT(8));
+    qtest_clock_step(qts, 9);
+    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_true(qtest_get_irq(qts, 1));
+
+    qtest_writel(qts, CMU + 0x814, BIT(24));
+    qtest_clock_step(qts, 100);
+    g_assert_true(qtest_get_irq(qts, 1));
+    qtest_writel(qts, CMU + 0x814, clock_enable);
+    g_assert_cmpuint(qtest_readl(qts, EPWM + 0x08), ==, 3);
+    qtest_clock_step(qts, 30);
+    g_assert_false(qtest_get_irq(qts, 1));
+    qtest_clock_step(qts, 40);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_true(qtest_get_irq(qts, 1));
+    g_assert_cmphex(qtest_readl(qts, EPWM + 0x1c), ==, 0);
+    qtest_clock_step(qts, 40);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 10);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    qtest_writel(qts, EPWM_GLOBAL + 0x30, 0x3e);
+    g_assert_false(qtest_get_irq(qts, 1));
+    qtest_writel(qts, EPWM_GLOBAL + 0x30, 0x3f);
+    g_assert_cmphex(qtest_readl(qts, EPWM + 0x0c), ==, 0x83);
+    qtest_writel(qts, CMU + 0x814, BIT(21));
+    qtest_writel(qts, CMU + 0x814, clock_enable);
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL + 0x14), ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -385,6 +443,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/sdmc", test_sdmc);
     qtest_add_func("/artinchip-d33x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d33x/rt-pwm", test_rt_pwm);
+    qtest_add_func("/artinchip-d33x/epwm", test_epwm);
     qtest_add_func("/artinchip-d33x/usb-host", test_usb_host);
     return g_test_run();
 }

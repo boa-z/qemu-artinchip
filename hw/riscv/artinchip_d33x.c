@@ -18,6 +18,7 @@
 #include "hw/rtc/artinchip_rtc.h"
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
+#include "hw/timer/artinchip_epwm.h"
 #include "hw/timer/artinchip_xpwm.h"
 #include "hw/usb/artinchip_usb.h"
 #include "hw/watchdog/artinchip_wdt.h"
@@ -46,6 +47,8 @@
 #define D33X_DDRC_BASE 0x18400000
 #define D33X_DDR_PHY_BASE 0x18500000
 #define D33X_ADCIM_BASE 0x19250000
+#define D33X_EPWM_BASE 0x11200000
+#define D33X_EPWM_GLOBAL_BASE 0x1120f000
 #define D33X_RTC_BASE 0x09030000
 #define D33X_RTC_IRQ 33
 #define D33X_WRI_BASE 0x0900f000
@@ -84,6 +87,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *plic;
     DeviceState *qspi = qdev_new(TYPE_ARTINCHIP_QSPI);
     DeviceState *cmu = qdev_new(TYPE_ARTINCHIP_CMU_V31);
+    DeviceState *epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
     DeviceState *prcm = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *syscfg = qdev_new(TYPE_ARTINCHIP_SYSCFG);
     DeviceState *ddr = qdev_new(TYPE_ARTINCHIP_D33X_DDR);
@@ -154,6 +158,14 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                                qdev_get_gpio_in_named(adcim, "reset", 0));
     sysbus_realize_and_unref(SYS_BUS_DEVICE(adcim), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(adcim), 0, D33X_ADCIM_BASE);
+
+    object_property_add_child(OBJECT(soc), "epwm", OBJECT(epwm));
+    qdev_connect_clock_in(epwm, "clock", qdev_get_clock_out(cmu, "pwmcs"));
+    qdev_connect_gpio_out_named(cmu, "pwmcs-reset", 0,
+                               qdev_get_gpio_in_named(epwm, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(epwm), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 0, D33X_EPWM_BASE);
+    sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 1, D33X_EPWM_GLOBAL_BASE);
 
     for (unsigned index = 0; index < ARRAY_SIZE(rt_pwm_channels); index++) {
         unsigned channel = rt_pwm_channels[index];

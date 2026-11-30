@@ -1,6 +1,10 @@
 config ARTINCHIP_GTC
     bool
 
+config ARTINCHIP_EPWM
+    bool
+    select PTIMER
+
 config ARTINCHIP_XPWM
     bool
     select PTIMER

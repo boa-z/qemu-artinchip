@@ -26,7 +26,9 @@
 #define CMU_SDMC_COUNT 3
 #define CMU_SDMC2 (CMU_SDMC0 + 4 * (CMU_SDMC_COUNT - 1))
 #define CMU_SYSCFG 0x800
+#define CMU_PWMCS 0x814
 #define CMU_ADCIM 0x9a0
+#define CMU_AHB_CLOCK 0x110
 #define PRCM_AHB 0x110
 #define PRCM_RTC 0x908
 #define PRCM_XPWM0 0x990
@@ -70,6 +72,7 @@ struct ArtInChipCMUV31State {
     Clock *syscfg;
     Clock *adcim_bus;
     Clock *adcim;
+    Clock *pwmcs;
     qemu_irq qspi_enable;
     qemu_irq qspi_reset;
     qemu_irq ddr_apb_reset[2];
@@ -79,6 +82,7 @@ struct ArtInChipCMUV31State {
     qemu_irq xpwm_reset[PRCM_XPWM_COUNT];
     qemu_irq rtc_enable;
     qemu_irq adcim_reset;
+    qemu_irq pwmcs_reset;
     bool rt_domain;
     bool usb_pll;
 };
@@ -163,18 +167,21 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     uint32_t ddr_core = CMU_MODULE | CMU_RESET_N;
     uint32_t adcim = s->regs[CMU_ADCIM / 4];
     uint32_t adcim_gates = CMU_PRE | CMU_MODULE | CMU_RESET_N;
+    uint32_t pwmcs = s->regs[CMU_PWMCS / 4];
+    uint32_t ahb = s->regs[CMU_AHB_CLOCK / 4];
+    uint64_t pll_int1 = cmu_v31_pll_rate(s->regs[CMU_PLL_INT1 / 4], 0);
     uint64_t fra0 = cmu_v31_pll_rate(s->regs[CMU_PLL_FRA0 / 4],
                                     s->regs[(CMU_PLL_FRA0 + 4) / 4]);
 
     if (s->rt_domain) {
-        uint64_t ahb = cmu_v31_rt_ahb_rate(s);
+        uint64_t rt_ahb = cmu_v31_rt_ahb_rate(s);
 
         qemu_set_irq(s->rtc_enable, s->regs[PRCM_RTC / 4] & CMU_APB);
         for (unsigned index = 0; index < PRCM_XPWM_COUNT; index++) {
             uint32_t xpwm = s->regs[PRCM_XPWM0 / 4 + index];
             uint32_t mask = CMU_AHB | CMU_RESET_N;
 
-            clock_update_hz(s->xpwm[index], (xpwm & mask) == mask ? ahb : 0);
+            clock_update_hz(s->xpwm[index], (xpwm & mask) == mask ? rt_ahb : 0);
         }
         return;
     }
@@ -194,8 +201,12 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
                     (adcim & (CMU_APB | CMU_RESET_N)) ==
                     (CMU_APB | CMU_RESET_N) ? CMU_HOSC_HZ : 0);
     clock_update_hz(s->adcim, (adcim & adcim_gates) == adcim_gates ?
-                    cmu_v31_pll_rate(s->regs[CMU_PLL_INT1 / 4], 0) /
-                    (extract32(adcim, 0, 6) + 1) : 0);
+                    pll_int1 / (extract32(adcim, 0, 6) + 1) : 0);
+    clock_update_hz(s->pwmcs, (pwmcs & (CMU_AHB | CMU_RESET_N)) ==
+                    (CMU_AHB | CMU_RESET_N) ?
+                    (ahb & BIT(12) ? pll_int1 / (extract32(ahb, 0, 3) + 1) :
+                     CMU_HOSC_HZ) : 0);
+    qemu_set_irq(s->pwmcs_reset, !(pwmcs & CMU_RESET_N));
     qemu_set_irq(s->qspi_enable, (gate & (CMU_AHB | CMU_RESET_N)) ==
                  (CMU_AHB | CMU_RESET_N));
     qemu_set_irq(s->qspi_reset, !(gate & CMU_RESET_N));
@@ -273,6 +284,11 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         value &= 0xf;
     }
     switch (offset) {
+    case CMU_PWMCS:
+        if (!s->rt_domain) {
+            value &= CMU_AHB | CMU_RESET_N;
+        }
+        break;
     case CMU_ADCIM:
         value &= CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N | 0x3f;
         break;
@@ -310,6 +326,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
                          offset == PRCM_PLL_INT || offset == PRCM_RTC ||
                          (offset >= PRCM_XPWM0 && offset <= PRCM_XPWM3))) ||
         offset == CMU_QSPI0 || offset == CMU_SYSCFG ||
+        (!s->rt_domain && (offset == CMU_PWMCS || offset == CMU_AHB_CLOCK)) ||
         offset == CMU_ADCIM || offset == CMU_PLL_INT1 ||
         offset == CMU_DDR || offset == CMU_DDR_PHY ||
         (offset >= CMU_USB_HOST0 && offset <= CMU_USB_HOST1) ||
@@ -342,6 +359,7 @@ static void cmu_v31_init(Object *obj)
     s->syscfg = qdev_init_clock_out(dev, "syscfg");
     s->adcim_bus = qdev_init_clock_out(dev, "adcim-bus");
     s->adcim = qdev_init_clock_out(dev, "adcim");
+    s->pwmcs = qdev_init_clock_out(dev, "pwmcs");
     for (unsigned index = 0; index < CMU_USB_COUNT; index++) {
         g_autofree char *host = g_strdup_printf("usbh%u", index);
         g_autofree char *phy = g_strdup_printf("usbphy%u", index);
@@ -371,6 +389,7 @@ static void cmu_v31_init(Object *obj)
     qdev_init_gpio_out_named(dev, s->ddr_apb_reset, "ddr-apb-reset", 2);
     qdev_init_gpio_out_named(dev, &s->rtc_enable, "rtc-enable", 1);
     qdev_init_gpio_out_named(dev, &s->adcim_reset, "adcim-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->pwmcs_reset, "pwmcs-reset", 1);
 }
 
 static void cmu_v31_reset(Object *obj, ResetType type)
