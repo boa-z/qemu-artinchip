@@ -17,9 +17,11 @@
 #include "system/dma.h"
 
 #define TYPE_ARTINCHIP_USB_GADGET "artinchip-usb-gadget"
-#define UDC_EPS 5
+#define UDC_LEGACY_EPS 5
+#define UDC_EPS 8
 #define UDC_FIFO_BYTES 1024
-#define UDC_REGS (0x354 / 4)
+#define UDC_LEGACY_REGS (0x354 / 4)
+#define UDC_REGS (0x360 / 4)
 #define UDC_AHB 0x000
 #define UDC_INIT 0x004
 #define UDC_PHY 0x008
@@ -31,6 +33,7 @@
 #define UDC_TX_STATUS 0x024
 #define UDC_RX_POP 0x030
 #define UDC_POWER 0x040
+#define UDC_TX_SIZE_EP1 0x060
 #define UDC_CONF 0x200
 #define UDC_FUNC 0x204
 #define UDC_LINE 0x208
@@ -97,14 +100,29 @@ struct ArtInChipUDC {
     uint8_t rx_fifo[UDC_FIFO_BYTES];
     uint16_t rx_read, rx_used;
     uint32_t rx_status, rx_done;
+    bool v30;
     bool device_mode, set_address;
 };
+
+static unsigned udc_num_eps(const ArtInChipUDC *s)
+{
+    return s->v30 ? UDC_EPS : UDC_LEGACY_EPS;
+}
+
+static unsigned udc_tx_free(const ArtInChipUDC *s, unsigned ep)
+{
+    unsigned offset = ep ? UDC_TX_SIZE_EP1 + (ep - 1) * 4 : UDC_TX_SIZE;
+    unsigned depth = s->v30 ? (s->regs[offset / 4] >> 16) * 4 : UDC_FIFO_BYTES;
+    unsigned capacity = MIN(depth, UDC_FIFO_BYTES);
+
+    return capacity > s->tx_used[ep] ? (capacity - s->tx_used[ep]) / 4 : 0;
+}
 
 static uint32_t udc_ep_summary(ArtInChipUDC *s)
 {
     uint32_t summary = 0;
 
-    for (unsigned ep = 0; ep < UDC_EPS; ep++) {
+    for (unsigned ep = 0; ep < udc_num_eps(s); ep++) {
         if (s->regs[UDC_IN_ISR / 4 + ep] & s->regs[UDC_IN_MASK / 4]) {
             summary |= BIT(ep);
         }
@@ -181,7 +199,7 @@ static void udc_bus_reset(USBDevice *dev)
 {
     ArtInChipUDC *s = ARTINCHIP_USB_GADGET(dev)->udc;
 
-    for (unsigned ep = 0; ep < UDC_EPS; ep++) {
+    for (unsigned ep = 0; ep < udc_num_eps(s); ep++) {
         s->regs[UDC_IN_CONF / 4 + ep] &= ~(UDC_EP_ENABLE | UDC_EP_STALL);
         s->regs[UDC_OUT_CONF / 4 + ep] &=
             ~(UDC_EP_STALL | (ep ? UDC_EP_ENABLE : 0));
@@ -233,7 +251,7 @@ static bool udc_move(ArtInChipUDC *s, USBPacket *packet, unsigned ep,
     if (s->regs[UDC_INIT / 4] & UDC_DMA) {
         unsigned bank = in ? UDC_IN_DMA : UDC_OUT_DMA;
         hwaddr addr = (hwaddr)s->regs[bank / 4 + ep] +
-                      s->transferred[(in ? UDC_EPS : 0) + ep];
+                      s->transferred[(in ? udc_num_eps(s) : 0) + ep];
         MemTxResult result;
 
         if (!udc_dma_buffer_valid(addr, size, !in)) {
@@ -291,7 +309,7 @@ static bool udc_packet(USBDevice *dev, USBPacket *packet)
     size_t size = usb_packet_size(packet) - packet->actual_length;
     bool dma = s->regs[UDC_INIT / 4] & UDC_DMA;
 
-    if (ep >= UDC_EPS || packet->parameter ||
+    if (ep >= udc_num_eps(s) || packet->parameter ||
         (!in && !setup && packet->pid != USB_TOKEN_OUT)) {
         packet->status = USB_RET_STALL;
         return true;
@@ -342,7 +360,7 @@ static bool udc_packet(USBDevice *dev, USBPacket *packet)
         udc_update_irq(s);
         return true;
     }
-    s->transferred[(in ? UDC_EPS : 0) + ep] += size;
+    s->transferred[(in ? udc_num_eps(s) : 0) + ep] += size;
     remain -= MIN(remain, size);
     packets -= !!packets;
     *size_word = (*size_word & ~(len_mask | (pkt_mask << 19))) |
@@ -438,6 +456,9 @@ static uint64_t udc_read(void *opaque, hwaddr offset, unsigned size)
     if (!clock_is_enabled(s->clock)) {
         return 0;
     }
+    if (offset == UDC_TUNE) {
+        return s->tune;
+    }
     switch (offset) {
     case UDC_AHB:
         return BIT(2);
@@ -446,11 +467,11 @@ static uint64_t udc_read(void *opaque, hwaddr offset, unsigned size)
     case UDC_EP_ISR:
         return udc_ep_summary(s);
     case UDC_TX_STATUS:
-        return BIT(16) | (UDC_FIFO_BYTES - s->tx_used[0]) / 4;
+        return BIT(16) | udc_tx_free(s, 0);
     case UDC_IN_TX_STATUS ... UDC_IN_TX_STATUS + (UDC_EPS - 1) * 4: {
         unsigned ep = (offset - UDC_IN_TX_STATUS) / 4;
 
-        return (UDC_FIFO_BYTES - s->tx_used[ep]) / 4;
+        return ep < udc_num_eps(s) ? udc_tx_free(s, ep) : 0;
     }
     case UDC_RX_STATUS:
         return s->rx_status ? s->rx_status : s->rx_done;
@@ -469,6 +490,9 @@ static uint64_t udc_read(void *opaque, hwaddr offset, unsigned size)
         }
         return val;
     case UDC_FIFO ... UDC_FIFO * (UDC_EPS + 1) - 1:
+        if (offset / UDC_FIFO > udc_num_eps(s)) {
+            return 0;
+        }
         val = 0;
         for (unsigned byte = 0; byte < 4 && s->rx_read < s->rx_used; byte++) {
             val |= (uint32_t)s->rx_fifo[s->rx_read++] << (8 * byte);
@@ -480,8 +504,6 @@ static uint64_t udc_read(void *opaque, hwaddr offset, unsigned size)
             qemu_bh_schedule(s->resume);
         }
         return val;
-    case UDC_TUNE:
-        return s->tune;
     default:
         return offset < sizeof(s->regs) ? s->regs[offset / 4] : 0;
     }
@@ -501,7 +523,7 @@ static void udc_ep_control(ArtInChipUDC *s, unsigned offset, uint32_t value)
         nak = 0;
     }
     if ((value & UDC_EP_ENABLE) && !(*ctrl & UDC_EP_ENABLE)) {
-        s->transferred[(in ? UDC_EPS : 0) + ep] = 0;
+        s->transferred[(in ? udc_num_eps(s) : 0) + ep] = 0;
     }
     if (value & UDC_EP_DISABLE) {
         s->regs[(in ? UDC_IN_ISR : UDC_OUT_ISR) / 4 + ep] |= UDC_INT_DISABLED;
@@ -519,6 +541,10 @@ static void udc_write(void *opaque, hwaddr offset, uint64_t value,
     if (!clock_is_enabled(s->clock)) {
         return;
     }
+    if (offset == UDC_TUNE) {
+        s->tune = value & 0xf03;
+        return;
+    }
     switch (offset) {
     case UDC_INIT:
         if (value & 1) {
@@ -530,7 +556,7 @@ static void udc_write(void *opaque, hwaddr offset, uint64_t value,
         if (value & BIT(2)) {
             unsigned ep = extract32(value, 3, 5);
 
-            if (ep < UDC_EPS) {
+            if (ep < udc_num_eps(s)) {
                 s->tx_used[ep] = 0;
             } else if (ep == 16) {
                 memset(s->tx_used, 0, sizeof(s->tx_used));
@@ -546,13 +572,24 @@ static void udc_write(void *opaque, hwaddr offset, uint64_t value,
         s->regs[offset / 4] = value & ~UDC_CONF_RESERVED;
         break;
     case UDC_ISR:
+        s->regs[offset / 4] &= ~value;
+        break;
     case UDC_IN_ISR ... UDC_IN_ISR + (UDC_EPS - 1) * 4:
     case UDC_OUT_ISR ... UDC_OUT_ISR + (UDC_EPS - 1) * 4:
-        s->regs[offset / 4] &= ~value;
+        if ((offset & 0x1f) / 4 < udc_num_eps(s)) {
+            s->regs[offset / 4] &= ~value;
+        }
         break;
     case UDC_IN_CONF ... UDC_IN_CONF + (UDC_EPS - 1) * 4:
     case UDC_OUT_CONF ... UDC_OUT_CONF + (UDC_EPS - 1) * 4:
-        udc_ep_control(s, offset, value);
+        if ((offset & 0x1f) / 4 < udc_num_eps(s)) {
+            udc_ep_control(s, offset, value);
+        }
+        break;
+    case UDC_TX_SIZE_EP1 ... UDC_TX_SIZE_EP1 + (UDC_EPS - 2) * 4:
+        if (s->v30) {
+            s->regs[offset / 4] = value;
+        }
         break;
     case UDC_PHY:
     case UDC_IMR:
@@ -563,24 +600,25 @@ static void udc_write(void *opaque, hwaddr offset, uint64_t value,
     case UDC_EP_IMR:
     case UDC_TX_SIZE:
     case UDC_TX_SIZE + 8 ... UDC_TX_SIZE + 0x0c:
+        s->regs[offset / 4] = value;
+        break;
     case UDC_IN_SIZE ... UDC_IN_SIZE + (UDC_EPS - 1) * 4:
     case UDC_OUT_SIZE ... UDC_OUT_SIZE + (UDC_EPS - 1) * 4:
     case UDC_IN_DMA ... UDC_IN_DMA + (UDC_EPS - 1) * 4:
     case UDC_OUT_DMA ... UDC_OUT_DMA + (UDC_EPS - 1) * 4:
-        s->regs[offset / 4] = value;
+        if ((offset & 0x1f) / 4 < udc_num_eps(s)) {
+            s->regs[offset / 4] = value;
+        }
         break;
     case UDC_FIFO ... UDC_FIFO * (UDC_EPS + 1) - 1: {
         unsigned ep = offset / UDC_FIFO - 1;
 
-        if (s->tx_used[ep] <= UDC_FIFO_BYTES - 4) {
+        if (ep < udc_num_eps(s) && udc_tx_free(s, ep)) {
             stl_le_p(s->tx_fifo + ep * UDC_FIFO_BYTES + s->tx_used[ep], value);
             s->tx_used[ep] += 4;
         }
         break;
     }
-    case UDC_TUNE:
-        s->tune = value & 0xf03;
-        break;
     default:
         break;
     }
@@ -657,7 +695,7 @@ static int udc_post_load(void *opaque, int version_id)
     if (s->rx_read > s->rx_used || s->rx_used > UDC_FIFO_BYTES) {
         return -EINVAL;
     }
-    for (unsigned ep = 0; ep < UDC_EPS; ep++) {
+    for (unsigned ep = 0; ep < udc_num_eps(s); ep++) {
         if (s->tx_used[ep] > UDC_FIFO_BYTES) {
             return -EINVAL;
         }
@@ -666,17 +704,43 @@ static int udc_post_load(void *opaque, int version_id)
     return 0;
 }
 
+static bool udc_v30_needed(void *opaque)
+{
+    return ARTINCHIP_UDC(opaque)->v30;
+}
+
+static const VMStateDescription vmstate_udc_v30 = {
+    .name = TYPE_ARTINCHIP_UDC "/v30",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = udc_v30_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_SUB_ARRAY(regs, ArtInChipUDC, UDC_LEGACY_REGS,
+                                 UDC_REGS - UDC_LEGACY_REGS),
+        VMSTATE_UINT32_SUB_ARRAY(transferred, ArtInChipUDC, 2 * UDC_LEGACY_EPS,
+                                 2 * (UDC_EPS - UDC_LEGACY_EPS)),
+        VMSTATE_UINT8_SUB_ARRAY(tx_fifo, ArtInChipUDC,
+                                UDC_LEGACY_EPS * UDC_FIFO_BYTES,
+                                (UDC_EPS - UDC_LEGACY_EPS) * UDC_FIFO_BYTES),
+        VMSTATE_UINT16_SUB_ARRAY(tx_used, ArtInChipUDC, UDC_LEGACY_EPS,
+                                 UDC_EPS - UDC_LEGACY_EPS),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_udc = {
     .name = TYPE_ARTINCHIP_UDC,
     .version_id = 1,
     .minimum_version_id = 1,
     .post_load = udc_post_load,
     .fields = (const VMStateField[]) {
-        VMSTATE_UINT32_ARRAY(regs, ArtInChipUDC, UDC_REGS),
+        VMSTATE_UINT32_SUB_ARRAY(regs, ArtInChipUDC, 0, UDC_LEGACY_REGS),
         VMSTATE_UINT32(tune, ArtInChipUDC),
-        VMSTATE_UINT32_ARRAY(transferred, ArtInChipUDC, 2 * UDC_EPS),
-        VMSTATE_UINT8_ARRAY(tx_fifo, ArtInChipUDC, UDC_EPS * UDC_FIFO_BYTES),
-        VMSTATE_UINT16_ARRAY(tx_used, ArtInChipUDC, UDC_EPS),
+        VMSTATE_UINT32_SUB_ARRAY(transferred, ArtInChipUDC, 0,
+                                 2 * UDC_LEGACY_EPS),
+        VMSTATE_UINT8_SUB_ARRAY(tx_fifo, ArtInChipUDC, 0,
+                                UDC_LEGACY_EPS * UDC_FIFO_BYTES),
+        VMSTATE_UINT16_SUB_ARRAY(tx_used, ArtInChipUDC, 0, UDC_LEGACY_EPS),
         VMSTATE_UINT8_ARRAY(rx_fifo, ArtInChipUDC, UDC_FIFO_BYTES),
         VMSTATE_UINT16(rx_read, ArtInChipUDC),
         VMSTATE_UINT16(rx_used, ArtInChipUDC),
@@ -688,6 +752,13 @@ static const VMStateDescription vmstate_udc = {
         VMSTATE_CLOCK(phy_clock, ArtInChipUDC),
         VMSTATE_END_OF_LIST()
     },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_udc_v30, NULL,
+    },
+};
+
+static const Property udc_properties[] = {
+    DEFINE_PROP_BOOL("v30", ArtInChipUDC, v30, false),
 };
 
 static void udc_class_init(ObjectClass *klass, const void *data)
@@ -696,6 +767,7 @@ static void udc_class_init(ObjectClass *klass, const void *data)
 
     dc->user_creatable = false;
     dc->vmsd = &vmstate_udc;
+    device_class_set_props(dc, udc_properties);
     RESETTABLE_CLASS(klass)->phases.hold = udc_reset;
 }
 
@@ -710,7 +782,7 @@ static void gadget_realize(USBDevice *dev, Error **errp)
     dev->speedmask = USB_SPEED_MASK_FULL | USB_SPEED_MASK_HIGH;
     dev->auto_attach = false;
     dev->speed = USB_SPEED_HIGH;
-    for (unsigned ep = 1; ep < UDC_EPS; ep++) {
+    for (unsigned ep = 1; ep < udc_num_eps(s); ep++) {
         usb_ep_set_type(dev, USB_TOKEN_IN, ep, USB_ENDPOINT_XFER_BULK);
         usb_ep_set_type(dev, USB_TOKEN_OUT, ep, USB_ENDPOINT_XFER_BULK);
     }

@@ -46,6 +46,8 @@ SDK device tree. RT UART0 uses the second serial backend. The model does
 not yet connect UART clock and reset controls or DMA requests.
 USB Host0 and Host1 share the ArtInChip EHCI/OHCI wrapper and use the CMU
 gates and the SYSCFG USB PLL. SYSCFG selects the DRD role for port 0.
+The shared ArtInChip UDC model exposes eight endpoints on D33x, with
+programmable TX FIFO depths, CMU gating and reset, and PLIC interrupt 68.
 ADCIM v1.3 has CMU-controlled APB access and reset, module enable, calibration
 configuration and version registers. Analog calibration and conversion
 are pending.
@@ -91,6 +93,8 @@ access gating and reset. The DMA tests copy data from SRAM to DDR on
 each instance and check completion interrupts, gates and resets. They
 also check MTOP sample counts, IRQ delivery, acknowledgement and reset.
 The AXICFG test checks the version, per-channel configuration and reset.
+The UDC test checks endpoint 7 FIFO accounting and flush, endpoint interrupt
+delivery and acknowledgement, and CMU reset.
 The RT UART test checks data loopback and delivery of the receive interrupt.
 
 An independent SPL diagnostic loads the vendor SPL into DDR and supplies

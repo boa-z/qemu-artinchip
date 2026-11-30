@@ -23,6 +23,7 @@
 #define RT_XPWM2 0x01240200
 #define USB_HOST0 0x10210000
 #define USB_HOST1 0x10220000
+#define USB_DEV 0x10200000
 #define ADCIM 0x19250000
 #define EPWM 0x11200000
 #define EPWM_GLOBAL 0x1120f000
@@ -520,6 +521,40 @@ static void test_dma(gconstpointer opaque)
     qtest_quit(qts);
 }
 
+static void test_usb_device(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    uint32_t gate = BIT(24) | BIT(21);
+
+    g_assert_cmphex(qtest_readl(qts, USB_DEV), ==, 0);
+    qtest_writel(qts, CMU + 0x41c, gate);
+    g_assert_cmphex(qtest_readl(qts, USB_DEV), ==, BIT(2));
+    qtest_writel(qts, USB_DEV + 0x78, 0x00800429);
+    g_assert_cmphex(qtest_readl(qts, USB_DEV + 0x78), ==, 0x00800429);
+    qtest_writel(qts, USB_DEV + 0x8000, 0x12345678);
+    g_assert_cmpuint(qtest_readl(qts, USB_DEV + 0x35c), ==, 127);
+    qtest_writel(qts, USB_DEV + 0x8018, 0xf03);
+    g_assert_cmphex(qtest_readl(qts, USB_DEV + 0x8018), ==, 0xf03);
+    g_assert_cmpuint(qtest_readl(qts, USB_DEV + 0x35c), ==, 127);
+    qtest_writel(qts, USB_DEV + 0x004, BIT(9) | BIT(2) | (7 << 3));
+    g_assert_cmpuint(qtest_readl(qts, USB_DEV + 0x35c), ==, 128);
+    qtest_writel(qts, USB_DEV + 0x014, BIT(18));
+    qtest_writel(qts, USB_DEV + 0x20c, BIT(1));
+    qtest_writel(qts, USB_DEV + 0x218, BIT(7));
+    qtest_writel(qts, USB_DEV + 0x23c, BIT(31) | BIT(15) | 512);
+    qtest_writel(qts, USB_DEV + 0x23c, BIT(30) | BIT(15) | 512);
+    g_assert_cmphex(qtest_readl(qts, USB_DEV + 0x23c), ==, BIT(15) | 512);
+    g_assert_cmphex(qtest_readl(qts, USB_DEV + 0x27c), ==, BIT(1));
+    g_assert_cmphex(qtest_readl(qts, PLIC_PENDING_80) & BIT(4), ==, BIT(4));
+    qtest_writel(qts, USB_DEV + 0x27c, BIT(1));
+    g_assert_cmphex(qtest_readl(qts, USB_DEV + 0x214), ==, 0);
+    qtest_writel(qts, CMU + 0x41c, BIT(21));
+    qtest_writel(qts, CMU + 0x41c, gate);
+    g_assert_cmphex(qtest_readl(qts, USB_DEV + 0x23c), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, USB_DEV + 0x78), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_axicfg(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -576,5 +611,6 @@ int main(int argc, char **argv)
     qtest_add_data_func("/artinchip-d33x/rt-dma", GUINT_TO_POINTER(2),
                         test_dma);
     qtest_add_func("/artinchip-d33x/usb-host", test_usb_host);
+    qtest_add_func("/artinchip-d33x/usb-device", test_usb_device);
     return g_test_run();
 }
