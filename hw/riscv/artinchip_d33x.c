@@ -350,6 +350,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
 
         object_property_add_child(OBJECT(soc), name, OBJECT(gmac));
         qdev_prop_set_uint32(gmac, "version", 0x101);
+        qdev_prop_set_bit(gmac, "enhanced-descriptors", true);
         if (qemu_configure_nic_device(gmac, false, NULL)) {
             qdev_prop_set_uint8(gmac, "phy-addr", 1);
         }

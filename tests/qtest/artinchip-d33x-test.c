@@ -96,21 +96,38 @@ static void test_gmac_packets(void)
     }
     qtest_writel(qts, PLIC + GMAC0_IRQ * 4, 1);
     qtest_writel(qts, PLIC + 0x2000 + (GMAC0_IRQ / 32) * 4, irq);
-    qtest_writel(qts, GMAC0 + 0x04, BIT(9));
+    qtest_writel(qts, GMAC0 + 0x04, 4 << 4);
     qtest_writel(qts, GMAC0 + 0x10, tx_done | rx_done);
     qtest_writel(qts, GMAC0 + 0x1c, 1);
     qtest_memwrite(qts, payload, wire + 4, length);
-    qtest_writel(qts, descriptor, 0xf0200000);
+    qtest_writel(qts, descriptor, 0xf0000000);
     qtest_writel(qts, descriptor + 4, length);
     qtest_writel(qts, descriptor + 8, payload);
+    qtest_writel(qts, descriptor + 16, 0xdeadbeef);
     qtest_writel(qts, GMAC0 + 0xb0, descriptor);
     qtest_writel(qts, GMAC0 + 0x24, 0x81);
-    g_assert_cmphex(qtest_readl(qts, descriptor), ==, 0x70200000);
+    g_assert_cmphex(qtest_readl(qts, descriptor), ==, 0x70000000);
     g_assert_cmpint(g_poll(&ready, 1, 1000), ==, 1);
     g_assert_cmpint(recv(sockets[0], received, sizeof(received), MSG_WAITALL),
                     ==, sizeof(received));
     g_assert_cmpmem(received, sizeof(received), wire, sizeof(wire));
     g_assert_cmphex(qtest_readl(qts, pending) & irq, ==, irq);
+    g_assert_cmphex(qtest_readl(qts, claim), ==, GMAC0_IRQ);
+    qtest_writel(qts, GMAC0 + 0x0c, tx_done);
+    qtest_writel(qts, claim, GMAC0_IRQ);
+
+    wire[18] = 0x43;
+    qtest_memwrite(qts, payload, wire + 4, length);
+    qtest_writel(qts, descriptor + 32, 0xf0200000);
+    qtest_writel(qts, descriptor + 36, length);
+    qtest_writel(qts, descriptor + 40, payload);
+    qtest_writel(qts, GMAC0 + 0x24, 0x81);
+    g_assert_cmphex(qtest_readl(qts, descriptor + 32), ==, 0x70200000);
+    g_assert_cmphex(qtest_readl(qts, descriptor + 16), ==, 0xdeadbeef);
+    g_assert_cmpint(g_poll(&ready, 1, 1000), ==, 1);
+    g_assert_cmpint(recv(sockets[0], received, sizeof(received), MSG_WAITALL),
+                    ==, sizeof(received));
+    g_assert_cmpmem(received, sizeof(received), wire, sizeof(wire));
     g_assert_cmphex(qtest_readl(qts, claim), ==, GMAC0_IRQ);
     qtest_writel(qts, GMAC0 + 0x0c, tx_done);
     qtest_writel(qts, claim, GMAC0_IRQ);
@@ -129,6 +146,7 @@ static void test_gmac_packets(void)
         }
     }
     g_assert_cmphex(status, ==, (length << 16) | 0x320);
+    g_assert_cmphex(qtest_readl(qts, descriptor + 16), ==, 0xdeadbeef);
     qtest_memread(qts, payload + 0x1000, received, length);
     g_assert_cmpmem(received, length, wire + 4, length);
     g_assert_cmphex(qtest_readl(qts, pending) & irq, ==, irq);
