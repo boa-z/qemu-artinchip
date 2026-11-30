@@ -24,6 +24,9 @@ config JAZZ_LED
 config ARTINCHIP_DE
     bool
 
+config ARTINCHIP_DE_V20
+    bool
+
 config ARTINCHIP_DSI
     bool
 

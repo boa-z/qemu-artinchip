@@ -16,6 +16,8 @@
 #define CMU_WDOG 0x20c
 #define CMU_DDR 0x210
 #define CMU_DDR_PHY 0x214
+#define CMU_DISP0_SCLK 0x220
+#define CMU_DISP0_PIX 0x224
 #define CMU_AUD_SCLK 0x230
 #define CMU_DMA0 0x400
 #define CMU_DMA1 0x404
@@ -34,10 +36,15 @@
 #define CMU_PWMCS 0x814
 #define CMU_MTOP 0x81c
 #define CMU_AUDIO 0x830
+#define CMU_DSI0 0x888
+#define CMU_DPHY0 0x8b8
+#define CMU_DE 0x8c0
 #define CMU_ARTVG 0x8c4
 #define CMU_VE 0x8c8
 #define CMU_ENGINE_GATES \
     (CMU_PRE | CMU_MODULE | CMU_APB | CMU_AXI | CMU_RESET_N)
+#define CMU_DSI_GATES (CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N)
+#define CMU_DPHY_GATES (CMU_MODULE | CMU_APB | CMU_RESET_N)
 #define CMU_I2C0 0x960
 #define CMU_I2C_COUNT 4
 #define PRCM_I2C_COUNT 2
@@ -52,9 +59,11 @@
 #define CMU_XPWM_COUNT 4
 #define CMU_XPWM3 (CMU_XPWM0 + 4 * (CMU_XPWM_COUNT - 1))
 #define PRCM_PLL_INT 0xf00
+#define CMU_PLL_INT0 0xf00
 #define CMU_PLL_INT1 0xf10
 #define CMU_PLL_FRA0 0xf80
 #define CMU_PLL_FRA1 0xf90
+#define CMU_PLL_FRA2 0xfa0
 #define CMU_WRITE_CONFIG 0xfe8
 #define CMU_WRITE_DISABLED 0xfec
 #define CMU_VERSION 0xffc
@@ -97,6 +106,11 @@ struct ArtInChipCMUV31State {
     Clock *audio;
     Clock *ve;
     Clock *artvg;
+    Clock *de;
+    Clock *disp0_sclk;
+    Clock *disp0_pixel;
+    Clock *dsi0;
+    Clock *dphy0;
     Clock *gtc;
     Clock *pwmcs;
     Clock *mtop;
@@ -117,6 +131,9 @@ struct ArtInChipCMUV31State {
     qemu_irq audio_reset;
     qemu_irq ve_reset;
     qemu_irq artvg_reset;
+    qemu_irq de_reset;
+    qemu_irq dsi0_reset;
+    qemu_irq dphy0_reset;
     qemu_irq pwmcs_reset;
     qemu_irq mtop_reset;
     qemu_irq mtop_axi_enable;
@@ -215,6 +232,34 @@ static void cmu_v31_update_dma(ArtInChipCMUV31State *s, uint64_t ahb_rate)
     }
 }
 
+static void cmu_v31_update_display(ArtInChipCMUV31State *s, uint64_t pll_int1)
+{
+    uint32_t de = s->regs[CMU_DE / 4];
+    uint32_t sclk = s->regs[CMU_DISP0_SCLK / 4];
+    uint32_t pixel = s->regs[CMU_DISP0_PIX / 4];
+    uint32_t dsi = s->regs[CMU_DSI0 / 4];
+    uint32_t phy = s->regs[CMU_DPHY0 / 4];
+    uint64_t de_parent = de & BIT(12) ?
+        cmu_v31_pll_rate(s->regs[CMU_PLL_INT0 / 4], 0) : pll_int1;
+    uint64_t serial_rate = (sclk & (CMU_PRE | BIT(12))) == CMU_PRE ?
+        cmu_v31_pll_rate(s->regs[CMU_PLL_FRA2 / 4],
+                         s->regs[CMU_PLL_FRA2 / 4 + 1]) /
+            (extract32(sclk, 0, 6) + 1) : 0;
+
+    qemu_set_irq(s->de_reset, !(de & CMU_RESET_N));
+    qemu_set_irq(s->dsi0_reset, !(dsi & CMU_RESET_N));
+    qemu_set_irq(s->dphy0_reset, !(phy & CMU_RESET_N));
+    clock_update_hz(s->de, (de & CMU_ENGINE_GATES) == CMU_ENGINE_GATES ?
+                    de_parent / (extract32(de, 0, 3) + 1) : 0);
+    clock_update_hz(s->disp0_sclk, serial_rate);
+    clock_update_hz(s->disp0_pixel, pixel & BIT(12) ? serial_rate * 2 / 7 :
+                    serial_rate / (extract32(pixel, 0, 8) + 1));
+    clock_update_hz(s->dsi0, (dsi & CMU_DSI_GATES) == CMU_DSI_GATES ?
+                    serial_rate / (extract32(dsi, 0, 3) + 1) : 0);
+    clock_update_hz(s->dphy0, (phy & CMU_DPHY_GATES) == CMU_DPHY_GATES ?
+                    serial_rate : 0);
+}
+
 static void cmu_v31_update(ArtInChipCMUV31State *s)
 {
     uint32_t gate = s->regs[CMU_QSPI0 / 4];
@@ -300,6 +345,9 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     clock_update_hz(s->artvg,
                     (artvg & CMU_ENGINE_GATES) == CMU_ENGINE_GATES ?
                     pll_int1 / (extract32(artvg, 0, 3) + 1) : 0);
+    if (!s->rt_domain) {
+        cmu_v31_update_display(s, pll_int1);
+    }
     clock_update_hz(s->pwmcs, (pwmcs & (CMU_AHB | CMU_RESET_N)) ==
                     (CMU_AHB | CMU_RESET_N) ? ahb_rate : 0);
     qemu_set_irq(s->pwmcs_reset, !(pwmcs & CMU_RESET_N));
@@ -427,10 +475,12 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
             value &= CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N | 0x3f;
         }
         break;
+    case CMU_DE:
     case CMU_ARTVG:
     case CMU_VE:
         if (!s->rt_domain) {
-            value &= CMU_ENGINE_GATES | MAKE_64BIT_MASK(0, 3);
+            value &= CMU_ENGINE_GATES | MAKE_64BIT_MASK(0, 3) |
+                     (offset == CMU_DE ? BIT(12) : 0);
         }
         break;
     case CMU_I2C0 ... CMU_I2C_LAST: {
@@ -490,6 +540,11 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
                            offset == CMU_MTOP || offset == CMU_GPAI ||
                            offset == CMU_AUDIO || offset == CMU_AUD_SCLK ||
                            offset == CMU_VE || offset == CMU_ARTVG ||
+                           offset == CMU_DE || offset == CMU_DSI0 ||
+                           offset == CMU_DPHY0 || offset == CMU_DISP0_SCLK ||
+                           offset == CMU_DISP0_PIX || offset == CMU_PLL_INT0 ||
+                           offset == CMU_PLL_FRA2 ||
+                           offset == CMU_PLL_FRA2 + 4 ||
                            offset == CMU_PLL_FRA1 ||
                            offset == CMU_PLL_FRA1 + 4)) ||
         offset == CMU_DMA0 || (!s->rt_domain && offset == CMU_DMA1) ||
@@ -531,6 +586,11 @@ static void cmu_v31_init(Object *obj)
     s->audio = qdev_init_clock_out(dev, "audio");
     s->ve = qdev_init_clock_out(dev, "ve");
     s->artvg = qdev_init_clock_out(dev, "artvg");
+    s->de = qdev_init_clock_out(dev, "de");
+    s->disp0_sclk = qdev_init_clock_out(dev, "disp0-sclk");
+    s->disp0_pixel = qdev_init_clock_out(dev, "disp0-pixel");
+    s->dsi0 = qdev_init_clock_out(dev, "dsi0");
+    s->dphy0 = qdev_init_clock_out(dev, "dphy0");
     s->gtc = qdev_init_clock_out(dev, "gtc");
     s->pwmcs = qdev_init_clock_out(dev, "pwmcs");
     s->mtop = qdev_init_clock_out(dev, "mtop");
@@ -581,6 +641,9 @@ static void cmu_v31_init(Object *obj)
     qdev_init_gpio_out_named(dev, &s->audio_reset, "audio-reset", 1);
     qdev_init_gpio_out_named(dev, &s->ve_reset, "ve-reset", 1);
     qdev_init_gpio_out_named(dev, &s->artvg_reset, "artvg-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->de_reset, "de-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->dsi0_reset, "dsi0-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->dphy0_reset, "dphy0-reset", 1);
     qdev_init_gpio_out_named(dev, &s->pwmcs_reset, "pwmcs-reset", 1);
     qdev_init_gpio_out_named(dev, &s->mtop_reset, "mtop-reset", 1);
     qdev_init_gpio_out_named(dev, &s->mtop_axi_enable, "mtop-axi-enable", 1);
