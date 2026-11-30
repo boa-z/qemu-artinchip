@@ -704,6 +704,56 @@ static void test_usb_host(void)
     qtest_quit(qts);
 }
 
+static void test_ge_blend_alpha(void)
+{
+    const uint32_t source = PSRAM_BASE + 0x1000;
+    const uint32_t background = PSRAM_BASE + 0x2000;
+    const uint32_t output = PSRAM_BASE + 0x3000;
+    const uint32_t size = (1 << 16) | 2;
+    const uint32_t blend = (1 << 11) | (3 << 8) | 1;
+    const uint32_t expected[] = { 0xa0204060, 0x40306090 };
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+
+    qtest_writel(qts, CMU_GE, 0x3100);
+    qtest_writel(qts, GE_BASE, 3);
+    qtest_writel(qts, source, 0x80102030);
+    qtest_writel(qts, source + 4, 0x00102030);
+    qtest_writel(qts, background, 0x40204060);
+    qtest_writel(qts, background + 4, 0x40204060);
+
+    qtest_writel(qts, GE_BASE + 0x010, 1);
+    qtest_writel(qts, GE_BASE + 0x014, size);
+    qtest_writel(qts, GE_BASE + 0x018, 8);
+    qtest_writel(qts, GE_BASE + 0x020, source);
+    qtest_writel(qts, GE_BASE + 0x050, 1);
+    qtest_writel(qts, GE_BASE + 0x054, size);
+    qtest_writel(qts, GE_BASE + 0x058, 8);
+    qtest_writel(qts, GE_BASE + 0x060, background);
+    qtest_writel(qts, GE_BASE + 0x100, 0);
+    qtest_writel(qts, GE_BASE + 0x104, size);
+    qtest_writel(qts, GE_BASE + 0x108, 12);
+    qtest_writel(qts, GE_BASE + 0x110, output);
+    qtest_writel(qts, output + 8, 0xdeadbeef);
+
+    for (unsigned mode = 0; mode < 2; mode++) {
+        uint32_t alpha_mask = mode ? 0xff000000 : 0;
+
+        qtest_writel(qts, GE_BASE + 0x090, blend | (mode << 15));
+        qtest_writel(qts, GE_BASE + 0x008, 5);
+        qtest_clock_step(qts, 10000);
+        g_assert_cmphex(qtest_readl(qts, GE_BASE + 0x004), ==, 1);
+        g_assert_cmphex(qtest_readb(qts, CLIC_GE_IP), ==, 1);
+        for (unsigned col = 0; col < ARRAY_SIZE(expected); col++) {
+            g_assert_cmphex(qtest_readl(qts, output + col * 4), ==,
+                            expected[col] | alpha_mask);
+        }
+        g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xdeadbeef);
+        qtest_writel(qts, GE_BASE + 0x004, 1);
+        g_assert_cmphex(qtest_readb(qts, CLIC_GE_IP), ==, 0);
+    }
+    qtest_quit(qts);
+}
+
 static void test_ge_bilinear(void)
 {
     const uint32_t source = PSRAM_BASE + 0x1000;
@@ -1806,6 +1856,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/graphics-pipeline",
                    test_graphics_pipeline);
     qtest_add_func("/artinchip-demo88/ge-bilinear", test_ge_bilinear);
+    qtest_add_func("/artinchip-demo88/ge-blend-alpha", test_ge_blend_alpha);
     qtest_add_func("/artinchip-demo88/sdmc-routes", test_sdmc_routes);
     qtest_add_func("/artinchip-demo88/ve-v30", test_ve_v30);
     qtest_add_func("/artinchip-demo88/ve-png-clip", test_ve_png_clip);
