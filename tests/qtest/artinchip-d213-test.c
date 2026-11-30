@@ -2506,6 +2506,130 @@ static void test_sdmc(void)
     g_assert_cmpint(g_unlink(path), ==, 0);
 }
 
+static void test_i2s_loopback_dma(void)
+{
+    static const uint32_t samples[] = {
+        0x10203451, 0x8765dcba, 0x00008000, 0x7fff0000,
+        0xdeadbeef, 0x12345678, 0x76543210, 0xffffa001,
+    };
+    QTestState *qts = qtest_init("-M artinchip-d213-evb");
+    const uint32_t tx_desc = SRAM_BASE + 0x4000;
+    const uint32_t rx_desc = tx_desc + 0x20;
+    const uint32_t tx_ram = DDR_BASE;
+    const uint32_t rx_ram = DDR_BASE + 0x100;
+    const unsigned rx_channel = 0x40;
+    const unsigned count = ARRAY_SIZE(samples);
+    const uint32_t last_sample = samples[count - 1];
+
+    qtest_writel(qts, CMU_DMA, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, 0x18020024), ==, 0x88002801);
+    qtest_writel(qts, 0x18020064, 0x0011ffff);
+    qtest_writel(qts, 0x18020084, 0xc0000000);
+    qtest_writel(qts, 0x18020024, 0x88151200);
+    g_assert_cmphex(qtest_readl(qts, 0x18020024), ==, 0x88171200);
+
+    for (unsigned index = 0; index < 2; index++) {
+        const uint32_t base = 0x18600000 + index * 0x1000;
+        const uint32_t cmu = 0x18020820 + index * 4;
+        const unsigned port = 12 + index;
+        const unsigned irq = 52 + index;
+        const unsigned width = index + 1;
+        const unsigned bytes = 1 << width;
+        const unsigned resolution = index ? 7 : 3;
+        const unsigned length = count * bytes;
+        const unsigned format = ((bytes * 8 - 1) << 8) | resolution * 0x11;
+        const unsigned config = (width << 25) | (width << 9);
+        const unsigned gate = 0x3113;
+
+        g_assert_cmphex(qtest_readl(qts, base + 0x74), ==, 0);
+        qtest_writel(qts, cmu, gate);
+        g_assert_cmphex(qtest_readl(qts, base + 0x74), ==, 0x100);
+        g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x10800000);
+        qtest_writel(qts, PLIC_BASE + irq * 4, 1);
+        qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE + 4, BIT(irq % 32));
+        qtest_writel(qts, base + 0x04, format);
+        qtest_writel(qts, base + 0x14, 0x40005);
+        qtest_writel(qts, base + 0x24, 0x20);
+        qtest_writel(qts, base + 0x30, 0x11);
+        qtest_writel(qts, base + 0x34, 0x110003);
+        qtest_writel(qts, base + 0x48, 0x76543210);
+        qtest_writel(qts, base + 0x64, 0x110000);
+        qtest_writel(qts, base + 0x6c, 0x76543210);
+
+        for (unsigned sample = 0; sample < count; sample++) {
+            if (bytes == 2) {
+                qtest_writew(qts, tx_ram + sample * bytes, samples[sample]);
+            } else {
+                qtest_writel(qts, tx_ram + sample * bytes, samples[sample]);
+            }
+            qtest_writel(qts, rx_ram + sample * sizeof(uint32_t), 0);
+        }
+        dma_descriptor(qts, tx_desc, config | BIT(24) | (port << 16) | 1,
+                       tx_ram, base + 0x20, length, DMA_END);
+        dma_descriptor(qts, rx_desc, config | BIT(16) | BIT(8) | port,
+                       base + 0x10, rx_ram, length - bytes, DMA_END);
+        qtest_writel(qts, DMA_MODE, BIT(3));
+        qtest_writel(qts, DMA_TASK, tx_desc);
+        qtest_writel(qts, DMA_ENABLE, 1);
+        qtest_writel(qts, DMA_MODE + rx_channel, BIT(2));
+        qtest_writel(qts, DMA_TASK + rx_channel, rx_desc);
+        qtest_writel(qts, DMA_ENABLE + rx_channel, 1);
+        qtest_writel(qts, base + 0x1c, 0x89);
+        qtest_clock_step(qts, 1000);
+        g_assert_cmpuint(qtest_readl(qts, DMA_LEFT), ==, length);
+        g_assert_cmpuint(qtest_readl(qts, DMA_LEFT + rx_channel), ==,
+                         length - bytes);
+
+        qtest_writel(qts, base, 0x6011f);
+        qtest_clock_step(qts, 1000);
+        g_assert_cmpuint(qtest_readl(qts, base + 0x28), ==, count);
+        g_assert_cmpuint(qtest_readl(qts, base + 0x2c), ==, 0);
+        qtest_writel(qts, cmu, gate & ~BIT(8));
+        qtest_clock_step(qts, 20000);
+        g_assert_cmpuint(qtest_readl(qts, base + 0x2c), ==, 0);
+        qtest_writel(qts, cmu, gate);
+
+        qtest_clock_step(qts, bytes == 2 ? 2665 : 5332);
+        g_assert_cmpuint(qtest_readl(qts, base + 0x2c), ==, 0);
+        qtest_clock_step(qts, 2);
+        g_assert_cmpuint(qtest_readl(qts, base + 0x2c), ==, 2);
+        qtest_clock_step(qts, 30000);
+        g_assert_cmphex(qtest_readl(qts, DMA_INT_STATUS), ==, 0x77);
+        g_assert_cmpuint(qtest_readl(qts, base + 0x2c), ==, count);
+        g_assert_cmpuint(qtest_readl(qts, base + 0x18) & 0x7f, ==, 1);
+        for (unsigned sample = 0; sample < count - 1; sample++) {
+            uint32_t address = rx_ram + sample * bytes;
+
+            if (bytes == 2) {
+                g_assert_cmphex(qtest_readw(qts, address), ==,
+                                (uint16_t)samples[sample]);
+            } else {
+                g_assert_cmphex(qtest_readl(qts, address), ==, samples[sample]);
+            }
+        }
+        g_assert_cmphex(qtest_readl(qts, base + 0x10), ==,
+                        bytes == 2 ? (uint32_t)(int16_t)last_sample :
+                                     last_sample);
+        g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, irq);
+        qtest_writel(qts, base + 0x0c, 1);
+        qtest_writel(qts, PLIC_BASE + PLIC_M_CLAIM, irq);
+        g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, 0);
+
+        qtest_writel(qts, base, 0x60000);
+        qtest_writel(qts, base + 0x20, 0x6996);
+        g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x107f0000);
+        qtest_writel(qts, base + 0x14, 0x3040005);
+        g_assert_cmphex(qtest_readl(qts, base + 0x14), ==, 0x40005);
+        g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x10800000);
+        qtest_writel(qts, cmu, gate & ~BIT(13));
+        qtest_writel(qts, cmu, gate);
+        g_assert_cmpuint(qtest_readl(qts, base + 0x28), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, base + 0x14), ==, 0x400f0);
+        qtest_writel(qts, DMA_INT_STATUS, 0x77);
+    }
+    qtest_quit(qts);
+}
+
 static void test_codec_dma(void)
 {
     QTestState *qts = qtest_init("-M artinchip-d213-evb");
@@ -4005,6 +4129,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/video-avc-decode", test_video_avc_decode);
 #endif
     qtest_add_func("/artinchip-d213/codec-dma", test_codec_dma);
+    qtest_add_func("/artinchip-d213/i2s-loopback-dma", test_i2s_loopback_dma);
     qtest_add_func("/artinchip-d213/codec-dmic-capture",
                    test_codec_dmic_capture);
     qtest_add_func("/artinchip-d213/codec-dmic-stereo-capture",

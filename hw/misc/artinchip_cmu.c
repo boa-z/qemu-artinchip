@@ -11,8 +11,11 @@
 #include "migration/vmstate.h"
 
 #define CMU_PLL_INT1    0x004
+#define CMU_PLL_FRA1    0x024
 #define CMU_PLL_FRA2    0x028
+#define CMU_PLL_FRA1_CFG 0x064
 #define CMU_PLL_FRA2_CFG 0x068
+#define CMU_PLL_FRA1_SDM 0x084
 #define CMU_PLL_FRA2_SDM 0x088
 #define CMU_DDR         0x210
 #define CMU_DISP        0x220
@@ -32,6 +35,8 @@
 #define CMU_SYSCFG      0x800
 #define CMU_PWMCS       0x814
 #define CMU_PSADC       0x818
+#define CMU_I2S0        0x820
+#define CMU_I2S1        0x824
 #define CMU_CODEC       0x830
 #define CMU_GPIO        0x83c
 #define CMU_UART0       0x840
@@ -65,7 +70,11 @@
 #define CMU_PLL_ENABLE  BIT(16)
 #define CMU_PLL_LOCK    BIT(17)
 #define CMU_PLL_SYS_OUT BIT(18)
+#define CMU_PLL_FACTOR_M_ENABLE BIT(19)
 #define CMU_PLL_OUT     BIT(20)
+#define CMU_PLL_FRAC_ENABLE BIT(20)
+#define CMU_PLL_FRAC_MASK 0x1ffff
+#define CMU_PLL_SDM_ENABLE BIT(31)
 #define CMU_PLL_REG_GATE BIT(31)
 #define CMU_PLL_POWER   (BIT(31) | BIT(0))
 #define CMU_DDR_MASK    0x1fff1f
@@ -126,6 +135,8 @@ struct ArtInChipCMUState {
     Clock *lvds_clock;
     Clock *ge_clock;
     Clock *ve_clock;
+    Clock *i2s_bus_clock[2];
+    Clock *i2s_module_clock[2];
     Clock *codec_bus_clock;
     Clock *codec_module_clock;
     Clock *can_clock[2];
@@ -156,6 +167,7 @@ struct ArtInChipCMUState {
     qemu_irq lvds_reset;
     qemu_irq ge_reset;
     qemu_irq ve_reset;
+    qemu_irq i2s_reset[2];
     qemu_irq codec_reset;
     qemu_irq can_reset[2];
     qemu_irq sdmc_reset[3];
@@ -183,12 +195,16 @@ struct ArtInChipCMUState {
     uint32_t lvds;
     uint32_t ge;
     uint32_t ve;
+    uint32_t i2s[2];
     uint32_t codec;
     uint32_t can[2];
     uint32_t sdmc[3];
     uint32_t disp;
     uint32_t ddr;
     uint32_t boot_registers[ARRAY_SIZE(cmu_boot_registers)];
+    uint32_t pll_fra1;
+    uint32_t pll_fra1_cfg;
+    uint32_t pll_fra1_sdm;
     uint32_t pll_fra2;
     uint32_t pll_fra2_cfg;
     uint32_t pll_fra2_sdm;
@@ -283,6 +299,40 @@ static void artinchip_cmu_update_display(ArtInChipCMUState *s)
                     (CMU_BUS_MASK | CMU_MOD_ENABLE) ? rate : 0);
 }
 
+static void artinchip_cmu_update_i2s(ArtInChipCMUState *s)
+{
+    uint32_t pll = s->pll_fra1;
+    uint64_t rate = 24000000;
+
+    if (pll & CMU_PLL_OUT) {
+        unsigned multiplier = extract32(pll, 8, 8) + 1;
+        unsigned postdiv = extract32(pll, 4, 2);
+        unsigned divisor = (extract32(pll, 0, 1) + 1) * (postdiv + 1);
+        uint32_t pll_enable = CMU_PLL_ENABLE | CMU_PLL_SYS_OUT |
+                              CMU_PLL_REG_GATE;
+        unsigned fraction = s->pll_fra1_cfg & CMU_PLL_FRAC_MASK;
+        bool fractional = (s->pll_fra1_cfg & CMU_PLL_FRAC_ENABLE) &&
+                          (s->pll_fra1_sdm & CMU_PLL_SDM_ENABLE);
+
+        rate = (pll & pll_enable) == pll_enable &&
+               (!postdiv || (pll & CMU_PLL_FACTOR_M_ENABLE)) ?
+               rate / divisor : 0;
+        rate = rate * multiplier +
+               (fractional ? rate * fraction / CMU_PLL_FRAC_MASK : 0);
+    }
+
+    for (unsigned index = 0; index < ARRAY_SIZE(s->i2s); index++) {
+        uint32_t value = s->i2s[index];
+        unsigned divisor = extract32(value, 0, 5) + 1;
+
+        clock_update_hz(s->i2s_bus_clock[index],
+                        (value & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
+        clock_update_hz(s->i2s_module_clock[index],
+                        (value & CMU_MOD_MASK) == CMU_MOD_MASK ?
+                        rate / divisor : 0);
+    }
+}
+
 static void artinchip_cmu_update_codec(ArtInChipCMUState *s)
 {
     uint32_t value = s->codec;
@@ -298,6 +348,14 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
     ArtInChipCMUState *s = opaque;
 
     switch (offset) {
+    case CMU_PLL_FRA1:
+        return s->pll_fra1 |
+               ((s->pll_fra1 & (CMU_PLL_ENABLE | CMU_PLL_REG_GATE)) ==
+                (CMU_PLL_ENABLE | CMU_PLL_REG_GATE) ? CMU_PLL_LOCK : 0);
+    case CMU_PLL_FRA1_CFG:
+        return s->pll_fra1_cfg;
+    case CMU_PLL_FRA1_SDM:
+        return s->pll_fra1_sdm;
     case CMU_PLL_FRA2:
         return s->pll_fra2 | (s->pll_fra2 & CMU_PLL_ENABLE ? CMU_PLL_LOCK : 0);
     case CMU_PLL_FRA2_CFG:
@@ -338,6 +396,9 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
         return s->syscfg;
     case CMU_PWMCS:
         return s->pwmcs;
+    case CMU_I2S0:
+    case CMU_I2S1:
+        return s->i2s[(offset - CMU_I2S0) / 4];
     case CMU_CODEC:
         return s->codec;
     case CMU_GPIO:
@@ -391,6 +452,18 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
     uint32_t old;
 
     switch (offset) {
+    case CMU_PLL_FRA1:
+        s->pll_fra1 = value & 0x9f1dff31;
+        artinchip_cmu_update_i2s(s);
+        break;
+    case CMU_PLL_FRA1_CFG:
+        s->pll_fra1_cfg = value & 0x0111ffff;
+        artinchip_cmu_update_i2s(s);
+        break;
+    case CMU_PLL_FRA1_SDM:
+        s->pll_fra1_sdm = value & 0xfff7ffff;
+        artinchip_cmu_update_i2s(s);
+        break;
     case CMU_PLL_FRA2:
         s->pll_fra2 = value & ~CMU_PLL_LOCK;
         artinchip_cmu_update_display(s);
@@ -549,6 +622,18 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
             qemu_irq_pulse(s->syscfg_reset);
         }
         break;
+    case CMU_I2S0:
+    case CMU_I2S1: {
+        unsigned index = (offset - CMU_I2S0) / 4;
+
+        old = s->i2s[index];
+        s->i2s[index] = value & CMU_UART_MASK;
+        artinchip_cmu_update_i2s(s);
+        if ((old & CMU_RESET_N) && !(s->i2s[index] & CMU_RESET_N)) {
+            qemu_irq_pulse(s->i2s_reset[index]);
+        }
+        break;
+    }
     case CMU_CODEC:
         old = s->codec;
         s->codec = value & CMU_UART_MASK;
@@ -711,6 +796,14 @@ static void artinchip_cmu_init(Object *obj)
     s->ve_clock = qdev_init_clock_out(DEVICE(s), "ve-clock");
     qdev_init_gpio_out_named(DEVICE(s), &s->ge_reset, "ge-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->ve_reset, "ve-reset", 1);
+    for (unsigned index = 0; index < ARRAY_SIZE(s->i2s); index++) {
+        g_autofree char *bus = g_strdup_printf("i2s%u-bus-clock", index);
+        g_autofree char *module = g_strdup_printf("i2s%u-module-clock", index);
+
+        s->i2s_bus_clock[index] = qdev_init_clock_out(DEVICE(s), bus);
+        s->i2s_module_clock[index] = qdev_init_clock_out(DEVICE(s), module);
+    }
+    qdev_init_gpio_out_named(DEVICE(s), s->i2s_reset, "i2s-reset", 2);
     s->codec_bus_clock = qdev_init_clock_out(DEVICE(s), "codec-bus-clock");
     s->codec_module_clock = qdev_init_clock_out(DEVICE(s),
                                                "codec-module-clock");
@@ -801,6 +894,11 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     }
     s->pwmcs = 0;
     artinchip_cmu_update_pwmcs(s);
+    memset(s->i2s, 0, sizeof(s->i2s));
+    s->pll_fra1 = 0x88002801;
+    s->pll_fra1_cfg = 0;
+    s->pll_fra1_sdm = 0;
+    artinchip_cmu_update_i2s(s);
     s->pll_fra2 = 0;
     s->pll_fra2_cfg = 0;
     s->pll_fra2_sdm = 0;
@@ -903,7 +1001,7 @@ static const VMStateDescription vmstate_artinchip_cmu_pwmcs = {
 
 static const VMStateDescription vmstate_artinchip_cmu = {
     .name = TYPE_ARTINCHIP_CMU,
-    .version_id = 20,
+    .version_id = 21,
     .minimum_version_id = 1,
     .post_load = artinchip_cmu_post_load,
     .fields = (const VMStateField[]) {
@@ -970,6 +1068,14 @@ static const VMStateDescription vmstate_artinchip_cmu = {
         VMSTATE_UINT32_V(ddr, ArtInChipCMUState, 20),
         VMSTATE_UINT32_ARRAY_V(boot_registers, ArtInChipCMUState,
                               ARRAY_SIZE(cmu_boot_registers), 20),
+        VMSTATE_UINT32_V(pll_fra1, ArtInChipCMUState, 21),
+        VMSTATE_UINT32_V(pll_fra1_cfg, ArtInChipCMUState, 21),
+        VMSTATE_UINT32_V(pll_fra1_sdm, ArtInChipCMUState, 21),
+        VMSTATE_UINT32_ARRAY_V(i2s, ArtInChipCMUState, 2, 21),
+        VMSTATE_CLOCK_V(i2s_bus_clock[0], ArtInChipCMUState, 21),
+        VMSTATE_CLOCK_V(i2s_bus_clock[1], ArtInChipCMUState, 21),
+        VMSTATE_CLOCK_V(i2s_module_clock[0], ArtInChipCMUState, 21),
+        VMSTATE_CLOCK_V(i2s_module_clock[1], ArtInChipCMUState, 21),
         VMSTATE_END_OF_LIST()
     },
     .subsections = (const VMStateDescription * const []) {

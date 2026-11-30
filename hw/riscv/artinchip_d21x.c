@@ -4,6 +4,7 @@
 #include "qemu/units.h"
 #include "qapi/error.h"
 #include "hw/audio/artinchip_codec.h"
+#include "hw/audio/artinchip_i2s.h"
 #include "hw/char/artinchip_uart.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/split-irq.h"
@@ -72,6 +73,10 @@
 #define D21X_PSADC_IRQ      28
 #define D21X_PSADC_Q1_DMA   4
 #define D21X_PSADC_Q2_DMA   5
+#define D21X_I2S_BASE       0x18600000
+#define D21X_I2S_STRIDE     0x1000
+#define D21X_I2S_IRQ        52
+#define D21X_I2S_DMA        12
 #define D21X_CODEC_BASE     0x18610000
 #define D21X_CODEC_DMA      14
 #define D21X_CODEC_ADC_DMA  15
@@ -278,6 +283,36 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(dma), 0, D21X_DMA_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(dma), 0,
                        qdev_get_gpio_in(plic, D21X_DMA_IRQ));
+
+    for (unsigned index = 0; index < 2; index++) {
+        DeviceState *i2s = qdev_new(TYPE_ARTINCHIP_I2S);
+        g_autofree char *name = g_strdup_printf("i2s%u", index);
+        g_autofree char *bus = g_strdup_printf("i2s%u-bus-clock", index);
+        g_autofree char *module = g_strdup_printf("i2s%u-module-clock", index);
+        hwaddr base = D21X_I2S_BASE + index * D21X_I2S_STRIDE;
+        unsigned port = D21X_I2S_DMA + index;
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(i2s));
+        qdev_connect_clock_in(i2s, "bus-clock", qdev_get_clock_out(cmu, bus));
+        qdev_connect_clock_in(i2s, "module-clock",
+                              qdev_get_clock_out(cmu, module));
+        qdev_connect_gpio_out_named(cmu, "i2s-reset", index,
+                                    qdev_get_gpio_in_named(i2s, "reset", 0));
+        if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(i2s), errp)) {
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(i2s), 0, base);
+        sysbus_connect_irq(SYS_BUS_DEVICE(i2s), 0,
+                           qdev_get_gpio_in(plic, D21X_I2S_IRQ + index));
+        artinchip_dma_set_port(dma, port, base + ARTINCHIP_I2S_RX_DATA,
+                              base + ARTINCHIP_I2S_TX_DATA);
+        qdev_connect_gpio_out_named(i2s, "tx-request", 0,
+                                    qdev_get_gpio_in_named(dma, "tx-request",
+                                                           port));
+        qdev_connect_gpio_out_named(i2s, "rx-request", 0,
+                                    qdev_get_gpio_in_named(dma, "rx-request",
+                                                           port));
+    }
 
     ce = qdev_new(TYPE_ARTINCHIP_CE);
     object_property_add_child(OBJECT(soc), "crypto-engine", OBJECT(ce));

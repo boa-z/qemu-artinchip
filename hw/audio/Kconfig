@@ -1,6 +1,9 @@
 config ARTINCHIP_CODEC
     bool
 
+config ARTINCHIP_I2S
+    bool
+
 config SB16
     bool
     default y
