@@ -29,6 +29,7 @@
 #define DMA0 0x10000000
 #define RT_DMA 0x01000000
 #define DDR 0x40000000
+#define RT_UART0 0x08710000
 
 static void test_cmu(void)
 {
@@ -488,6 +489,21 @@ static void test_dma(gconstpointer opaque)
     qtest_quit(qts);
 }
 
+static void test_rt_uart(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, RT_UART0 + 0x0c, 3);
+    qtest_writel(qts, RT_UART0 + 0x10, BIT(4));
+    qtest_writel(qts, RT_UART0 + 0x04, BIT(0));
+    qtest_writel(qts, RT_UART0, 0x5a);
+    g_assert_cmphex(qtest_readl(qts, RT_UART0 + 0x14) & BIT(0), ==, BIT(0));
+    g_assert_cmphex(qtest_readl(qts, PLIC + 0x1000) & BIT(22), ==, BIT(22));
+    g_assert_cmphex(qtest_readl(qts, RT_UART0), ==, 0x5a);
+    g_assert_cmphex(qtest_readl(qts, RT_UART0 + 0x14) & BIT(0), ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -500,6 +516,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/sdmc", test_sdmc);
     qtest_add_func("/artinchip-d33x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d33x/rt-pwm", test_rt_pwm);
+    qtest_add_func("/artinchip-d33x/rt-uart", test_rt_uart);
     qtest_add_func("/artinchip-d33x/epwm", test_epwm);
     qtest_add_data_func("/artinchip-d33x/dma0", GUINT_TO_POINTER(0), test_dma);
     qtest_add_data_func("/artinchip-d33x/dma1", GUINT_TO_POINTER(1), test_dma);

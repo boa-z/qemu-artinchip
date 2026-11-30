@@ -33,7 +33,9 @@
 #define D33X_TIMEBASE_HZ 4000000
 #define D33X_UART0_BASE 0x18710000
 #define D33X_UART0_IRQ 120
-#define D33X_UART0_CLOCK_HZ 60000000
+#define D33X_RT_UART0_BASE 0x08710000
+#define D33X_RT_UART0_IRQ 22
+#define D33X_UART_CLOCK_HZ 60000000
 #define D33X_QSPI0_BASE 0x10400000
 #define D33X_QSPI0_IRQ 80
 #define D33X_DMA0_BASE 0x10000000
@@ -66,6 +68,20 @@
 #define D33X_USB_HOST_STRIDE 0x10000
 #define D33X_USB_HOST0_IRQ 69
 
+static void artinchip_d33x_uart(ArtInChipD33xState *soc, DeviceState *plic,
+                               const char *name, unsigned backend,
+                               hwaddr base, unsigned irq)
+{
+    DeviceState *uart = qdev_new(TYPE_DW8250);
+
+    object_property_add_child(OBJECT(soc), name, OBJECT(uart));
+    qdev_prop_set_chr(uart, "chardev", serial_hd(backend));
+    qdev_prop_set_uint32(uart, "baudbase", D33X_UART_CLOCK_HZ / 16);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(uart), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(uart), 0, base);
+    sysbus_connect_irq(SYS_BUS_DEVICE(uart), 0, qdev_get_gpio_in(plic, irq));
+}
+
 static DeviceState *artinchip_d33x_gpio(ArtInChipD33xState *soc,
                                       DeviceState *plic, const char *name,
                                       hwaddr base, unsigned irq,
@@ -89,7 +105,6 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     static const unsigned rt_pwm_channels[] = { 0, 2 };
     ArtInChipD33xState *soc = ARTINCHIP_D33X(dev);
     MemoryRegion *sysmem = get_system_memory();
-    DeviceState *uart = qdev_new(TYPE_DW8250);
     DeviceState *plic;
     DeviceState *qspi = qdev_new(TYPE_ARTINCHIP_QSPI);
     DeviceState *cmu = qdev_new(TYPE_ARTINCHIP_CMU_V31);
@@ -124,13 +139,9 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                              RISCV_ACLINT_DEFAULT_MTIME, D33X_TIMEBASE_HZ,
                              true);
 
-    object_property_add_child(OBJECT(soc), "uart0", OBJECT(uart));
-    qdev_prop_set_chr(uart, "chardev", serial_hd(0));
-    qdev_prop_set_uint32(uart, "baudbase", D33X_UART0_CLOCK_HZ / 16);
-    sysbus_realize_and_unref(SYS_BUS_DEVICE(uart), &error_fatal);
-    sysbus_mmio_map(SYS_BUS_DEVICE(uart), 0, D33X_UART0_BASE);
-    sysbus_connect_irq(SYS_BUS_DEVICE(uart), 0,
-                       qdev_get_gpio_in(plic, D33X_UART0_IRQ));
+    artinchip_d33x_uart(soc, plic, "uart0", 0, D33X_UART0_BASE, D33X_UART0_IRQ);
+    artinchip_d33x_uart(soc, plic, "rt-uart0", 1, D33X_RT_UART0_BASE,
+                       D33X_RT_UART0_IRQ);
 
     artinchip_d33x_gpio(soc, plic, "gpio", D33X_GPIO_BASE, 100, 8);
     rt_gpio = artinchip_d33x_gpio(soc, plic, "rt-gpio", D33X_RT_GPIO_BASE,
