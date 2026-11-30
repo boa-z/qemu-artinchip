@@ -11,7 +11,6 @@
 #include "hw/input/gt911.h"
 #include "hw/riscv/artinchip_d13x.h"
 #include "system/address-spaces.h"
-#include "system/system.h"
 
 #define TYPE_ARTINCHIP_DEMO88_MACHINE MACHINE_TYPE_NAME("artinchip-demo88-base")
 OBJECT_DECLARE_TYPE(ArtInChipDemo88State, ArtInChipDemo88Class,
@@ -88,7 +87,6 @@ static void artinchip_demo88_init(MachineState *machine)
 
     object_initialize_child(OBJECT(board), "soc", &board->soc,
                             TYPE_ARTINCHIP_D13X_SOC);
-    board->soc.uart0 = serial_hd(0);
     board->soc.gmac0_rtl8201f = bc->boot->gmac0_rtl8201f;
     sysbus_realize(SYS_BUS_DEVICE(&board->soc), &error_fatal);
     touch = i2c_slave_new(TYPE_GT911, 0x5d);

@@ -116,10 +116,15 @@
 #define GPAI_CH7_BASE (GPAI_BASE + 0x100 + 7 * 0x40)
 #define CLIC_GPAI_IP (0x20801000 + 92 * 4)
 #define UART0_BASE 0x18710000
-#define UART0_FIFO (UART0_BASE + 0x08)
-#define UART0_MCR (UART0_BASE + 0x10)
-#define UART0_RFL (UART0_BASE + 0x84)
-#define UART0_HSK (UART0_BASE + 0x88)
+#define UART_STRIDE 0x1000
+#define UART_COUNT 8
+#define UART0_DMA 16
+#define UART_IER 0x04
+#define UART_FIFO 0x08
+#define UART_MCR 0x10
+#define UART_RFL 0x84
+#define UART_HSK 0x88
+#define CLIC_UART0_IP (0x20801000 + 76 * 4)
 #define CMU_DMA 0x18020410
 #define DMA_BASE 0x10000000
 #define DMA_INT_ENABLE (DMA_BASE + 0x000)
@@ -131,8 +136,12 @@
 #define DMA_END 0xfffff800
 #define CLIC_DMA_IP (0x20801000 + 32 * 4)
 
-static void test_uart_dma(void)
+static void test_uart_dma(const void *opaque)
 {
+    const unsigned index = GPOINTER_TO_UINT(opaque);
+    const uint32_t uart = UART0_BASE + index * UART_STRIDE;
+    const uint32_t uart_ip = CLIC_UART0_IP + index * 4;
+    const uint32_t port = UART0_DMA + index;
     const uint32_t desc = PSRAM_BASE + 0x100;
     const uint32_t source = PSRAM_BASE + 0x200;
     const uint32_t destination = PSRAM_BASE + 0x300;
@@ -141,12 +150,14 @@ static void test_uart_dma(void)
 
     qtest_writel(qts, CMU_DMA, 0x3000);
     qtest_writel(qts, DMA_INT_ENABLE, BIT(2));
-    qtest_writel(qts, UART0_FIFO, 1);
-    qtest_writel(qts, UART0_MCR, BIT(4));
+    qtest_writel(qts, uart + UART_FIFO, 1);
+    qtest_writel(qts, uart + UART_MCR, BIT(4));
+    qtest_writel(qts, uart + UART_IER, BIT(0));
+    g_assert_cmphex(qtest_readb(qts, uart_ip), ==, 0);
     qtest_writel(qts, source, payload);
-    qtest_writel(qts, desc, BIT(24) | (16 << 16));
+    qtest_writel(qts, desc, BIT(24) | (port << 16));
     qtest_writel(qts, desc + 4, source);
-    qtest_writel(qts, desc + 8, UART0_BASE);
+    qtest_writel(qts, desc + 8, uart);
     qtest_writel(qts, desc + 12, 4);
     qtest_writel(qts, desc + 16, 0);
     qtest_writel(qts, desc + 20, DMA_END);
@@ -155,27 +166,69 @@ static void test_uart_dma(void)
     qtest_writel(qts, DMA_ENABLE, 1);
     qtest_clock_step(qts, 1000);
     g_assert_cmpuint(qtest_readl(qts, DMA_LEFT), ==, 4);
-    qtest_writel(qts, UART0_HSK, 0xe5);
+    qtest_writel(qts, uart + UART_HSK, 0xe5);
     qtest_clock_step(qts, 1000);
-    g_assert_cmpuint(qtest_readl(qts, UART0_RFL), ==, 4);
+    g_assert_cmpuint(qtest_readl(qts, uart + UART_RFL), ==, 4);
+    g_assert_cmphex(qtest_readb(qts, uart_ip), ==, 1);
     g_assert_cmphex(qtest_readl(qts, DMA_INT_STATUS), ==, 7);
     g_assert_cmphex(qtest_readb(qts, CLIC_DMA_IP), ==, 1);
     qtest_writel(qts, DMA_INT_STATUS, 7);
     g_assert_cmphex(qtest_readb(qts, CLIC_DMA_IP), ==, 0);
 
-    qtest_writel(qts, desc, BIT(16) | BIT(8) | 16);
-    qtest_writel(qts, desc + 4, UART0_BASE);
+    qtest_writel(qts, desc, BIT(16) | BIT(8) | port);
+    qtest_writel(qts, desc + 4, uart);
     qtest_writel(qts, desc + 8, destination);
     qtest_writel(qts, DMA_MODE, BIT(2));
     qtest_writel(qts, DMA_TASK, desc);
     qtest_writel(qts, DMA_ENABLE, 1);
     qtest_clock_step(qts, 1000);
     g_assert_cmphex(qtest_readl(qts, destination), ==, payload);
-    g_assert_cmpuint(qtest_readl(qts, UART0_RFL), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, uart + UART_RFL), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, uart_ip), ==, 0);
     g_assert_cmphex(qtest_readl(qts, DMA_INT_STATUS), ==, 7);
     g_assert_cmphex(qtest_readb(qts, CLIC_DMA_IP), ==, 1);
     qtest_quit(qts);
 }
+
+#ifndef _WIN32
+static void test_uart1_backend(void)
+{
+    const uint32_t uart = UART0_BASE + UART_STRIDE;
+    const uint32_t uart_ip = CLIC_UART0_IP + 4;
+    const uint8_t input = 0xa5;
+    uint8_t output;
+    int sockets[2];
+    GPollFD ready;
+    QTestState *qts;
+    uint8_t pending = 0;
+
+    g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), ==, 0);
+    qts = qtest_initf("-M artinchip-d133cbv-nor -serial none "
+                      "-chardev socket,id=uart1,fd=%d -serial chardev:uart1",
+                      sockets[1]);
+    close(sockets[1]);
+    ready = (GPollFD) { .fd = sockets[0], .events = G_IO_IN };
+
+    qtest_writel(qts, uart, 0x5a);
+    g_assert_cmpint(g_poll(&ready, 1, 1000), ==, 1);
+    g_assert_cmpint(recv(sockets[0], &output, sizeof(output), 0), ==, 1);
+    g_assert_cmphex(output, ==, 0x5a);
+
+    qtest_writel(qts, uart + UART_IER, BIT(0));
+    g_assert_cmpint(send(sockets[0], &input, sizeof(input), 0), ==, 1);
+    for (unsigned attempt = 0; attempt < 1000; attempt++) {
+        pending = qtest_readb(qts, uart_ip);
+        if (pending) {
+            break;
+        }
+    }
+    g_assert_cmphex(pending, ==, 1);
+    g_assert_cmphex(qtest_readl(qts, uart), ==, input);
+    g_assert_cmphex(qtest_readb(qts, uart_ip), ==, 0);
+    qtest_quit(qts);
+    close(sockets[0]);
+}
+#endif
 
 static void test_gtc_gate(void)
 {
@@ -888,7 +941,14 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/gtc-gate", test_gtc_gate);
     qtest_add_func("/artinchip-demo88/syscfg-and-sram", test_syscfg_and_sram);
     qtest_add_func("/artinchip-demo88/nand-route", test_nand_route);
-    qtest_add_func("/artinchip-demo88/uart-dma", test_uart_dma);
+    for (unsigned index = 0; index < UART_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("/artinchip-demo88/uart%u-dma",
+                                                index);
+        qtest_add_data_func(name, GUINT_TO_POINTER(index), test_uart_dma);
+    }
+#ifndef _WIN32
+    qtest_add_func("/artinchip-demo88/uart1-backend", test_uart1_backend);
+#endif
     qtest_add_func("/artinchip-demo88/usb-host", test_usb_host);
     qtest_add_func("/artinchip-demo88/usb-ehci-pending-irq",
                    test_usb_ehci_pending_irq);

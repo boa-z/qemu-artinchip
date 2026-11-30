@@ -5,7 +5,7 @@ The experimental ``artinchip-demo88-nand`` and ``artinchip-d133cbv-nor``
 machines run on the RV32 system target. Both supply 8 MiB of PSRAM at
 ``0x40000000`` to the same D13x SoC.
 The SoC contains one ``thead-e907fd`` hart, the SRAM and reset ROM
-windows, the machine-mode CLIC, the 4 MHz core timer, and UART0.
+windows, the machine-mode CLIC, the 4 MHz core timer, and eight UARTs.
 
 The NOR machine corresponds to the `D133CBV-QFN88-V1-0
 <https://aicdoc.artinchip.com/topics/product/d133cbv-v1-0.html>`_ and uses
@@ -377,10 +377,15 @@ Support status
      - One MiB of SRAM at ``0x30040000`` and 8 MiB of PSRAM at
        ``0x40000000``, based on the SDK linker map. The reset ROM
        window accepts a raw image via ``-bios``. PSRAM is ready at reset.
-   * - UART0
-     - ArtInChip DW8250 at ``0x18710000``. Output is exercised by the
-       functional test. QTest verifies DMA port 16 in both directions
-       using UART loopback, request selection and DMA completion via CLIC.
+   * - UART0–7
+     - ArtInChip DW8250 instances from ``0x18710000`` at 4 KiB intervals,
+       with CLIC sources 76–83 and DMA ports 16–23. The stock firmware uses
+       UART0 as its console. QTest checks DMA loopback in both directions
+       and receiver interrupts on every UART, plus byte transfers through
+       UART1's host backend. Serial backends follow the UART index. For
+       example, ``-serial stdio -serial pty`` connects the console and
+       UART1. The RS-485 transceiver's electrical behavior is outside the
+       UART model.
    * - CMU, SYSCFG, SID, GPIO and GTC
      - Shared models with a SYSCFG v1.1 register table for Demo88.
        GTC gating, reset and counting are tested. CMU PLL registers,

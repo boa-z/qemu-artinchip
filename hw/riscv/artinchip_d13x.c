@@ -37,6 +37,7 @@
 #include "hw/watchdog/artinchip_wdt.h"
 #include "net/net.h"
 #include "system/address-spaces.h"
+#include "system/system.h"
 
 #define D13X_BROM_BASE 0x30000000
 #define D13X_BROM_SIZE (256 * KiB)
@@ -48,6 +49,8 @@
 #define D13X_CORET_MTIME 0x7ff8
 #define D13X_CORET_FREQ 4000000
 #define D13X_UART0_BASE 0x18710000
+#define D13X_UART_STRIDE 0x1000
+#define D13X_UART_COUNT 8
 #define D13X_UART0_IRQ 76
 #define D13X_UART0_DMA 16
 #define D13X_UART_CLK 24000000
@@ -120,7 +123,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
 {
     ArtInChipD13xState *soc = ARTINCHIP_D13X_SOC(dev);
     MemoryRegion *sysmem = get_system_memory();
-    DeviceState *clic, *coret, *uart;
+    DeviceState *clic, *coret;
     DeviceState *cmu, *gtc, *gpio, *sid;
     DeviceState *dma, *qspi, *usb, *udc, *usb_role;
     DeviceState *gmac;
@@ -525,22 +528,30 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
         soc->i2c[index] = I2C_BUS(qdev_get_child_bus(i2c, name));
     }
 
-    uart = qdev_new(TYPE_ARTINCHIP_UART);
-    object_property_add_child(OBJECT(soc), "uart0", OBJECT(uart));
-    qdev_prop_set_chr(uart, "chardev", soc->uart0);
-    qdev_prop_set_uint32(uart, "baudbase", D13X_UART_CLK / 16);
-    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(uart), errp)) {
-        return;
+    for (unsigned index = 0; index < D13X_UART_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("uart%u", index);
+        hwaddr address = D13X_UART0_BASE + index * D13X_UART_STRIDE;
+        unsigned port = D13X_UART0_DMA + index;
+        DeviceState *uart = qdev_new(TYPE_ARTINCHIP_UART);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(uart);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(uart));
+        qdev_prop_set_chr(uart, "chardev", serial_hd(index));
+        qdev_prop_set_uint32(uart, "baudbase", D13X_UART_CLK / 16);
+        if (!sysbus_realize_and_unref(busdev, errp)) {
+            return;
+        }
+        sysbus_mmio_map(busdev, 0, address);
+        sysbus_connect_irq(busdev, 0,
+                           qdev_get_gpio_in(clic, D13X_UART0_IRQ + index));
+        artinchip_dma_set_port(dma, port, address, address);
+        qdev_connect_gpio_out_named(uart, "rx-request", 0,
+                                    qdev_get_gpio_in_named(dma, "rx-request",
+                                                           port));
+        qdev_connect_gpio_out_named(uart, "tx-request", 0,
+                                    qdev_get_gpio_in_named(dma, "tx-request",
+                                                           port));
     }
-    sysbus_mmio_map(SYS_BUS_DEVICE(uart), 0, D13X_UART0_BASE);
-    sysbus_connect_irq(SYS_BUS_DEVICE(uart), 0,
-                       qdev_get_gpio_in(clic, D13X_UART0_IRQ));
-    artinchip_dma_set_port(dma, D13X_UART0_DMA, D13X_UART0_BASE,
-                          D13X_UART0_BASE);
-    qdev_connect_gpio_out_named(uart, "rx-request", 0,
-        qdev_get_gpio_in_named(dma, "rx-request", D13X_UART0_DMA));
-    qdev_connect_gpio_out_named(uart, "tx-request", 0,
-        qdev_get_gpio_in_named(dma, "tx-request", D13X_UART0_DMA));
 }
 
 static void artinchip_d13x_class_init(ObjectClass *klass, const void *data)
