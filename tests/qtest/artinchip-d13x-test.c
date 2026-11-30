@@ -174,6 +174,16 @@
 #define DMA_MODE (DMA_BASE + 0x128)
 #define DMA_END 0xfffff800
 #define CLIC_DMA_IP (0x20801000 + 32 * 4)
+#define CMU_PSADC 0x18020818
+#define PSADC_BASE 0x18210000
+#define PSADC_MCR (PSADC_BASE + 0x000)
+#define PSADC_TCR (PSADC_BASE + 0x004)
+#define PSADC_NODE1 (PSADC_BASE + 0x008)
+#define PSADC_MSR (PSADC_BASE + 0x010)
+#define PSADC_FCR1 (PSADC_BASE + 0x020)
+#define PSADC_FDR1 (PSADC_BASE + 0x040)
+#define PSADC_FDR2 (PSADC_BASE + 0x080)
+#define CLIC_PSADC_IP (0x20801000 + 28 * 4)
 
 static void test_uart_dma(const void *opaque)
 {
@@ -226,6 +236,72 @@ static void test_uart_dma(const void *opaque)
     g_assert_cmphex(qtest_readb(qts, uart_ip), ==, 0);
     g_assert_cmphex(qtest_readl(qts, DMA_INT_STATUS), ==, 7);
     g_assert_cmphex(qtest_readb(qts, CLIC_DMA_IP), ==, 1);
+    qtest_quit(qts);
+}
+
+static void test_psadc_channel_dma(void)
+{
+    const uint32_t descriptor = PSRAM_BASE + 0x100;
+    const uint32_t destination = PSRAM_BASE + 0x200;
+    const uint32_t nodes[] = { 0x96, 0x39 };
+    const uint32_t expected[][2] = { { 0x6001, 0x9fff }, { 0x9456, 0x3537 } };
+    const uint32_t fifo_data[] = { PSADC_FDR1, PSADC_FDR2 };
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor "
+                                "-global artinchip-psadc-v10.sample-code=1335");
+
+    qtest_qmp_assert_success(qts, "{'execute':'qom-set','arguments':{"
+        "'path':'/machine/soc/psadc','property':'channel6-sample-code',"
+        "'value':1}}");
+    qtest_qmp_assert_success(qts, "{'execute':'qom-set','arguments':{"
+        "'path':'/machine/soc/psadc','property':'channel9-sample-code',"
+        "'value':4095}}");
+    qobject_unref(qtest_qmp_assert_failure_ref(qts,
+        "{'execute':'qom-set','arguments':{"
+        "'path':'/machine/soc/psadc','property':'channel9-sample-code',"
+        "'value':4096}}"));
+    qtest_writel(qts, CMU_DMA, 0x3000);
+    qtest_writel(qts, CMU_PSADC, 0x3100);
+    qtest_writel(qts, DMA_INT_ENABLE, BIT(2));
+
+    for (unsigned queue = 0; queue < ARRAY_SIZE(nodes); queue++) {
+        uint32_t fifo_control = PSADC_FCR1 + 4 * queue;
+        uint32_t interrupt = BIT(4 * queue);
+
+        if (queue) {
+            qtest_qmp_assert_success(qts, "{'execute':'qom-set','arguments':{"
+                "'path':'/machine/soc/psadc','property':'channel9-sample-code',"
+                "'value':1110}}");
+        }
+        qtest_writel(qts, PSADC_NODE1 + 4 * queue, nodes[queue]);
+        qtest_writel(qts, PSADC_TCR, 1U << (4 * queue));
+        qtest_writel(qts, fifo_control, 0x104);
+        qtest_writel(qts, descriptor, 0x04010500 | (4 + queue));
+        qtest_writel(qts, descriptor + 4, fifo_data[queue]);
+        qtest_writel(qts, descriptor + 8, destination);
+        qtest_writel(qts, descriptor + 12, 8);
+        qtest_writel(qts, descriptor + 16, 0);
+        qtest_writel(qts, descriptor + 20, DMA_END);
+        qtest_writel(qts, DMA_MODE, BIT(2));
+        qtest_writel(qts, DMA_TASK, descriptor);
+        qtest_writel(qts, DMA_ENABLE, 1);
+        qtest_clock_step(qts, 2000);
+        g_assert_cmpuint(qtest_readl(qts, DMA_LEFT), ==, 8);
+        qtest_writel(qts, PSADC_MCR, 0x2f01 | BIT(18 + 8 * queue) |
+                     BIT(22 + 8 * queue));
+        qtest_clock_step(qts, 12000);
+        g_assert_cmphex(qtest_readl(qts, destination), ==, expected[queue][0]);
+        g_assert_cmphex(qtest_readl(qts, destination + 4), ==,
+                        expected[queue][1]);
+        g_assert_cmpuint(qtest_readl(qts, DMA_LEFT), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, fifo_control), ==, 0x104);
+        g_assert_cmphex(qtest_readb(qts, CLIC_PSADC_IP), ==, 1);
+        g_assert_cmphex(qtest_readb(qts, CLIC_DMA_IP), ==, 1);
+        qtest_writel(qts, PSADC_MSR, interrupt);
+        qtest_writel(qts, DMA_INT_STATUS, 7);
+        g_assert_cmphex(qtest_readb(qts, CLIC_PSADC_IP), ==, 0);
+        g_assert_cmphex(qtest_readb(qts, CLIC_DMA_IP), ==, 0);
+        qtest_writel(qts, DMA_ENABLE, 0);
+    }
     qtest_quit(qts);
 }
 
@@ -1304,6 +1380,8 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/nand-idma", test_nand_idma);
     qtest_add_func("/artinchip-demo88/nand-bit-mode", test_nand_bit_mode);
     qtest_add_func("/artinchip-demo88/udc-pio", test_udc_pio);
+    qtest_add_func("/artinchip-demo88/psadc-channel-dma",
+                   test_psadc_channel_dma);
     for (unsigned index = 0; index < UART_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("/artinchip-demo88/uart%u-dma",
                                                 index);

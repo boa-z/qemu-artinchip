@@ -2,6 +2,8 @@
 
 #include "qemu/osdep.h"
 #include "qapi/error.h"
+#include "qapi/qapi-builtin-type-infos.h"
+#include "qapi/visitor.h"
 #include "qemu/bitops.h"
 #include "qemu/log.h"
 #include "qemu/timer.h"
@@ -47,7 +49,9 @@
 #define PSADC_FIFO_DEPTH       20
 #define PSADC_QUEUES           2
 #define PSADC_NODES            8
+#define PSADC_CHANNELS         16
 #define PSADC_SAMPLE_MASK      0xfff
+#define PSADC_SAMPLE_DEFAULT   UINT16_MAX
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipPSADCState, ARTINCHIP_PSADC)
 
@@ -77,6 +81,7 @@ struct ArtInChipPSADCState {
     uint8_t active;
     uint8_t remaining;
     uint16_t sample_code;
+    uint16_t channel_code[PSADC_CHANNELS];
 };
 
 static unsigned psadc_depth(unsigned queue)
@@ -138,12 +143,14 @@ static void psadc_sample(void *opaque)
     unsigned nodes = !queue && (s->control & PSADC_COMBINE) ? 16 : 8;
     unsigned channel = extract32(s->nodes[queue | (node / PSADC_NODES)],
                                   4 * (node % PSADC_NODES), 4);
+    uint16_t code = s->channel_code[channel];
 
     if (fifo->count == depth) {
         fifo->control |= PSADC_FIFO_OVERFLOW;
     } else {
         fifo->samples[(fifo->head + fifo->count) % depth] =
-            (channel << 12) | s->sample_code;
+            (channel << 12) |
+            (code == PSADC_SAMPLE_DEFAULT ? s->sample_code : code);
         fifo->count++;
     }
     s->position[queue] = (node + 1) % nodes;
@@ -386,10 +393,46 @@ static void psadc_reset_in(void *opaque, int line, int level)
     }
 }
 
+static void psadc_channel_get(Object *obj, Visitor *v, const char *name,
+                              void *opaque, Error **errp)
+{
+    ArtInChipPSADCState *s = ARTINCHIP_PSADC(obj);
+    uint16_t code = *(uint16_t *)opaque;
+
+    if (code == PSADC_SAMPLE_DEFAULT) {
+        code = s->sample_code;
+    }
+    visit_type_uint16(v, name, &code, errp);
+}
+
+static void psadc_channel_set(Object *obj, Visitor *v, const char *name,
+                              void *opaque, Error **errp)
+{
+    uint16_t code;
+
+    if (!visit_type_uint16(v, name, &code, errp)) {
+        return;
+    }
+    if (code > PSADC_SAMPLE_MASK) {
+        error_setg(errp, "%s must be a 12-bit value", name);
+        return;
+    }
+    *(uint16_t *)opaque = code;
+}
+
 static void psadc_init(Object *obj)
 {
     ArtInChipPSADCState *s = ARTINCHIP_PSADC(obj);
 
+    for (unsigned channel = 0; channel < PSADC_CHANNELS; channel++) {
+        g_autofree char *name = g_strdup_printf("channel%u-sample-code",
+                                               channel);
+
+        s->channel_code[channel] = PSADC_SAMPLE_DEFAULT;
+        object_property_add(obj, name, "uint16", &uint16_type_info,
+                            psadc_channel_get, psadc_channel_set, NULL,
+                            &s->channel_code[channel]);
+    }
     s->bus_clock = qdev_init_clock_in(DEVICE(s), "bus-clock", psadc_bus_update,
                                       s, ClockUpdate);
     s->adc_clock = qdev_init_clock_in(DEVICE(s), "adc-clock",
@@ -430,9 +473,38 @@ static int psadc_post_load(void *opaque, int version_id)
             return -EINVAL;
         }
     }
+    for (unsigned channel = 0; channel < PSADC_CHANNELS; channel++) {
+        if (s->channel_code[channel] > PSADC_SAMPLE_MASK &&
+            s->channel_code[channel] != PSADC_SAMPLE_DEFAULT) {
+            return -EINVAL;
+        }
+    }
     psadc_update_lines(s);
     return 0;
 }
+
+static bool psadc_channel_codes_needed(void *opaque)
+{
+    const ArtInChipPSADCState *s = opaque;
+
+    for (unsigned channel = 0; channel < PSADC_CHANNELS; channel++) {
+        if (s->channel_code[channel] != PSADC_SAMPLE_DEFAULT) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const VMStateDescription vmstate_psadc_channel_codes = {
+    .name = TYPE_ARTINCHIP_PSADC "/channel-codes",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = psadc_channel_codes_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT16_ARRAY(channel_code, ArtInChipPSADCState, PSADC_CHANNELS),
+        VMSTATE_END_OF_LIST()
+    },
+};
 
 static const VMStateDescription vmstate_psadc_fifo = {
     .name = "artinchip-psadc/fifo",
@@ -469,6 +541,10 @@ static const VMStateDescription vmstate_psadc = {
         VMSTATE_CLOCK(adc_clock, ArtInChipPSADCState),
         VMSTATE_TIMER(timer, ArtInChipPSADCState),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_psadc_channel_codes,
+        NULL,
     },
 };
 
