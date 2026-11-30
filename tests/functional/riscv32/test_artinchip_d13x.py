@@ -145,6 +145,39 @@ class ArtInChipD13x(QemuSystemTest):
                          '-device', 'w25q128,bus=qspi0,drive=nor', *args)
         self.vm.launch()
 
+    def test_nor_xip_execution(self):
+        gcc = shutil.which('riscv64-unknown-elf-gcc')
+        objcopy = shutil.which('riscv64-unknown-elf-objcopy')
+        if not gcc or not objcopy:
+            self.skipTest('RISC-V bare-metal toolchain is unavailable')
+
+        source = self.data_file('riscv32', 'artinchip_d13x_xip.S')
+        firmware = self.scratch_file('xip.elf')
+        binary = self.scratch_file('xip.bin')
+        subprocess.run([gcc, '-march=rv32imafdc', '-mabi=ilp32d', '-nostdlib',
+                        '-Wl,-n,-Ttext=0x30000000,--build-id=none',
+                        '-o', firmware, source], check=True)
+        subprocess.run([objcopy, '-O', 'binary', firmware, binary], check=True)
+
+        entry_offset = 0x1000
+        fixture = Path(binary).read_bytes()
+        boot = Path(self.scratch_file('xip-rom.bin'))
+        boot.write_bytes(fixture[:entry_offset])
+        backend = self.scratch_file('xip-nor.raw')
+        with open(backend, 'wb') as flash:
+            flash.seek(entry_offset)
+            flash.write(fixture[entry_offset:])
+            flash.truncate(16 * 1024 * 1024)
+
+        self.set_machine('artinchip-d133cbv-nor')
+        self.require_accelerator('tcg')
+        self.vm.set_console()
+        self.vm.add_args('-accel', 'tcg', '-bios', str(boot),
+                         '-drive', f'if=none,id=nor,format=raw,file={backend}',
+                         '-device', 'w25q128,bus=qspi0,drive=nor')
+        self.vm.launch()
+        wait_for_console_pattern(self, 'XIP')
+
     def test_nor_boot_reset(self):
         self._launch_nor(self._spl_image(self._spl_payload(0x44)))
         wait_for_console_pattern(self, 'Demo88 CLIC PASS',

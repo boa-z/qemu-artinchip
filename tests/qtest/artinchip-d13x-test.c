@@ -45,6 +45,11 @@
 #define QSPI_BMCLK 0x10400044
 #define QSPI_BMTXD 0x10400048
 #define QSPI_BMRXD 0x1040004c
+#define QSPI_BTR 0x10400050
+#define QSPI_RCM 0x10400054
+#define QSPI_WRAP_LEN 0x10400060
+#define QSPI_XIP_ENABLED BIT(2)
+#define FLASH_XIP_BASE 0x60000000
 #define QSPI_BMTC_CS_LOW BIT(5)
 #define QSPI_BMTC_CS_SW BIT(6)
 #define QSPI_BMTC_CS_LEVEL BIT(7)
@@ -473,6 +478,71 @@ static void qspi_idma_complete(QTestState *qts, uint32_t expected)
     g_assert_cmphex(qtest_readb(qts, CLIC_QSPI0_IP), ==, 1);
     qtest_writel(qts, QSPI_ISTS, expected);
     g_assert_cmphex(qtest_readb(qts, CLIC_QSPI0_IP), ==, 0);
+}
+
+static void test_nor_xip(void)
+{
+    const uint32_t offset = 0x2000;
+    const uint32_t high_offset = 0x1002000;
+    const uint8_t low_data[] = { 0xc3, 0x92, 0x7e, 0x18, 0x49 };
+    const uint8_t high_data[] = { 0x9d, 0xa7, 0x82, 0x60, 0xcd };
+    uint8_t result[sizeof(low_data)];
+    g_autofree char *path = NULL;
+    int fd = g_file_open_tmp("qemu-d133cbv-xip-XXXXXX", &path, NULL);
+    QTestState *qts;
+
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(ftruncate(fd, 32 * MiB), ==, 0);
+    g_assert_cmpint(pwrite(fd, low_data, sizeof(low_data), offset), ==,
+                    sizeof(low_data));
+    g_assert_cmpint(pwrite(fd, high_data, sizeof(high_data), high_offset), ==,
+                    sizeof(high_data));
+    close(fd);
+
+    qts = qtest_initf("-M artinchip-d133cbv-nor "
+                      "-drive if=none,format=raw,id=nor,file=%s "
+                      "-device w25q256,bus=qspi0,drive=nor", path);
+    qtest_writel(qts, CMU_QSPI0, 0x3100);
+    g_assert_cmphex(qtest_readl(qts, QSPI_BTR), ==, 0x77304010);
+    g_assert_cmphex(qtest_readl(qts, QSPI_RCM), ==, 0xeb20a000);
+    g_assert_cmphex(qtest_readl(qts, QSPI_WRAP_LEN), ==, 0x03020100);
+    qtest_writel(qts, QSPI_TCFG, BIT(2));
+    qtest_writel(qts, QSPI_CFG, 0x83);
+    g_assert_cmphex(qtest_readl(qts, FLASH_XIP_BASE + offset), ==, 0);
+
+    qtest_writel(qts, QSPI_CFG, 0x83 | QSPI_XIP_ENABLED);
+    qtest_writel(qts, QSPI_RCM, 0x03000000);
+    g_assert_cmphex(qtest_readl(qts, FLASH_XIP_BASE + offset), ==, 0x187e92c3);
+    g_assert_cmphex(qtest_readb(qts, FLASH_XIP_BASE + offset + 4), ==, 0x49);
+    g_assert_cmphex(qtest_readw(qts, FLASH_XIP_BASE + offset + 1), ==, 0x7e92);
+    qtest_writel(qts, FLASH_XIP_BASE + offset, 0);
+    g_assert_cmphex(qtest_readl(qts, FLASH_XIP_BASE + offset), ==, 0x187e92c3);
+
+    qtest_writel(qts, QSPI_RCM, 0xeb22a000);
+    qtest_memread(qts, FLASH_XIP_BASE + offset, result, sizeof(result));
+    g_assert_cmpmem(result, sizeof(result), low_data, sizeof(low_data));
+    qtest_writel(qts, QSPI_RCM, 0x13040000);
+    qtest_memread(qts, FLASH_XIP_BASE + high_offset, result, sizeof(result));
+    g_assert_cmpmem(result, sizeof(result), high_data, sizeof(high_data));
+
+    qtest_writel(qts, QSPI_CFG, 0x83);
+    qspi_pio_command(qts, 0x06, 1);
+    qtest_writel(qts, QSPI_TBC, 5);
+    qtest_writel(qts, QSPI_TWC, 5);
+    qtest_writel(qts, QSPI_TCFG, 0x80000104);
+    qtest_writel(qts, QSPI_TXD, 0x00200002);
+    qtest_writeb(qts, QSPI_TXD, 0x81);
+    qtest_writel(qts, QSPI_RCM, 0x03000000);
+    qtest_writel(qts, QSPI_CFG, 0x83 | QSPI_XIP_ENABLED);
+    g_assert_cmphex(qtest_readl(qts, FLASH_XIP_BASE + offset), ==, 0x187e9281);
+
+    qtest_writel(qts, CMU_QSPI0, 0);
+    g_assert_cmphex(qtest_readl(qts, FLASH_XIP_BASE + offset), ==, 0);
+    qtest_writel(qts, CMU_QSPI0, 0x3100);
+    g_assert_cmphex(qtest_readl(qts, FLASH_XIP_BASE + offset), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, QSPI_RCM), ==, 0xeb20a000);
+    qtest_quit(qts);
+    unlink(path);
 }
 
 static void test_nand_idma(void)
@@ -1531,6 +1601,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/syscfg-and-sram", test_syscfg_and_sram);
     qtest_add_func("/artinchip-demo88/nand-route", test_nand_route);
     qtest_add_func("/artinchip-demo88/nand-idma", test_nand_idma);
+    qtest_add_func("/artinchip-demo88/nor-xip", test_nor_xip);
     qtest_add_func("/artinchip-demo88/nand-bit-mode", test_nand_bit_mode);
     qtest_add_func("/artinchip-demo88/udc-pio", test_udc_pio);
     qtest_add_func("/artinchip-demo88/psadc-channel-dma",

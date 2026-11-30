@@ -33,6 +33,9 @@
 #define QSPI_BMCLK     0x044
 #define QSPI_BMTXD     0x048
 #define QSPI_BMRXD     0x04c
+#define QSPI_BTR       0x050
+#define QSPI_RCM       0x054
+#define QSPI_WRAP_LEN  0x060
 #define QSPI_DCR       0x088
 #define QSPI_IDMA_TXLEN  0x08c
 #define QSPI_IDMA_RXLEN  0x090
@@ -42,6 +45,7 @@
 
 #define CFG_ENABLE     BIT(0)
 #define CFG_MASTER     BIT(1)
+#define CFG_XIP        BIT(2)
 #define CFG_RX_IDMA    BIT(3)
 #define CFG_TX_IDMA    BIT(4)
 #define CFG_PAUSE      BIT(7)
@@ -61,6 +65,11 @@
 #define BMTC_CS_LEVEL  BIT(7)
 #define BMTC_DONE      BIT(25)
 #define BMTC_START     BIT(31)
+#define RCM_ADDR_4BYTE BIT(18)
+#define RCM_MODE_BYTE  BIT(17)
+#define RCM_BYPASS     BIT(16)
+#define RCM_MASK       0xfff7ffff
+#define BTR_MASK       0xfffdffff
 #define FCTL_RX_DMA    BIT(8)
 #define FCTL_TX_DMA    BIT(24)
 #define TMC_DUAL       BIT(28)
@@ -91,6 +100,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipQSPIState, ARTINCHIP_QSPI)
 struct ArtInChipQSPIState {
     SysBusDevice parent_obj;
     MemoryRegion mmio;
+    MemoryRegion xip;
     SSIBus *ssi;
     char *bus_name;
     Clock *clock;
@@ -106,6 +116,7 @@ struct ArtInChipQSPIState {
     bool v34;
     bool internal_dma;
     bool bit_mode;
+    uint64_t xip_size;
     uint32_t cfg;
     uint32_t tcfg;
     uint32_t icr;
@@ -118,6 +129,9 @@ struct ArtInChipQSPIState {
     uint32_t bmtc;
     uint32_t bmtxd;
     uint32_t bmrxd;
+    uint32_t btr;
+    uint32_t rcm;
+    uint32_t wrap_len;
     uint8_t bmclk;
     uint32_t dcr;
     uint32_t remaining;
@@ -176,6 +190,20 @@ static void artinchip_qspi_update_requests(ArtInChipQSPIState *s)
                  tx < MIN(extract32(s->fctl, 16, 8), FIFO_DEPTH));
 }
 
+static void artinchip_qspi_drive_cs(ArtInChipQSPIState *s, unsigned cs,
+                                   bool active_low, bool active)
+{
+    for (unsigned index = 0; index < NUM_CS; index++) {
+        DeviceState *dev = ssi_get_cs(s->ssi, index);
+
+        if (dev && object_property_find(OBJECT(dev), SSI_GPIO_CS "[0]")) {
+            bool level = (active && index == cs) ^ active_low;
+
+            qemu_set_irq(qdev_get_gpio_in_named(dev, SSI_GPIO_CS, 0), level);
+        }
+    }
+}
+
 static void artinchip_qspi_update_cs(ArtInChipQSPIState *s)
 {
     unsigned cs = extract32(s->tcfg, 4, 2);
@@ -198,17 +226,68 @@ static void artinchip_qspi_update_cs(ArtInChipQSPIState *s)
         s->ists |= IRQ_CS_IDLE;
     }
     s->cs_active = active;
-
-    for (unsigned index = 0; index < NUM_CS; index++) {
-        DeviceState *dev = ssi_get_cs(s->ssi, index);
-
-        if (dev && object_property_find(OBJECT(dev), SSI_GPIO_CS "[0]")) {
-            bool level = (active && index == cs) ^ active_low;
-
-            qemu_set_irq(qdev_get_gpio_in_named(dev, SSI_GPIO_CS, 0), level);
-        }
-    }
+    artinchip_qspi_drive_cs(s, cs, active_low, active);
 }
+
+static MemTxResult artinchip_qspi_xip_read(void *opaque, hwaddr offset,
+                                          uint64_t *value, unsigned size,
+                                          MemTxAttrs attrs)
+{
+    ArtInChipQSPIState *s = opaque;
+    const uint32_t mode = CFG_ENABLE | CFG_MASTER | CFG_XIP;
+    unsigned addr_bytes = s->rcm & RCM_ADDR_4BYTE ? 4 : 3;
+    unsigned dummy_bytes = extract32(s->rcm, 20, 4);
+    unsigned cs = extract32(s->tcfg, 4, 2);
+    bool active_low = s->tcfg & TCFG_CS_LOW;
+
+    *value = 0;
+    if (!s->bus_enabled || !clock_is_enabled(s->clock) ||
+        (s->cfg & mode) != mode || s->cs_active || s->remaining ||
+        artinchip_qspi_in_bit_mode(s) || (s->tcfg & TCFG_CS_SW) ||
+        (s->rcm & RCM_BYPASS) || !ssi_get_cs(s->ssi, cs)) {
+        return MEMTX_ERROR;
+    }
+
+    artinchip_qspi_drive_cs(s, cs, active_low, true);
+    ssi_transfer(s->ssi, s->rcm >> 24);
+    for (unsigned byte = addr_bytes; byte > 0; byte--) {
+        ssi_transfer(s->ssi, extract32(offset, (byte - 1) * 8, 8));
+    }
+    if (s->rcm & RCM_MODE_BYTE) {
+        ssi_transfer(s->ssi, extract32(s->rcm, 0, 8));
+    }
+    for (unsigned byte = 0; byte < dummy_bytes; byte++) {
+        ssi_transfer(s->ssi, 0);
+    }
+    for (unsigned byte = 0; byte < size; byte++) {
+        *value |= (uint64_t)(uint8_t)ssi_transfer(s->ssi, 0) << (byte * 8);
+    }
+    artinchip_qspi_drive_cs(s, cs, active_low, false);
+    return MEMTX_OK;
+}
+
+static bool artinchip_qspi_xip_accepts(void *opaque, hwaddr offset,
+                                      unsigned size, bool write,
+                                      MemTxAttrs attrs)
+{
+    return !write;
+}
+
+static const MemoryRegionOps artinchip_qspi_xip_ops = {
+    .read_with_attrs = artinchip_qspi_xip_read,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {
+        .min_access_size = 1,
+        .max_access_size = 4,
+        .unaligned = true,
+        .accepts = artinchip_qspi_xip_accepts,
+    },
+    .impl = {
+        .min_access_size = 1,
+        .max_access_size = 4,
+        .unaligned = true,
+    },
+};
 
 static void artinchip_qspi_bit_transfer(ArtInChipQSPIState *s)
 {
@@ -426,6 +505,12 @@ static uint64_t artinchip_qspi_read(void *opaque, hwaddr offset, unsigned size)
         return s->bmtxd;
     case QSPI_BMRXD:
         return s->bmrxd;
+    case QSPI_BTR:
+        return s->btr;
+    case QSPI_RCM:
+        return s->rcm;
+    case QSPI_WRAP_LEN:
+        return s->wrap_len;
     case QSPI_DCR:
         return s->dcr;
     case QSPI_IDMA_TXLEN ... QSPI_IDMA_BCFG:
@@ -469,6 +554,11 @@ static void artinchip_qspi_reset(Object *obj, ResetType type)
     s->bmclk = 0;
     s->bmtxd = 0;
     s->bmrxd = 0;
+    if (s->xip_size) {
+        s->btr = 0x77304010;
+        s->rcm = 0xeb20a000;
+        s->wrap_len = 0x03020100;
+    }
     s->dcr = 0;
     s->phactl = 0;
     memset(s->idma, 0, sizeof(s->idma));
@@ -505,6 +595,9 @@ static void artinchip_qspi_write(void *opaque, hwaddr offset, uint64_t value,
             artinchip_qspi_reset(OBJECT(s), RESET_TYPE_COLD);
         }
         s->cfg = value & (CFG_ENABLE | CFG_MASTER | CFG_PAUSE);
+        if (s->xip_size) {
+            s->cfg |= value & CFG_XIP;
+        }
         if (idma) {
             s->cfg |= value & (CFG_RX_IDMA | CFG_TX_IDMA);
         }
@@ -588,6 +681,21 @@ static void artinchip_qspi_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case QSPI_BMRXD:
         break;
+    case QSPI_BTR:
+        if (s->xip_size) {
+            s->btr = value & BTR_MASK;
+        }
+        break;
+    case QSPI_RCM:
+        if (s->xip_size) {
+            s->rcm = value & RCM_MASK;
+        }
+        break;
+    case QSPI_WRAP_LEN:
+        if (s->xip_size) {
+            s->wrap_len = value;
+        }
+        break;
     case QSPI_DCR:
         s->dcr = value & 0x1f;
         break;
@@ -637,6 +745,11 @@ static void artinchip_qspi_realize(DeviceState *dev, Error **errp)
     ArtInChipQSPIState *s = ARTINCHIP_QSPI(dev);
 
     s->ssi = ssi_create_bus(dev, s->bus_name);
+    if (s->xip_size) {
+        memory_region_init_io(&s->xip, OBJECT(s), &artinchip_qspi_xip_ops, s,
+                              TYPE_ARTINCHIP_QSPI ".xip", s->xip_size);
+        sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->xip);
+    }
 }
 
 static void artinchip_qspi_init(Object *obj)
@@ -735,6 +848,24 @@ static const VMStateDescription vmstate_artinchip_qspi_bit_mode = {
     },
 };
 
+static bool artinchip_qspi_xip_needed(void *opaque)
+{
+    return ARTINCHIP_QSPI(opaque)->xip_size != 0;
+}
+
+static const VMStateDescription vmstate_artinchip_qspi_xip = {
+    .name = TYPE_ARTINCHIP_QSPI "/xip",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_qspi_xip_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(btr, ArtInChipQSPIState),
+        VMSTATE_UINT32(rcm, ArtInChipQSPIState),
+        VMSTATE_UINT32(wrap_len, ArtInChipQSPIState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_artinchip_qspi = {
     .name = TYPE_ARTINCHIP_QSPI,
     .version_id = 1,
@@ -767,6 +898,7 @@ static const VMStateDescription vmstate_artinchip_qspi = {
         &vmstate_artinchip_qspi_v34,
         &vmstate_artinchip_qspi_idma,
         &vmstate_artinchip_qspi_bit_mode,
+        &vmstate_artinchip_qspi_xip,
         NULL
     },
 };
@@ -776,6 +908,7 @@ static const Property artinchip_qspi_properties[] = {
     DEFINE_PROP_BOOL("v34", ArtInChipQSPIState, v34, false),
     DEFINE_PROP_BOOL("internal-dma", ArtInChipQSPIState, internal_dma, false),
     DEFINE_PROP_BOOL("bit-mode", ArtInChipQSPIState, bit_mode, false),
+    DEFINE_PROP_SIZE("xip-size", ArtInChipQSPIState, xip_size, 0),
 };
 
 static void artinchip_qspi_class_init(ObjectClass *klass, const void *data)

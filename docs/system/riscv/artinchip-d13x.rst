@@ -423,6 +423,16 @@ Support status
        Burst timing, display modes and on-die ECC correction are
        unimplemented. The NAND model reports an ECC failure for unreadable
        pages and exposes backend OOB bytes to the guest.
+   * - QSPI0 NOR memory window
+     - With AXI access enabled, the window at ``0x60000000`` translates
+       reads to SSI transactions on the selected NOR device. It uses
+       the programmed opcode, address width, optional mode byte and
+       dummy-byte count. QTest checks linear reads with standard and
+       Quad I/O opcodes, four-byte addressing, PIO writes visible through
+       the window, and clock and reset gating. A TCG regression runs
+       compressed and uncompressed instructions directly from NOR and
+       checks for their UART output. Wrapped AXI bursts and continuous-read
+       opcode bypass are unimplemented.
    * - NAND boot chain
      - The functional ROM and official SPL cold-boot RT-Thread from the
        SDK FIT. The shell, FAT remap and persistence across QEMU processes

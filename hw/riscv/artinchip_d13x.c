@@ -70,6 +70,8 @@
 #define D13X_QSPI0_BASE 0x10400000
 #define D13X_QSPI0_IRQ 44
 #define D13X_QSPI0_DMA 10
+#define D13X_FLASH_XIP_BASE 0x60000000
+#define D13X_FLASH_XIP_SIZE (512 * MiB)
 #define D13X_SDMC_BASE 0x10440000
 #define D13X_SDMC_STRIDE 0x10000
 #define D13X_SDMC_IRQ 46
@@ -413,6 +415,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     qdev_prop_set_string(qspi, "bus-name", "qspi0");
     qdev_prop_set_bit(qspi, "internal-dma", true);
     qdev_prop_set_bit(qspi, "bit-mode", true);
+    qdev_prop_set_uint64(qspi, "xip-size", D13X_FLASH_XIP_SIZE);
     qdev_connect_clock_in(qspi, "clock",
                           qdev_get_clock_out(cmu, "qspi0-clock"));
     qdev_connect_gpio_out_named(cmu, "qspi-bus-enable", 0,
@@ -423,6 +426,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(qspi), 0, D13X_QSPI0_BASE);
+    sysbus_mmio_map(SYS_BUS_DEVICE(qspi), 1, D13X_FLASH_XIP_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(qspi), 0,
                        qdev_get_gpio_in(clic, D13X_QSPI0_IRQ));
     artinchip_dma_set_port(dma, D13X_QSPI0_DMA,
