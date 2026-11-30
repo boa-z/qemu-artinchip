@@ -32,6 +32,9 @@
 #define PSADC_INT_MODE(q)      BIT(17 + 8 * (q))
 #define PSADC_INT_ENABLE(q)    BIT(18 + 8 * (q))
 #define PSADC_TRIGGER(q)       BIT(22 + 8 * (q))
+#define PSADC_TRIGGER_A        BIT(20)
+#define PSADC_TRIGGER_B        BIT(28)
+#define PSADC_COMBINED_TRIG_B  BIT(23)
 #define PSADC_CONTROL_MASK     0x16b6ff07
 #define PSADC_INT(q)           BIT(4 * (q))
 #define PSADC_READY(q)         BIT(1 + 4 * (q))
@@ -170,6 +173,33 @@ static void psadc_sample(void *opaque)
     psadc_update_lines(s);
 }
 
+static bool psadc_start(ArtInChipPSADCState *s, unsigned queue)
+{
+    bool combined = s->control & PSADC_COMBINE;
+
+    if (s->active || !(s->control & PSADC_ENABLE) || (queue && combined) ||
+        !clock_is_enabled(s->adc_clock)) {
+        return false;
+    }
+    s->active = queue + 1;
+    s->remaining = extract32(s->trigger_count, 4 * queue,
+                              combined ? 4 : 3) + 1;
+    psadc_schedule(s);
+    return true;
+}
+
+static void psadc_hardware_trigger(void *opaque, int index, int level)
+{
+    ArtInChipPSADCState *s = opaque;
+    bool combined = s->control & PSADC_COMBINE;
+    uint32_t enable = index ? (combined ? PSADC_COMBINED_TRIG_B :
+                              PSADC_TRIGGER_B) : PSADC_TRIGGER_A;
+
+    if (level && (s->control & enable) && psadc_start(s, index && !combined)) {
+        psadc_update_lines(s);
+    }
+}
+
 static void psadc_control_write(ArtInChipPSADCState *s, uint32_t value)
 {
     uint32_t old = s->control;
@@ -196,17 +226,9 @@ static void psadc_control_write(ArtInChipPSADCState *s, uint32_t value)
     if (!s->active) {
         timer_del(&s->timer);
     }
-    if (!s->active && (value & PSADC_ENABLE) &&
-        clock_is_enabled(s->adc_clock)) {
-        for (unsigned queue = 0; queue < PSADC_QUEUES; queue++) {
-            bool combined = s->control & PSADC_COMBINE;
-
-            if ((!queue || !combined) && (value & PSADC_TRIGGER(queue))) {
-                s->active = queue + 1;
-                s->remaining = extract32(s->trigger_count, 4 * queue,
-                                          !queue && combined ? 4 : 3) + 1;
-                break;
-            }
+    for (unsigned queue = 0; queue < PSADC_QUEUES; queue++) {
+        if ((value & PSADC_TRIGGER(queue)) && psadc_start(s, queue)) {
+            break;
         }
     }
     if (!s->active || !timer_pending(&s->timer)) {
@@ -439,6 +461,8 @@ static void psadc_init(Object *obj)
                                       psadc_clock_update, s, ClockUpdate);
     timer_init_ns(&s->timer, QEMU_CLOCK_VIRTUAL, psadc_sample, s);
     qdev_init_gpio_in_named(DEVICE(s), psadc_reset_in, "reset", 1);
+    qdev_init_gpio_in_named(DEVICE(s), psadc_hardware_trigger,
+                           "adc-trigger", 2);
     qdev_init_gpio_out_named(DEVICE(s), s->drq, "dma-request", PSADC_QUEUES);
     memory_region_init_io(&s->mmio, obj, &psadc_ops, s, TYPE_ARTINCHIP_PSADC,
                           0x1000);

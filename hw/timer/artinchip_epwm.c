@@ -20,6 +20,11 @@
 #define EPWM_ACTION_A 0x20
 #define EPWM_ACTION_B 0x24
 #define EPWM_PROTECT 0x44
+#define EPWM_ADC_CONTROL 0x58
+#define EPWM_ADC_PRESCALE 0x5c
+#define EPWM_EVENT_FLAGS 0x60
+#define EPWM_EVENT_CLEAR 0x64
+#define EPWM_ADC_FLAGS (BIT(2) | BIT(3))
 #define EPWM_GLOBAL_ENABLE 0x14
 #define EPWM_GLOBAL_CLOCK_V10 0x00
 #define EPWM_GLOBAL_CLOCK 0x20
@@ -45,6 +50,9 @@ typedef struct ArtInChipEPWMChannel {
     uint32_t compare_update;
     uint32_t action[2];
     uint32_t protect;
+    uint16_t adc_control;
+    uint16_t adc_prescale;
+    uint8_t adc_flags;
     uint32_t active_period;
     uint32_t active_compare[2];
     uint32_t active_action[2];
@@ -61,6 +69,7 @@ struct ArtInChipEPWM {
     Clock *bus_clock;
     ArtInChipEPWMChannel channels[EPWM_CHANNELS];
     qemu_irq pwm[EPWM_CHANNELS * 2];
+    qemu_irq adc_trigger[2];
     uint32_t global_enable;
     uint32_t global_clock;
     uint32_t global_reset;
@@ -130,17 +139,40 @@ static void epwm_apply_action(ArtInChipEPWMChannel *channel, unsigned event)
 
 static void epwm_events(ArtInChipEPWMChannel *channel, uint32_t count)
 {
+    unsigned sources = 0;
+
     if (count == 0) {
         epwm_apply_action(channel, 0);
+        sources |= BIT(0) | BIT(6);
     }
     if (count == channel->active_period) {
         epwm_apply_action(channel, 2);
+        sources |= BIT(1) | BIT(6);
     }
     if (count == channel->active_compare[0]) {
         epwm_apply_action(channel, 4);
+        sources |= BIT(2);
     }
     if (count == channel->active_compare[1]) {
         epwm_apply_action(channel, 8);
+        sources |= BIT(4);
+    }
+    for (unsigned output = 0; output < 2; output++) {
+        unsigned shift = 8 + 4 * output;
+        unsigned config = extract32(channel->adc_control, shift, 4);
+        unsigned divisor = extract32(channel->adc_prescale, shift, 2);
+        unsigned events = extract32(channel->adc_prescale, shift + 2, 2);
+
+        if ((config & BIT(3)) && divisor && (sources & BIT(config & 7))) {
+            events++;
+            if (events >= divisor) {
+                events = 0;
+                channel->adc_flags |= BIT(2 + output);
+                qemu_irq_pulse(channel->parent->adc_trigger[output]);
+            }
+            channel->adc_prescale = deposit32(channel->adc_prescale,
+                                              shift + 2, 2, events);
+        }
     }
 }
 
@@ -244,6 +276,12 @@ static uint64_t epwm_read(void *opaque, hwaddr offset, unsigned size)
         return channel->action[(offset % EPWM_STRIDE - EPWM_ACTION_A) / 4];
     case EPWM_PROTECT:
         return channel->protect;
+    case EPWM_ADC_CONTROL:
+        return channel->adc_control;
+    case EPWM_ADC_PRESCALE:
+        return channel->adc_prescale;
+    case EPWM_EVENT_FLAGS:
+        return channel->adc_flags;
     default:
         qemu_log_mask(LOG_UNIMP, "artinchip-epwm: read at 0x%" HWADDR_PRIx
                       "\n", offset);
@@ -327,6 +365,19 @@ static void epwm_write(void *opaque, hwaddr offset, uint64_t value,
         channel->protect = value & 0x000f0000;
         epwm_drive(channel);
         return;
+    case EPWM_ADC_CONTROL:
+        if (s->v10) {
+            channel->adc_control = value & 0xff00;
+        }
+        return;
+    case EPWM_ADC_PRESCALE:
+        if (s->v10) {
+            channel->adc_prescale = value & 0x3300;
+        }
+        return;
+    case EPWM_EVENT_CLEAR:
+        channel->adc_flags &= ~(value & EPWM_ADC_FLAGS);
+        return;
     default:
         qemu_log_mask(LOG_UNIMP, "artinchip-epwm: write at 0x%" HWADDR_PRIx
                       "\n", offset);
@@ -343,6 +394,9 @@ static void epwm_channel_reset(ArtInChipEPWMChannel *channel)
     channel->compare_update = 0;
     memset(channel->action, 0, sizeof(channel->action));
     channel->protect = 0;
+    channel->adc_control = 0;
+    channel->adc_prescale = 0;
+    channel->adc_flags = 0;
     channel->levels = 0;
     channel->start_pending = true;
     epwm_latch(channel);
@@ -458,6 +512,7 @@ static void epwm_init(Object *obj)
     s->bus_clock = qdev_init_clock_in(dev, "bus-clock", NULL, NULL, 0);
     qdev_init_gpio_in_named(dev, epwm_reset_in, "reset", 1);
     qdev_init_gpio_out_named(dev, s->pwm, "pwm", EPWM_CHANNELS * 2);
+    qdev_init_gpio_out_named(dev, s->adc_trigger, "adc-trigger", 2);
     memory_region_init_io(&s->channels_mmio, obj, &epwm_ops, s,
                           "artinchip-epwm", 0xc00);
     memory_region_init_io(&s->global_mmio, obj, &epwm_global_ops, s,
@@ -484,6 +539,26 @@ static void epwm_finalize(Object *obj)
     }
 }
 
+static bool epwm_adc_needed(void *opaque)
+{
+    ArtInChipEPWMChannel *channel = opaque;
+
+    return channel->adc_control || channel->adc_prescale || channel->adc_flags;
+}
+
+static const VMStateDescription vmstate_epwm_adc = {
+    .name = "artinchip-epwm-channel/adc",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = epwm_adc_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT16(adc_control, ArtInChipEPWMChannel),
+        VMSTATE_UINT16(adc_prescale, ArtInChipEPWMChannel),
+        VMSTATE_UINT8(adc_flags, ArtInChipEPWMChannel),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_epwm_channel = {
     .name = "artinchip-epwm-channel",
     .version_id = 1,
@@ -503,6 +578,10 @@ static const VMStateDescription vmstate_epwm_channel = {
         VMSTATE_BOOL(start_pending, ArtInChipEPWMChannel),
         VMSTATE_PTIMER(timer, ArtInChipEPWMChannel),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_epwm_adc,
+        NULL,
     },
 };
 

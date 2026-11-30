@@ -699,7 +699,8 @@ static void artinchip_cmu_init(Object *obj)
     s->psadc_bus_clock = qdev_init_clock_out(DEVICE(s), "psadc-bus-clock");
     s->psadc_clock = qdev_init_clock_out(DEVICE(s), "psadc-clock");
     s->pwmcs_bus_clock = qdev_init_clock_out(DEVICE(s), "pwmcs-bus-clock");
-    s->pwmcs_module_clock = qdev_init_clock_out(DEVICE(s), "pwmcs-module-clock");
+    s->pwmcs_module_clock = qdev_init_clock_out(DEVICE(s),
+                                               "pwmcs-module-clock");
     qdev_init_gpio_out_named(DEVICE(s), &s->pwmcs_reset, "pwmcs-reset", 1);
     s->sid_bus_clock = qdev_init_clock_out(DEVICE(s), "sid-bus-clock");
     s->sid_module_clock = qdev_init_clock_out(DEVICE(s), "sid-module-clock");
