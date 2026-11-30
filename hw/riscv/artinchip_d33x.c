@@ -91,6 +91,8 @@
 #define D33X_GPAI_BASE 0x19251000
 #define D33X_GPAI_IRQ 148
 #define D33X_CODEC_BASE 0x18610000
+#define D33X_CODEC_DMA 111
+#define D33X_CODEC_ADC_DMA 112
 #define D33X_VE_BASE 0x18c00000
 #define D33X_VE_IRQ 138
 #define D33X_ARTVG_BASE 0x18b00000
@@ -507,6 +509,23 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
         sysbus_mmio_map(SYS_BUS_DEVICE(dma), 0, base);
         sysbus_connect_irq(SYS_BUS_DEVICE(dma), 0,
                            qdev_get_gpio_in(plic, irq));
+        if (index == 0) {
+            artinchip_dma_set_port(dma, D33X_CODEC_DMA,
+                                  D33X_CODEC_BASE + ARTINCHIP_CODEC_DMIC_DATA,
+                                  D33X_CODEC_BASE + ARTINCHIP_CODEC_TX_DATA);
+            artinchip_dma_set_port(dma, D33X_CODEC_ADC_DMA,
+                                  D33X_CODEC_BASE + ARTINCHIP_CODEC_ADC_DATA,
+                                  0);
+            qdev_connect_gpio_out_named(codec, "dma-request",
+                ARTINCHIP_CODEC_TX_DRQ,
+                qdev_get_gpio_in_named(dma, "tx-request", D33X_CODEC_DMA));
+            qdev_connect_gpio_out_named(codec, "dma-request",
+                ARTINCHIP_CODEC_DMIC_DRQ,
+                qdev_get_gpio_in_named(dma, "rx-request", D33X_CODEC_DMA));
+            qdev_connect_gpio_out_named(codec, "dma-request",
+                ARTINCHIP_CODEC_ADC_DRQ,
+                qdev_get_gpio_in_named(dma, "rx-request", D33X_CODEC_ADC_DMA));
+        }
     }
 
     for (unsigned index = 0; index < ARRAY_SIZE(rt_pwm_channels); index++) {
