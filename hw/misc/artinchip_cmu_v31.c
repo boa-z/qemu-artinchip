@@ -13,6 +13,7 @@
 
 #define CMU_SIZE 0x1000
 #define CMU_CPU0 0x180
+#define PRCM_CPU_ENTRY 0x184
 #define CMU_CPU1 0x190
 #define CMU_CPU1_ENTRY 0x194
 #define CMU_WDOG 0x20c
@@ -423,7 +424,7 @@ static uint64_t cmu_v31_read(void *opaque, hwaddr offset, unsigned size)
     return val;
 }
 
-static void cmu_v31_cpu1_reset(CPUState *cpu, run_on_cpu_data data)
+static void cmu_v31_cpu_reset(CPUState *cpu, run_on_cpu_data data)
 {
     cpu_reset(cpu);
     if (data.target_ptr != UINT64_MAX) {
@@ -438,6 +439,9 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     ArtInChipCMUV31State *s = opaque;
     uint32_t *auth = &s->regs[CMU_WRITE_CONFIG / 4];
     bool authorized = *auth == (CMU_AUTHORIZED | offset);
+    hwaddr cpu_control = s->rt_domain ? CMU_CPU0 : CMU_CPU1;
+    hwaddr cpu_entry = s->rt_domain ? PRCM_CPU_ENTRY : CMU_CPU1_ENTRY;
+    uint32_t cpu_run_mask = CMU_RESET_N | (s->rt_domain ? CMU_MODULE : 0);
 
     *auth &= ~CMU_AUTHORIZED;
     if (offset == CMU_WRITE_CONFIG) {
@@ -464,13 +468,17 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     if (cmu_v31_pll_status(offset)) {
         value &= 0xf;
     }
-    if (s->cpu1 && offset == CMU_CPU1 &&
-        ((s->regs[CMU_CPU1 / 4] ^ value) & CMU_RESET_N)) {
-        uint64_t entry = value & CMU_RESET_N ? s->regs[CMU_CPU1_ENTRY / 4] :
-                         UINT64_MAX;
+    if (s->cpu1 && offset == cpu_control) {
+        bool running = (value & cpu_run_mask) == cpu_run_mask;
+        bool was_running =
+            (s->regs[offset / 4] & cpu_run_mask) == cpu_run_mask;
 
-        async_run_on_cpu(s->cpu1, cmu_v31_cpu1_reset,
-                         RUN_ON_CPU_TARGET_PTR(entry));
+        if (running != was_running) {
+            uint64_t entry = running ? s->regs[cpu_entry / 4] : UINT64_MAX;
+
+            async_run_on_cpu(s->cpu1, cmu_v31_cpu_reset,
+                             RUN_ON_CPU_TARGET_PTR(entry));
+        }
     }
     switch (offset) {
     case CMU_DMA0:
