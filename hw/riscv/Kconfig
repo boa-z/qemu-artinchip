@@ -155,6 +155,7 @@ config ARTINCHIP_D33X_DEMO132
     select DEVICE_TREE
     select DW8250
     select RISCV_ACLINT
+    select RISCV_CLIC
     select SIFIVE_PLIC
     select SSI_W25N01GV
 

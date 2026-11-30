@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "qemu/osdep.h"
+#include "qemu/units.h"
 #include "qapi/error.h"
 #include "hw/audio/artinchip_codec.h"
 #include "hw/char/dw8250.h"
@@ -17,6 +18,7 @@
 #include "hw/gpio/artinchip_gpio.h"
 #include "hw/i2c/artinchip_i2c.h"
 #include "hw/intc/riscv_aclint.h"
+#include "hw/intc/riscv_clic.h"
 #include "hw/intc/sifive_plic.h"
 #include "hw/misc/artinchip_adcim.h"
 #include "hw/misc/artinchip_gpai.h"
@@ -39,12 +41,18 @@
 #include "hw/watchdog/artinchip_wdt.h"
 #include "system/address-spaces.h"
 #include "system/system.h"
+#include "target/riscv/cpu-qom.h"
 
 #define D33X_PLIC_BASE 0x20000000
 #define D33X_PLIC_SIZE 0x300000
 #define D33X_PLIC_SOURCES 160
 #define D33X_CLINT_BASE 0x24000000
 #define D33X_TIMEBASE_HZ 4000000
+#define D33X_RT_CLIC_BASE 0x20800000
+#define D33X_RT_CLIC_SOURCES 156
+#define D33X_RT_CORET_BASE 0x20004000
+#define D33X_RT_CORET_MTIME 0x7ff8
+#define D33X_RT_HARTID D33X_HARTS
 #define D33X_UART0_BASE 0x18710000
 #define D33X_UART0_IRQ 120
 #define D33X_RT_UART0_BASE 0x08710000
@@ -190,6 +198,45 @@ static void artinchip_d33x_xpwm(ArtInChipD33xState *soc, DeviceState *cmu,
     }
 }
 
+static DeviceState *artinchip_d33x_rt_init(ArtInChipD33xState *soc,
+                                        DeviceState *prcm)
+{
+    DeviceState *hart = DEVICE(&soc->rt_cpu);
+    DeviceState *clic = qdev_new(TYPE_RISCV_CLIC);
+    DeviceState *coret;
+    MemoryRegion *clic_mmio;
+    RISCVCPU *cpu;
+
+    memory_region_init(&soc->rt_memory, OBJECT(soc), "d33x.rt-memory", 4 * GiB);
+    memory_region_init_alias(&soc->rt_shared, OBJECT(soc), "d33x.rt-shared",
+                             get_system_memory(), 0, 4 * GiB);
+    memory_region_add_subregion_overlap(&soc->rt_memory, 0,
+                                        &soc->rt_shared, -1);
+    object_property_set_link(OBJECT(hart), "memory", OBJECT(&soc->rt_memory),
+                             &error_abort);
+    qdev_prop_set_string(hart, "cpu-type", TYPE_RISCV_CPU_THEAD_E907F);
+    qdev_prop_set_uint32(hart, "hartid-base", D33X_RT_HARTID);
+    sysbus_realize(SYS_BUS_DEVICE(hart), &error_fatal);
+    cpu = &soc->rt_cpu.harts[0];
+    CPU(cpu)->start_powered_off = true;
+    object_property_set_link(OBJECT(prcm), "cpu1", OBJECT(cpu), &error_abort);
+
+    object_property_add_child(OBJECT(soc), "rt-clic", OBJECT(clic));
+    qdev_prop_set_uint16(clic, "num-sources", D33X_RT_CLIC_SOURCES);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(clic), &error_fatal);
+    cpu->clic = RISCV_CLIC(clic);
+    clic_mmio = sysbus_mmio_get_region(SYS_BUS_DEVICE(clic), 0);
+    memory_region_add_subregion(&soc->rt_memory, D33X_RT_CLIC_BASE, clic_mmio);
+    sysbus_connect_irq(SYS_BUS_DEVICE(clic), 0,
+                       qdev_get_gpio_in_named(DEVICE(cpu), "clic", 0));
+    coret = riscv_aclint_mtimer_create(&soc->rt_memory, D33X_RT_CORET_BASE,
+                                      32 * KiB, D33X_RT_HARTID, 1, 0,
+                                      D33X_RT_CORET_MTIME, D33X_TIMEBASE_HZ,
+                                      true);
+    qdev_connect_gpio_out(coret, 0, qdev_get_gpio_in(clic, IRQ_M_TIMER));
+    return clic;
+}
+
 static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
 {
     static const unsigned rt_pwm_channels[] = { 0, 2 };
@@ -220,6 +267,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *wri = qdev_new(TYPE_ARTINCHIP_WRI);
     DeviceState *wdt = qdev_new(TYPE_ARTINCHIP_WDT);
     DeviceState *rt_gpio;
+    DeviceState *rt_clic = NULL;
     char plic_contexts[] = "MS,MS";
 
     qdev_prop_set_string(DEVICE(&soc->cpus), "cpu-type", soc->cpu_type);
@@ -227,6 +275,9 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     qdev_prop_set_uint64(DEVICE(&soc->cpus), "resetvec", soc->resetvec);
     sysbus_realize(SYS_BUS_DEVICE(&soc->cpus), &error_fatal);
     CPU(&soc->cpus.harts[1])->start_powered_off = true;
+    if (soc->experimental_rt) {
+        rt_clic = artinchip_d33x_rt_init(soc, prcm);
+    }
 
     memory_region_init_ram(&soc->sram, OBJECT(soc), "d33x.sram",
                            D33X_SRAM_SIZE, &error_fatal);
@@ -244,7 +295,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                              true);
 
     artinchip_d33x_uart(soc, plic, "uart0", 0, D33X_UART0_BASE, D33X_UART0_IRQ);
-    artinchip_d33x_uart(soc, plic, "rt-uart0", 1, D33X_RT_UART0_BASE,
+    artinchip_d33x_uart(soc, rt_clic ?: plic, "rt-uart0", 1, D33X_RT_UART0_BASE,
                        D33X_RT_UART0_IRQ);
 
     artinchip_d33x_gpio(soc, plic, "gpio", D33X_GPIO_BASE, 100, 8);
@@ -541,11 +592,14 @@ static void artinchip_d33x_init(Object *obj)
     ArtInChipD33xState *soc = ARTINCHIP_D33X(obj);
 
     object_initialize_child(obj, "cpus", &soc->cpus, TYPE_RISCV_HART_ARRAY);
+    object_initialize_child(obj, "rt-cpu", &soc->rt_cpu, TYPE_RISCV_HART_ARRAY);
 }
 
 static const Property artinchip_d33x_properties[] = {
     DEFINE_PROP_STRING("cpu-type", ArtInChipD33xState, cpu_type),
     DEFINE_PROP_UINT64("resetvec", ArtInChipD33xState, resetvec, 0),
+    DEFINE_PROP_BOOL("experimental-rt", ArtInChipD33xState, experimental_rt,
+                     false),
 };
 
 static void artinchip_d33x_class_init(ObjectClass *klass, const void *data)

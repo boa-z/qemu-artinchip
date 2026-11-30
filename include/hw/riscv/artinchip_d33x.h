@@ -19,10 +19,14 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD33xState, ARTINCHIP_D33X)
 struct ArtInChipD33xState {
     SysBusDevice parent_obj;
     RISCVHartArrayState cpus;
+    RISCVHartArrayState rt_cpu;
     MemoryRegion sram;
+    MemoryRegion rt_memory;
+    MemoryRegion rt_shared;
     qemu_irq boot_strap;
     uint64_t resetvec;
     char *cpu_type;
+    bool experimental_rt;
 };
 
 #endif

@@ -14,7 +14,7 @@ from qemu_test import (QemuSystemTest, exec_command_and_wait_for_pattern,
 class ArtInChipD33x(QemuSystemTest):
     timeout = 90
 
-    def build_boot_rom(self, hart_test=False):
+    def build_boot_rom(self, hart_test=False, rt_test=False):
         gcc = (os.getenv('QEMU_TEST_RISCV64_GCC') or
                shutil.which('riscv64-unknown-elf-gcc') or
                shutil.which('riscv64-linux-gnu-gcc'))
@@ -26,7 +26,68 @@ class ArtInChipD33x(QemuSystemTest):
         source = Path(self.data_file()).parents[1] / 'roms' / 'artinchip-demo88'
         elf = self.scratch_file('d33x-rom.elf')
         rom = self.scratch_file('d33x-rom.bin')
-        if hart_test:
+        if rt_test:
+            asm = self.scratch_file('rt-start.S')
+            Path(asm).write_text('''
+.section .text.entry, "ax"
+.globl _start
+_start:
+    li t0, 0x08020000
+    la t1, rt_entry
+    sw t1, 0x184(t0)
+    li t2, 0x08020fe8
+    li t3, 0xa1c00180
+    li t1, 0x01000000
+    sw t3, 0(t2)
+    sw t1, 0x180(t0)
+    li t4, 0x104f0000
+    li t5, 0x12345678
+    sw t5, 0x14(t4)
+    li t1, 0x01010000
+    sw t3, 0(t2)
+    sw t1, 0x180(t0)
+wait_reply:
+    lw t1, 0xc(t4)
+    srli t1, t1, 11
+    andi t1, t1, 1
+    beqz t1, wait_reply
+    lw t1, 0x1c(t4)
+    li t5, 0x12345679
+    bne t1, t5, failed
+    li a0, 82
+    j report
+rt_entry:
+    csrr t0, misa
+    srli t0, t0, 30
+    li t1, 1
+    bne t0, t1, failed_rv32
+    li t0, 0x2000bff8
+    lw t1, 0(t0)
+wait_tick:
+    lw t2, 0(t0)
+    beq t1, t2, wait_tick
+    li t4, 0x104f1000
+    lw t1, 0x1c(t4)
+    addi t1, t1, 1
+    sw t1, 0x14(t4)
+    j park
+failed_rv32:
+    li t4, 0x104f1000
+    sw zero, 0x14(t4)
+    j park
+failed:
+    li a0, 70
+report:
+    li t0, 0x18710000
+    sb a0, 0(t0)
+    li a0, 10
+    sb a0, 0(t0)
+park:
+    wfi
+    j park
+''')
+            sources = [asm]
+        elif hart_test:
             asm = self.scratch_file('hart-start.S')
             Path(asm).write_text('''
 .section .text.entry, "ax"
@@ -83,9 +144,11 @@ park:
             sources = [asm]
         else:
             sources = [source / 'start.S', source / 'boot.c']
+        arch = 'rv32i' if rt_test else 'rv64imac'
+        abi = 'ilp32' if rt_test else 'lp64'
         subprocess.run([gcc, '-DARTINCHIP_D33X_ROM',
-                        '-march=rv64imac_zicsr_zifencei',
-                        '-mabi=lp64', '-Os', '-ffreestanding', '-fno-pie',
+                        f'-march={arch}_zicsr_zifencei',
+                        f'-mabi={abi}', '-Os', '-ffreestanding', '-fno-pie',
                         '-fno-stack-protector', '-nostdlib', '-static',
                         '-Wl,--build-id=none', '-T', source / 'demo88.ld',
                         *sources, '-o', elf],
@@ -100,6 +163,15 @@ park:
         self.vm.add_args('-bios', self.build_boot_rom(hart_test=True))
         self.vm.launch()
         wait_for_console_pattern(self, '1', failure_message='F')
+
+    def test_realtime_hart_mailbox(self):
+        self.set_machine('artinchip-d33x-demo132-nand')
+        self.require_accelerator('tcg')
+        self.vm.set_console()
+        self.vm.add_args('-bios', self.build_boot_rom(rt_test=True),
+                         '-smp', '3')
+        self.vm.launch()
+        wait_for_console_pattern(self, 'R', failure_message='F')
 
     def launch_with_nand(self, image, rom, *args):
         self.set_machine('artinchip-d33x-demo132-nand')

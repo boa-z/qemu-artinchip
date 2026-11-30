@@ -72,6 +72,7 @@ static void artinchip_demo132_init(MachineState *machine)
     object_property_add_child(OBJECT(machine), "soc", OBJECT(soc));
     qdev_prop_set_string(soc, "cpu-type", machine->cpu_type);
     qdev_prop_set_uint64(soc, "resetvec", D33X_BROM_BASE);
+    qdev_prop_set_bit(soc, "experimental-rt", machine->smp.cpus > D33X_HARTS);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(soc), &error_fatal);
     gpio = DEVICE(object_resolve_path_component(OBJECT(soc), "gpio"));
     dsi = DEVICE(object_resolve_path_component(OBJECT(soc), "dsi0"));
@@ -105,7 +106,7 @@ static void artinchip_demo132_class_init(MachineClass *mc)
     mc->default_cpu_type = TYPE_RISCV_CPU_THEAD_C907FD;
     mc->default_cpus = D33X_HARTS;
     mc->min_cpus = D33X_HARTS;
-    mc->max_cpus = D33X_HARTS;
+    mc->max_cpus = D33X_HARTS + 1;
     mc->default_ram_size = DEMO132_DDR_SIZE;
     mc->default_ram_id = "demo132.ddr";
     mc->no_floppy = true;

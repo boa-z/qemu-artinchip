@@ -70,7 +70,9 @@ gates and resets, and PLIC interrupts. I2C DMA and board-specific slaves
 are pending.
 Mailbox v1.1 exposes both application and real-time apertures and their
 paired 32-word FIFOs. The application interrupt is routed to PLIC 88.
-Real-time CPU interrupt delivery and debug loopback are pending.
+With ``-smp 3``, an experimental E907F can exchange messages with the
+application CPU through the two apertures. Real-time Mailbox interrupt
+delivery and debug loopback are pending.
 ADCIM v1.3 has CMU-controlled APB access and reset, module enable, calibration
 configuration and version registers. Analog calibration and conversion
 are pending.
@@ -213,4 +215,10 @@ at ``0x40060100``. With ``QEMU_TEST_D33X_NAND`` set, the shell test checks
 the read-write UBIFS root mount, an IIO conversion on GPAI channel 15 and
 GTC MMIO.
 Default NAND cold boot still requires a validated DDR training model.
-The E907 real-time core remains outstanding.
+The experimental ``-smp 3`` configuration includes an E907F held at reset
+until the PRCM enables its clock and releases reset. The core uses a private
+CLIC and timer address space over shared RAM and peripheral mappings. A
+functional test executes RV32 code on the E907F and checks the timer and a
+bidirectional Mailbox exchange with the C907. This configuration assigns
+the E907F hart ID 2. The SDK real-time image starts at its configured entry
+and reaches an unmapped store at ``0x2ffff000`` during initialization.
