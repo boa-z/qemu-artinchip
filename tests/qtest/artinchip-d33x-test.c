@@ -16,6 +16,9 @@
 #define SYSCFG 0x18000000
 #define RTC 0x09030000
 #define WRI 0x0900f000
+#define WDT 0x19000000
+#define SDMC1 0x10450000
+#define PLIC 0x20000000
 
 static void test_cmu(void)
 {
@@ -111,11 +114,64 @@ static void test_board_registers(void)
     qtest_quit(qts);
 }
 
+static void test_sdmc(void)
+{
+    g_autofree char *path = NULL;
+    int fd = g_file_open_tmp("qemu-d33x-sd-XXXXXX", &path, NULL);
+    QTestState *qts;
+    const uint32_t gate = BIT(24) | BIT(21) | BIT(17) | BIT(16) | 7;
+
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(ftruncate(fd, 4 << 20), ==, 0);
+    close(fd);
+    qts = qtest_initf(MACHINE " -drive if=none,format=raw,id=card,file=%s "
+                      "-device sd-card,bus=sdmc1,drive=card", path);
+    qtest_writel(qts, CMU + 0x474, gate);
+    g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x50), ==, 0);
+    qtest_writel(qts, CMU + 0xf80, 0x00052700);
+    g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x50), ==, BIT(7));
+    qtest_writel(qts, SDMC1 + 0x34, 1);
+    qtest_writel(qts, SDMC1 + 0x30, BIT(4));
+    qtest_writel(qts, SDMC1 + 0x3c, BIT(2));
+    qtest_writel(qts, SDMC1 + 0x08, 0x1aa);
+    qtest_writel(qts, SDMC1 + 0x0c, BIT(31) | BIT(6) | 8);
+    g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x10), ==, 0x1aa);
+    g_assert_cmphex(qtest_readl(qts, PLIC_PENDING_80) & BIT(21), ==, BIT(21));
+    qtest_writel(qts, CMU + 0x474, gate & ~BIT(24));
+    qtest_writel(qts, CMU + 0x474, gate);
+    g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x34), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x44), ==, 0);
+    qtest_quit(qts);
+    unlink(path);
+}
+
+static void test_watchdog(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, WRI, 1);
+    qtest_writel(qts, WDT + 0x44, 2);
+    qtest_writel(qts, WDT + 0x48, 7);
+    qtest_writel(qts, WDT + 0x08, 1);
+    qtest_writel(qts, WDT, 1);
+    qtest_clock_step(qts, 3 * 31250);
+    g_assert_cmphex(qtest_readl(qts, WDT + 0x0c), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, PLIC + 0x1010) & BIT(11), ==, BIT(11));
+    qtest_clock_step(qts, 5 * 31250);
+    qtest_qmp_eventwait(qts, "WATCHDOG");
+    qtest_qmp_eventwait(qts, "RESET");
+    g_assert_cmphex(qtest_readl(qts, WDT), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, WRI), ==, BIT(10));
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/artinchip-d33x/cmu", test_cmu);
     qtest_add_func("/artinchip-d33x/nand-idma", test_nand_idma);
     qtest_add_func("/artinchip-d33x/board-registers", test_board_registers);
+    qtest_add_func("/artinchip-d33x/sdmc", test_sdmc);
+    qtest_add_func("/artinchip-d33x/watchdog", test_watchdog);
     return g_test_run();
 }

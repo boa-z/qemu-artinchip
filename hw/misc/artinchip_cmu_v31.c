@@ -17,6 +17,9 @@
 #define CMU_DDR 0x210
 #define CMU_DDR_PHY 0x214
 #define CMU_QSPI0 0x460
+#define CMU_SDMC0 0x470
+#define CMU_SDMC_COUNT 3
+#define CMU_SDMC2 (CMU_SDMC0 + 4 * (CMU_SDMC_COUNT - 1))
 #define CMU_SYSCFG 0x800
 #define PRCM_RTC 0x908
 #define CMU_PLL_FRA0 0xf80
@@ -45,9 +48,11 @@ struct ArtInChipCMUV31State {
     MemoryRegion mmio;
     uint32_t regs[CMU_SIZE / 4];
     Clock *qspi;
+    Clock *sdmc[CMU_SDMC_COUNT];
     Clock *syscfg;
     qemu_irq qspi_enable;
     qemu_irq qspi_reset;
+    qemu_irq sdmc_reset[CMU_SDMC_COUNT];
     qemu_irq rtc_enable;
     bool rt_domain;
 };
@@ -77,27 +82,39 @@ static bool cmu_v31_write_protected(ArtInChipCMUV31State *s, hwaddr offset)
     return offset == CMU_CPU1 || offset == CMU_DDR || offset == CMU_DDR_PHY;
 }
 
+static uint64_t cmu_v31_fra0_rate(ArtInChipCMUV31State *s)
+{
+    uint32_t pll = s->regs[CMU_PLL_FRA0 / 4];
+    uint32_t frac = s->regs[(CMU_PLL_FRA0 + 4) / 4];
+    unsigned div;
+    uint64_t factor;
+
+    if ((pll & (CMU_PLL_ENABLE | CMU_PLL_OUT)) !=
+        (CMU_PLL_ENABLE | CMU_PLL_OUT)) {
+        return 0;
+    }
+    div = (extract32(pll, 0, 1) + 1) * (extract32(pll, 4, 2) + 1);
+    factor = (extract32(pll, 8, 8) + 1) * 0x1ffff;
+    if (frac & CMU_PLL_FRAC_ENABLE) {
+        factor += extract32(frac, 0, 17);
+    }
+    return CMU_HOSC_HZ * factor / 0x1ffff / div;
+}
+
+static uint64_t cmu_v31_gated_rate(uint64_t rate, uint32_t gate,
+                                   uint32_t required)
+{
+    return (gate & required) == required ?
+           rate / (extract32(gate, 0, 5) + 1) : 0;
+}
+
 static void cmu_v31_update(ArtInChipCMUV31State *s)
 {
     uint32_t gate = s->regs[CMU_QSPI0 / 4];
-    uint32_t pll = s->regs[CMU_PLL_FRA0 / 4];
-    uint32_t frac = s->regs[(CMU_PLL_FRA0 + 4) / 4];
-    uint64_t rate = 0;
+    uint64_t fra0 = cmu_v31_fra0_rate(s);
 
-    if ((gate & (CMU_PRE | CMU_MODULE)) == (CMU_PRE | CMU_MODULE) &&
-        (pll & (CMU_PLL_ENABLE | CMU_PLL_OUT)) ==
-        (CMU_PLL_ENABLE | CMU_PLL_OUT)) {
-        unsigned div = (extract32(pll, 0, 1) + 1) *
-                       (extract32(pll, 4, 2) + 1);
-        uint64_t factor = (extract32(pll, 8, 8) + 1) * 0x1ffff;
-
-        if (frac & CMU_PLL_FRAC_ENABLE) {
-            factor += extract32(frac, 0, 17);
-        }
-        rate = CMU_HOSC_HZ * factor / 0x1ffff / div /
-               (extract32(gate, 0, 5) + 1);
-    }
-    clock_update_hz(s->qspi, rate);
+    clock_update_hz(s->qspi, cmu_v31_gated_rate(fra0, gate,
+                                              CMU_PRE | CMU_MODULE));
     clock_update_hz(s->syscfg, s->regs[CMU_SYSCFG / 4] & CMU_APB ?
                     CMU_HOSC_HZ : 0);
     qemu_set_irq(s->qspi_enable, (gate & (CMU_AHB | CMU_RESET_N)) ==
@@ -105,6 +122,12 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     qemu_set_irq(s->qspi_reset, !(gate & CMU_RESET_N));
     qemu_set_irq(s->rtc_enable, s->rt_domain &&
                  (s->regs[PRCM_RTC / 4] & CMU_APB));
+    for (unsigned index = 0; index < CMU_SDMC_COUNT; index++) {
+        uint32_t sdmc = s->regs[CMU_SDMC0 / 4 + index];
+
+        clock_update_hz(s->sdmc[index], cmu_v31_gated_rate(fra0, sdmc,
+                        CMU_PRE | CMU_MODULE | CMU_AHB | CMU_RESET_N));
+    }
 }
 
 static uint64_t cmu_v31_read(void *opaque, hwaddr offset, unsigned size)
@@ -154,9 +177,18 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     if (cmu_v31_pll_status(offset)) {
         value &= 0xf;
     }
+    if (offset >= CMU_SDMC0 && offset <= CMU_SDMC2) {
+        unsigned index = (offset - CMU_SDMC0) / 4;
+
+        value &= CMU_PRE | CMU_MODULE | CMU_AHB | CMU_RESET_N | 0x1f;
+        if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+            qemu_irq_pulse(s->sdmc_reset[index]);
+        }
+    }
     s->regs[offset / 4] = value;
     if (offset == CMU_QSPI0 || offset == CMU_SYSCFG || offset == PRCM_RTC ||
-        offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0 + 4) {
+        offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0 + 4 ||
+        (offset >= CMU_SDMC0 && offset <= CMU_SDMC2)) {
         cmu_v31_update(s);
     }
 }
@@ -179,6 +211,12 @@ static void cmu_v31_init(Object *obj)
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->mmio);
     s->qspi = qdev_init_clock_out(dev, "qspi0");
     s->syscfg = qdev_init_clock_out(dev, "syscfg");
+    for (unsigned index = 0; index < CMU_SDMC_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("sdmc%u", index);
+
+        s->sdmc[index] = qdev_init_clock_out(dev, name);
+    }
+    qdev_init_gpio_out_named(dev, s->sdmc_reset, "sdmc-reset", CMU_SDMC_COUNT);
     qdev_init_gpio_out_named(dev, &s->qspi_enable, "qspi0-enable", 1);
     qdev_init_gpio_out_named(dev, &s->qspi_reset, "qspi0-reset", 1);
     qdev_init_gpio_out_named(dev, &s->rtc_enable, "rtc-enable", 1);
