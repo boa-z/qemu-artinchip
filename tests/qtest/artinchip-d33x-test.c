@@ -1731,6 +1731,40 @@ static void test_de_page_flip(void)
     g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, 0);
     qtest_writel(qts, CMU + 0x220, BIT(17) | 1);
 
+    qtest_writew(qts, first, 0x9151);
+    qtest_writew(qts, second, 0xf05a);
+    qtest_writel(qts, DE + 0x1000, BIT(16) | (0x21 << 8) | 1);
+    qtest_writel(qts, DE + 0x1028, 0x00020002);
+    qtest_writel(qts, DE + 0x1060, first);
+    qtest_writel(qts, DE + 0x1064, second);
+    qtest_writel(qts, DE + 0x10a0, 1192);
+    qtest_writel(qts, DE + 0x10a4, (1192 << 16) | 1634);
+    qtest_writel(qts, DE + 0x10a8, (0x3cc0 << 16) | 0x3e6f);
+    qtest_writel(qts, DE + 0x10ac, (2065 << 16) | 1192);
+    qtest_writel(qts, DE + 0x10b0, 16 << 16);
+    qtest_writel(qts, DE + 0x10b4, (128 << 16) | 128);
+    qtest_writel(qts, DE + 0x1100, 1);
+    qtest_writel(qts, DE + 0x1104, 1);
+    qtest_writel(qts, DE + 0x110c, 0x10000);
+    qtest_writel(qts, DE + 0x1114, 0x10000);
+    qtest_writel(qts, DE + 0x111c, 0x8000);
+    qtest_writel(qts, DE + 0x1124, 0x8000);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, 1);
+#ifdef CONFIG_PIXMAN
+    static const uint8_t yuv[] = { 254, 0, 0, 255, 74, 73 };
+    de_check_image(qts, yuv);
+#endif
+    qtest_writew(qts, second, 0x5af0);
+    qtest_writel(qts, DE + 0x1000, BIT(16) | (0x22 << 8) | 1);
+    qtest_clock_step(qts, 1000000);
+#ifdef CONFIG_PIXMAN
+    de_check_image(qts, yuv);
+#endif
+    qtest_writel(qts, DE + 0x1064, CMU);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(2) | 1);
+
     qtest_writel(qts, GPIO_C + 0x10, BIT(7));
 #ifdef CONFIG_PIXMAN
     static const uint8_t dark[] = { 0, 0, 0, 0, 0, 0 };

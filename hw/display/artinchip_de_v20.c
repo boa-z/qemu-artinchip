@@ -46,6 +46,9 @@
 #define DE_MAX_CMD_NODES 64
 #define DE_MAX_PAYLOAD 1008
 #define DE_MAX_DIM 2048
+#define DE_LAYER_CSC 0x0a0
+#define DE_LAYER_CSC_ENABLE BIT(16)
+#define DE_LAYER_SCALER 0x100
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipDEV20State, ARTINCHIP_DE_V20)
 
@@ -136,6 +139,95 @@ static bool de_v20_cmdq(ArtInChipDEV20State *s)
     return true;
 }
 
+static unsigned de_v20_sample(const uint32_t *scaler, unsigned coord,
+                              unsigned limit)
+{
+    uint64_t pos = (uint64_t)coord * extract32(scaler[1], 0, 21) +
+                   extract32(scaler[0], 0, 20);
+
+    return MIN(pos >> 16, limit - 1);
+}
+
+static bool de_v20_draw_nv12(DisplaySurface *surface, const uint32_t *layer,
+                             const uint32_t *address, uint32_t strides,
+                             unsigned x, unsigned y, unsigned width,
+                             unsigned height, bool swap_uv)
+{
+    const MemTxAttrs attrs = { .memory = true };
+    const uint32_t *csc = layer + DE_LAYER_CSC / 4;
+    const uint32_t *scaler = layer + DE_LAYER_SCALER / 4;
+    hwaddr luma = address[0] | (uint64_t)extract32(address[3], 0, 8) << 32;
+    hwaddr chroma = address[1] | (uint64_t)extract32(address[3], 8, 8) << 32;
+    unsigned luma_stride = extract32(strides, 0, 16);
+    unsigned chroma_stride = extract32(strides, 16, 16);
+    unsigned chroma_width = ROUND_UP(width, 2);
+    unsigned chroma_height = DIV_ROUND_UP(height, 2);
+    bool scaled = scaler[0] & BIT(0);
+    unsigned draw_w = scaled ? extract32(scaler[1], 0, 13) + 1 : width;
+    unsigned draw_h = scaled ? extract32(scaler[1], 16, 13) + 1 : height;
+    unsigned prev_y = UINT_MAX, prev_uv = UINT_MAX;
+    uint8_t line_y[DE_MAX_DIM], line_uv[DE_MAX_DIM];
+    int matrix[3][4];
+
+    if (!(layer[0] & DE_LAYER_CSC_ENABLE) || width > DE_MAX_DIM ||
+        height > DE_MAX_DIM || width > luma_stride ||
+        chroma_width > chroma_stride ||
+        !artinchip_graphics_ram(luma, (height - 1) * (hwaddr)luma_stride +
+                                width, false) ||
+        !artinchip_graphics_ram(chroma, (chroma_height - 1) *
+                                (hwaddr)chroma_stride + chroma_width, false)) {
+        return false;
+    }
+    for (unsigned channel = 0; channel < 3; channel++) {
+        matrix[channel][3] = 0;
+        for (unsigned input = 0; input < 3; input++) {
+            unsigned index = channel * 3 + input;
+            int coeff = sextract32(csc[index / 2], 16 * (index % 2), 14);
+            int bias = sextract32(csc[(input + 9) / 2],
+                                  16 * ((input + 9) % 2), 9);
+
+            matrix[channel][input] = coeff;
+            matrix[channel][3] -= coeff * bias;
+        }
+    }
+    draw_w = MIN(draw_w, surface_width(surface) - x);
+    draw_h = MIN(draw_h, surface_height(surface) - y);
+    for (unsigned row = 0; row < draw_h; row++) {
+        uint32_t *out = (uint32_t *)(surface_data(surface) +
+                                    (y + row) * surface_stride(surface)) + x;
+        unsigned row_y = scaled ? de_v20_sample(scaler + 4, row, height) : row;
+        unsigned row_uv = scaled ? de_v20_sample(scaler + 8, row,
+                                                 chroma_height) : row / 2;
+
+        if ((prev_y != row_y && dma_memory_read(&address_space_memory,
+                                               luma + row_y *
+                                               (hwaddr)luma_stride,
+                                               line_y, width,
+                                               attrs) != MEMTX_OK) ||
+            (prev_uv != row_uv && dma_memory_read(&address_space_memory,
+                                                 chroma + row_uv *
+                                                 (hwaddr)chroma_stride,
+                                                 line_uv, chroma_width,
+                                                 attrs) != MEMTX_OK)) {
+            return false;
+        }
+        prev_y = row_y;
+        prev_uv = row_uv;
+        for (unsigned col = 0; col < draw_w; col++) {
+            unsigned col_y = scaled ? de_v20_sample(scaler + 2, col, width) :
+                                      col;
+            unsigned uv = scaled ? 2 * de_v20_sample(scaler + 6, col,
+                                                     chroma_width / 2) :
+                                   col & ~1U;
+
+            out[col] = artinchip_yuv_rgb(matrix, line_y[col_y],
+                                        line_uv[uv + swap_uv],
+                                        line_uv[uv + !swap_uv]);
+        }
+    }
+    return true;
+}
+
 static bool de_v20_draw_rect(DisplaySurface *surface, const uint32_t *layer,
                              unsigned rect)
 {
@@ -157,10 +249,18 @@ static bool de_v20_draw_rect(DisplaySurface *surface, const uint32_t *layer,
     if (x >= surface_width(surface) || y >= surface_height(surface)) {
         return true;
     }
+    if (layer[0] & BIT(1)) {
+        return false;
+    }
+    if (format == 0x21 || format == 0x22) {
+        return de_v20_draw_nv12(surface, layer, layer + addr,
+                                layer[config + 2], x, y, width, height,
+                                format == 0x22);
+    }
     width = MIN(width, surface_width(surface) - x);
     height = MIN(height, surface_height(surface) - y);
-    if (!bpp || width * bpp > stride || (layer[0] & (BIT(1) | BIT(16))) ||
-        (layer[0x100 / 4] & BIT(0)) ||
+    if (!bpp || width * bpp > stride || (layer[0] & DE_LAYER_CSC_ENABLE) ||
+        (layer[DE_LAYER_SCALER / 4] & BIT(0)) ||
         !artinchip_graphics_ram(base, (height - 1) * (hwaddr)stride +
                                 width * bpp, false)) {
         return false;
