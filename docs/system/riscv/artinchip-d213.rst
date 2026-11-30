@@ -1199,8 +1199,15 @@ the software test coverage. Every row is pending physical board comparison.
        Input pin timing and interlaced field handling need further
        hardware comparison.
    * - I2S
-     - Unimplemented
-     - The on-chip codec provides a separate audio path.
+     - Experimental
+     - I2S0 and I2S1 at ``0x18600000`` and ``0x18601000`` use PLIC sources
+       52 and 53, DMA request ports 12 and 13, and PLL_FRA1 module clocks.
+       Master-clocked stereo linear PCM internal loopback supports the
+       default channel order, TX and RX FIFOs, threshold DMA requests,
+       interrupts, clock gates and reset. QTest transfers signed 16-bit and
+       32-bit samples through both DMA directions. External audio, slave
+       clocking, multi-channel TDM and companded formats remain open. The
+       stock Demo128 device tree leaves both I2S controllers disabled.
 
 The CMU, SYSCFG, GPIO, GTC, watchdog, RTC, ADCIM and I2C each define VMState.
 DE, LVDS, GE, VE and the codec define VMState for register state and any
@@ -1244,6 +1251,7 @@ Register references
   `GTC <https://aicdoc.artinchip.com/topics/ic/gtc/gtc-register-d21x.html>`__,
   `watchdog <https://aicdoc.artinchip.com/topics/ic/watchdog/watchdog-register-d21x.html>`__,
   `I2C <https://aicdoc.artinchip.com/topics/ic/i2c/i2c-register-d21x.html>`__,
+  `I2S <https://aicdoc.artinchip.com/topics/ic/i2s/i2s-register-d21x.html>`__,
   `UART <https://aicdoc.artinchip.com/topics/ic/uart/uart-register-d21x.html>`__,
   `USB device <https://aicdoc.artinchip.com/topics/ic/usb-device/usbdev-register-d21x.html>`__,
   `SYSCFG <https://aicdoc.artinchip.com/topics/ic/syscfg/syscfg-register-d21x.html>`__
