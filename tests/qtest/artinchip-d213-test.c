@@ -614,6 +614,48 @@ static void test_ddr_controller_apb(void)
     qtest_quit(qts);
 }
 
+static void test_ddr_phy_pir_pending(void)
+{
+    const uint32_t clk_ddr = 0x18020210;
+    const uint32_t pir = 0x18500004;
+    const uint32_t pgsr0 = 0x18500010;
+    const uint32_t phy_clock = BIT(12);
+    const uint32_t phy_reset_n = BIT(13);
+    const uint32_t phy_apb = BIT(14) | BIT(15);
+    const uint32_t controller_apb = BIT(10) | BIT(11);
+    const uint32_t clock_en = phy_apb | controller_apb | phy_clock;
+    QTestState *qts = qtest_init("-M artinchip-d213-evb");
+
+    qtest_writel(qts, clk_ddr, phy_apb | phy_reset_n);
+    g_assert_cmphex(qtest_readl(qts, pgsr0), ==, 0);
+    qtest_writel(qts, clk_ddr, clock_en);
+    g_assert_cmphex(qtest_readl(qts, pgsr0), ==, 0);
+    qtest_writel(qts, clk_ddr, clock_en | phy_reset_n);
+    g_assert_cmphex(qtest_readl(qts, pgsr0), ==, 1);
+
+    qtest_writel(qts, pir, 0x572);
+    g_assert_cmphex(qtest_readl(qts, pir), ==, 0x572);
+    g_assert_cmphex(qtest_readl(qts, pgsr0), ==, 1);
+    qtest_writel(qts, pir, 0x573);
+    g_assert_cmphex(qtest_readl(qts, pir), ==, 0x573);
+    g_assert_cmphex(qtest_readl(qts, pgsr0), ==, 0);
+    qtest_writel(qts, pir, 0xf000);
+    g_assert_cmphex(qtest_readl(qts, pgsr0), ==, 0);
+    qtest_writel(qts, 0x184001b0, 1);
+    g_assert_cmphex(qtest_readl(qts, 0x184001bc), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, 0x18400004), ==, 0);
+
+    qtest_writel(qts, clk_ddr, clock_en);
+    qtest_writel(qts, clk_ddr, clock_en | phy_reset_n);
+    g_assert_cmphex(qtest_readl(qts, pgsr0), ==, 1);
+    qtest_writel(qts, pir, 0x7f3);
+    g_assert_cmphex(qtest_readl(qts, pgsr0), ==, 0);
+    qtest_system_reset(qts);
+    qtest_writel(qts, clk_ddr, clock_en | phy_reset_n);
+    g_assert_cmphex(qtest_readl(qts, pgsr0), ==, 1);
+    qtest_quit(qts);
+}
+
 static void test_boot_clock_registers(void)
 {
     const uint32_t pll_fra0 = 0x18020020;
@@ -3585,7 +3627,9 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/gpio-pull-up", test_gpio_pull_up);
     qtest_add_func("/artinchip-d213/ddr-phy-lane-delay",
                    test_ddr_phy_lane_delay);
-    qtest_add_func("/artinchip-d213/ddr-phy-apb", test_ddr_phy_apb);
+    qtest_add_func("/artinchip/d213/ddr-phy-apb", test_ddr_phy_apb);
+    qtest_add_func("/artinchip/d213/ddr-phy-pir-pending",
+                   test_ddr_phy_pir_pending);
     qtest_add_func("/artinchip-d213/ddr-controller-apb",
                    test_ddr_controller_apb);
     qtest_add_func("/artinchip-d213/boot-clock-registers",
