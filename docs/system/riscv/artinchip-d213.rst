@@ -443,9 +443,12 @@ Add ``boot-pbp=on`` to the machine options in either NAND command to run the
 original legacy PBP from SRAM. This diagnostic mode validates the AICP and
 AIC checksums before staging the AIC header, PBP and private data. The reset
 vector passes the SPI NAND boot parameter and the private data address and
-length. The PHY supplies reset and readback behavior for the byte lane delay
-registers, including the cold probe at ``0x185001e4``. Boot ROM callbacks,
-the DDR controller and PHY training are still required for PBP to reach SPL.
+length. The DDR controller and PHY have separate CMU APB clock and reset
+controls. The controller implements ``SWCTL``/``SWSTAT`` and readback for
+the configuration and five port register sets used by PBP. The PHY
+implements configuration readback for the DDR3 and lane setup before
+training, including the cold probe at ``0x185001e4``. DFI and PHY training
+completion and the Boot ROM callback ABI remain pending.
 
 Supply the OOB-interleaved images from the preceding procedures to run
 the stock firmware tests. Separate tests check entry into both vendor PBPs
@@ -790,9 +793,10 @@ the software test coverage. Every row is pending physical board comparison.
        reset assumption pending a register capture. Vendor Linux probe
        tested. Analog effects, PSEN, and peripheral mode wiring remain open.
    * - DDR controller and PHY
-     - Unimplemented
-     - Both boot modes supply ready DDR. Vendor PBP training and ROM
-       callback ABI are not modeled.
+     - Partially Implemented
+     - APB clock gating, reset, configuration readback and the controller's
+       software acknowledgement are covered by qtest. The usual boot paths
+       supply ready DDR. Vendor PBP still needs ROM callbacks and training.
    * - I2C0–3 at ``0x19220000`` (stride ``0x1000``, IRQ 84–87)
      - Partially Implemented
      - D21x I2C register manual and Luban-Lite HAL. Seven-bit controller
