@@ -17,6 +17,7 @@
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
 #include "hw/timer/artinchip_xpwm.h"
+#include "hw/usb/artinchip_usb.h"
 #include "hw/watchdog/artinchip_wdt.h"
 #include "system/address-spaces.h"
 #include "system/system.h"
@@ -47,6 +48,9 @@
 #define D33X_WDT_IRQ 139
 #define D33X_RPWM_BASE 0x01240000
 #define D33X_RPWM_STRIDE 0x100
+#define D33X_USB_HOST0_BASE 0x10210000
+#define D33X_USB_HOST_STRIDE 0x10000
+#define D33X_USB_HOST0_IRQ 69
 
 static DeviceState *artinchip_d33x_gpio(ArtInChipD33xState *soc,
                                       DeviceState *plic, const char *name,
@@ -144,6 +148,34 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     qdev_connect_clock_in(syscfg, "clock", qdev_get_clock_out(cmu, "syscfg"));
     sysbus_realize_and_unref(SYS_BUS_DEVICE(syscfg), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(syscfg), 0, D33X_SYSCFG_BASE);
+    qdev_connect_gpio_out_named(syscfg, "usb-pll", 0,
+                               qdev_get_gpio_in_named(cmu, "usb-pll", 0));
+
+    for (unsigned index = 0; index < 2; index++) {
+        g_autofree char *name = g_strdup_printf("usbh%u", index);
+        g_autofree char *phy = g_strdup_printf("usbphy%u", index);
+        DeviceState *usb = qdev_new(TYPE_ARTINCHIP_USB_HOST);
+        SysBusDevice *usb_bus = SYS_BUS_DEVICE(usb);
+        unsigned irq = D33X_USB_HOST0_IRQ + index * 2;
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(usb));
+        qdev_connect_clock_in(usb, "host-clock", qdev_get_clock_out(cmu, name));
+        qdev_connect_clock_in(usb, "phy-clock", qdev_get_clock_out(cmu, phy));
+        qdev_connect_gpio_out_named(cmu, "usb-host-reset", index,
+                                   qdev_get_gpio_in_named(usb, "reset", 0));
+        qdev_connect_gpio_out_named(cmu, "usb-phy-reset", index,
+                                   qdev_get_gpio_in_named(usb, "reset", 1));
+        sysbus_realize_and_unref(usb_bus, &error_fatal);
+        if (!index) {
+            qemu_irq role = qdev_get_gpio_in_named(usb, "device-mode", 0);
+
+            qdev_connect_gpio_out_named(syscfg, "usb-device", 0, role);
+        }
+        sysbus_mmio_map(usb_bus, 0,
+                        D33X_USB_HOST0_BASE + index * D33X_USB_HOST_STRIDE);
+        sysbus_connect_irq(usb_bus, 0, qdev_get_gpio_in(plic, irq));
+        sysbus_connect_irq(usb_bus, 1, qdev_get_gpio_in(plic, irq + 1));
+    }
 
     object_property_add_child(OBJECT(soc), "rtc", OBJECT(rtc));
     qdev_connect_gpio_out_named(prcm, "rtc-enable", 0,
