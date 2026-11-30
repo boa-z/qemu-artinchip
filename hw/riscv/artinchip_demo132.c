@@ -16,6 +16,7 @@
 #include "target/riscv/cpu-qom.h"
 
 #define DEMO132_DDR_SIZE (128 * MiB)
+#define DEMO132_BACKLIGHT_GPIO (2 * 32 + 7)
 
 static void demo132_direct_boot(MachineState *machine,
                                 RISCVHartArrayState *harts)
@@ -54,6 +55,8 @@ static void artinchip_demo132_init(MachineState *machine)
     MemoryRegion *rom = g_new0(MemoryRegion, 1);
     DeviceState *soc = qdev_new(TYPE_ARTINCHIP_D33X);
     const char *firmware = machine->firmware;
+    DeviceState *gpio;
+    DeviceState *dsi;
 
     if (machine->ram_size != DEMO132_DDR_SIZE) {
         error_report("Demo132 requires 128 MiB of DDR");
@@ -70,6 +73,10 @@ static void artinchip_demo132_init(MachineState *machine)
     qdev_prop_set_string(soc, "cpu-type", machine->cpu_type);
     qdev_prop_set_uint64(soc, "resetvec", D33X_BROM_BASE);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(soc), &error_fatal);
+    gpio = DEVICE(object_resolve_path_component(OBJECT(soc), "gpio"));
+    dsi = DEVICE(object_resolve_path_component(OBJECT(soc), "dsi0"));
+    qdev_connect_gpio_out_named(gpio, "pin-out", DEMO132_BACKLIGHT_GPIO,
+                               qdev_get_gpio_in_named(dsi, "backlight", 0));
     qemu_set_irq(ARTINCHIP_D33X(soc)->boot_strap, 1);
     memory_region_init_rom(rom, NULL, "demo132.brom", D33X_BROM_SIZE,
                            &error_fatal);

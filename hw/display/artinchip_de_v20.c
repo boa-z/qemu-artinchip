@@ -60,6 +60,7 @@ struct ArtInChipDEV20State {
     QemuConsole *console;
     uint32_t regs[DE_SIZE / 4];
     bool redraw;
+    bool output_enabled;
 };
 
 static void de_v20_irq(ArtInChipDEV20State *s)
@@ -232,7 +233,7 @@ static bool de_v20_scanout(ArtInChipDEV20State *s)
     DisplaySurface *surface;
     bool success = true;
 
-    if (!de_v20_period(s)) {
+    if (!de_v20_period(s) || !s->output_enabled) {
         surface = qemu_console_surface(s->console);
         memset(surface_data(surface), 0,
                surface_stride(surface) * surface_height(surface));
@@ -326,6 +327,14 @@ static void de_v20_clock(void *opaque, ClockEvent event)
 
     de_v20_schedule(s);
     de_v20_irq(s);
+}
+
+static void de_v20_output(void *opaque, int index, int level)
+{
+    ArtInChipDEV20State *s = opaque;
+
+    s->output_enabled = level;
+    s->redraw = true;
 }
 
 static bool de_v20_refresh(void *opaque)
@@ -442,6 +451,7 @@ static void de_v20_init(Object *obj)
                                        ClockUpdate);
     timer_init_ns(&s->frame_timer, QEMU_CLOCK_VIRTUAL, de_v20_frame, s);
     qdev_init_gpio_in_named(dev, de_v20_reset_input, "reset", 1);
+    qdev_init_gpio_in_named(dev, de_v20_output, "output-enable", 1);
     sysbus_init_irq(sbd, &s->top_irq);
     sysbus_init_irq(sbd, &s->port_irq);
     memory_region_init_io(&s->mmio, obj, &de_v20_ops, s,

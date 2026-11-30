@@ -6,6 +6,7 @@
 #include "hw/core/clock.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/display/artinchip_dsi.h"
 #include "migration/vmstate.h"
@@ -48,14 +49,18 @@ struct ArtInChipDSIState {
     bool backlight;
     bool panel_asleep;
     bool panel_display;
+    bool external_phy;
+    bool phy_calibrated;
 };
 
 static bool dsi_phy_ready(ArtInChipDSIState *s)
 {
     uint32_t analog = s->regs[DSI_ANA2 / 4];
 
-    return clock_is_enabled(s->clock) && (analog & DSI_RCAL_DONE) &&
-           (analog & DSI_ANA_CLOCK) &&
+    return clock_is_enabled(s->clock) &&
+           (s->external_phy ? s->phy_calibrated :
+            (analog & (DSI_RCAL_DONE | DSI_ANA_CLOCK)) ==
+            (DSI_RCAL_DONE | DSI_ANA_CLOCK)) &&
            (s->regs[DSI_PHY_CFG / 4] & DSI_PHY_POWER) == DSI_PHY_POWER;
 }
 
@@ -65,6 +70,7 @@ static void dsi_update_outputs(ArtInChipDSIState *s)
 
     qemu_set_irq(s->video, dsi_phy_ready(s) && (control & DSI_ENABLE) &&
                  !(control & DSI_COMMAND_MODE) && s->backlight &&
+                 (!s->external_phy || (s->regs[DSI_PHY_CFG / 4] & BIT(2))) &&
                  !s->panel_asleep && s->panel_display &&
                  !(s->regs[DSI_DPI_IF_CFG / 4] & BIT(2)));
     qemu_set_irq(s->irq,
@@ -90,6 +96,14 @@ static void dsi_backlight(void *opaque, int line, int level)
 static void dsi_clock_changed(void *opaque, ClockEvent event)
 {
     dsi_update_outputs(opaque);
+}
+
+static void dsi_external_ready(void *opaque, int line, int level)
+{
+    ArtInChipDSIState *s = opaque;
+
+    s->phy_calibrated = level;
+    dsi_update_outputs(s);
 }
 
 static void dsi_dcs_write(ArtInChipDSIState *s, uint8_t command,
@@ -153,6 +167,9 @@ static uint64_t dsi_read(void *opaque, hwaddr offset, unsigned size)
     ArtInChipDSIState *s = opaque;
     uint32_t status = 0;
 
+    if (s->external_phy && !clock_is_enabled(s->clock)) {
+        return 0;
+    }
     switch (offset) {
     case DSI_PHY_STATUS: {
         static const uint32_t lane_status[] = {
@@ -186,10 +203,13 @@ static void dsi_write(void *opaque, hwaddr offset, uint64_t value,
 {
     ArtInChipDSIState *s = opaque;
 
+    if (s->external_phy && !clock_is_enabled(s->clock)) {
+        return;
+    }
     switch (offset) {
     case DSI_ANA2:
         value &= ~DSI_RCAL_DONE;
-        if (clock_is_enabled(s->clock) &&
+        if (!s->external_phy && clock_is_enabled(s->clock) &&
             (value & (DSI_RCAL_REQUEST | DSI_ANA_POWER)) ==
                      (DSI_RCAL_REQUEST | DSI_ANA_POWER)) {
             value |= DSI_RCAL_DONE;
@@ -260,6 +280,7 @@ static void dsi_init(Object *obj)
                                  ClockUpdate);
     qdev_init_gpio_in_named(dev, dsi_reset_input, "reset", 1);
     qdev_init_gpio_in_named(dev, dsi_backlight, "backlight", 1);
+    qdev_init_gpio_in_named(dev, dsi_external_ready, "phy-ready", 1);
     qdev_init_gpio_out_named(dev, &s->video, "video", 1);
     sysbus_init_irq(bus, &s->irq);
     memory_region_init_io(&s->mmio, obj, &dsi_ops, s,
@@ -294,10 +315,17 @@ static const VMStateDescription vmstate_dsi = {
     },
 };
 
+static const Property dsi_properties[] = {
+    DEFINE_PROP_BOOL("external-phy", ArtInChipDSIState, external_phy, false),
+};
+
 static void dsi_class_init(ObjectClass *klass, const void *data)
 {
-    DEVICE_CLASS(klass)->vmsd = &vmstate_dsi;
-    DEVICE_CLASS(klass)->user_creatable = false;
+    DeviceClass *dc = DEVICE_CLASS(klass);
+
+    dc->vmsd = &vmstate_dsi;
+    dc->user_creatable = false;
+    device_class_set_props(dc, dsi_properties);
     RESETTABLE_CLASS(klass)->phases.hold = dsi_reset;
 }
 

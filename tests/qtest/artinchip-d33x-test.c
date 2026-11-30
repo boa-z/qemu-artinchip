@@ -39,6 +39,9 @@
 #define ARTVG_IRQ 137
 #define DE 0x18a00000
 #define DE_PORT0_IRQ 135
+#define DSI0 0x18820000
+#define DPHY0 0x18828000
+#define GPIO_C (GPIO + 0x200)
 #define EPWM 0x11200000
 #define EPWM_GLOBAL 0x1120f000
 #define DMA0 0x10000000
@@ -1144,6 +1147,24 @@ static void test_de_page_flip(void)
     qtest_writel(qts, CMU + 0x224, 1);
     qtest_writel(qts, CMU + 0x8c0, gate);
     qtest_writel(qts, CMU + 0x8c4, gate);
+    qtest_writel(qts, CMU + 0x888, gate & ~BIT(22));
+    qtest_writel(qts, CMU + 0x8b8, BIT(16) | BIT(20) | BIT(24));
+    qtest_writel(qts, DSI0 + 0x80, 0x73);
+    qtest_writel(qts, DPHY0 + 0x130, 0x8000001c);
+    g_assert_cmphex(qtest_readl(qts, DPHY0 + 0x110), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, DSI0 + 0x84), ==, 0);
+    qtest_writel(qts, DPHY0 + 0x11c, 0x1f1f);
+    qtest_writel(qts, DPHY0 + 0x130, 0x8fffffff);
+    g_assert_cmphex(qtest_readl(qts, DPHY0 + 0x110), ==, BIT(16));
+    g_assert_cmphex(qtest_readl(qts, DSI0 + 0x84) & 0x15, ==, 0x15);
+    qtest_writel(qts, DSI0, 3);
+    qtest_writel(qts, DSI0 + 0x20, 0x0105);
+    qtest_writel(qts, DSI0 + 0x20, 0x1105);
+    qtest_writel(qts, DSI0 + 0x20, 0x2905);
+    qtest_writel(qts, DSI0 + 0x80, 0x77);
+    qtest_writel(qts, DSI0, 1);
+    qtest_writel(qts, GPIO_C + 0x9c, BIT(17) | 1);
+    qtest_writel(qts, GPIO_C + 0x14, BIT(7));
 
     const uint32_t fill[] = {
         0x00300004, 0xffff0000,
@@ -1205,6 +1226,13 @@ static void test_de_page_flip(void)
     g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(5) | 1);
     g_assert_cmphex(qtest_readl(qts, CMU + 0x8c0), ==, gate);
     g_assert_cmphex(qtest_readl(qts, DE + 0x1060), ==, second);
+    qtest_writel(qts, GPIO_C + 0x10, BIT(7));
+#ifdef CONFIG_PIXMAN
+    static const uint8_t dark[] = { 0, 0, 0, 0, 0, 0 };
+    de_check_image(qts, dark);
+#endif
+    qtest_writel(qts, CMU + 0x8b8, BIT(16) | BIT(20));
+    g_assert_cmphex(qtest_readl(qts, DSI0 + 0x84), ==, 0);
     qtest_quit(qts);
 }
 
