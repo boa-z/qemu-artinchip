@@ -44,6 +44,19 @@ static const ArtInChipSyscfgReg syscfg_v11[] = {
 
 QEMU_BUILD_BUG_ON(ARRAY_SIZE(syscfg_v11) > ARRAY_SIZE(syscfg_v10));
 
+static const ArtInChipSyscfgReg syscfg_v21[] = {
+    { 0x020, 0x00000010, 0 },
+    { 0x400, 0x1f010000, 0 },
+    { 0x410, 0x60820002, 0 },
+    { 0x414, 0x00d10f70, 0 },
+    { 0x418, 0x60820002, 0 },
+    { 0x41c, 0x00d10f70, 0 },
+    { 0x420, 0x60820002, 0 },
+    { 0x424, 0x00d10f70, 0 },
+};
+
+QEMU_BUILD_BUG_ON(ARRAY_SIZE(syscfg_v21) > ARRAY_SIZE(syscfg_v10));
+
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipSyscfgState, ARTINCHIP_SYSCFG)
 
 struct ArtInChipSyscfgState {
@@ -53,14 +66,30 @@ struct ArtInChipSyscfgState {
     qemu_irq usb_device;
     uint32_t regs[ARRAY_SIZE(syscfg_v10)];
     bool v11;
+    bool v21;
 };
+
+static const ArtInChipSyscfgReg *artinchip_syscfg_regs(ArtInChipSyscfgState *s,
+                                                      size_t *count)
+{
+    if (s->v21) {
+        *count = ARRAY_SIZE(syscfg_v21);
+        return syscfg_v21;
+    }
+    if (s->v11) {
+        *count = ARRAY_SIZE(syscfg_v11);
+        return syscfg_v11;
+    }
+    *count = ARRAY_SIZE(syscfg_v10);
+    return syscfg_v10;
+}
 
 static uint64_t artinchip_syscfg_read(void *opaque, hwaddr offset,
                                      unsigned size)
 {
     ArtInChipSyscfgState *s = opaque;
-    const ArtInChipSyscfgReg *regs = s->v11 ? syscfg_v11 : syscfg_v10;
-    size_t count = s->v11 ? ARRAY_SIZE(syscfg_v11) : ARRAY_SIZE(syscfg_v10);
+    size_t count;
+    const ArtInChipSyscfgReg *regs = artinchip_syscfg_regs(s, &count);
 
     if (!clock_is_enabled(s->clock)) {
         return 0;
@@ -79,8 +108,8 @@ static void artinchip_syscfg_write(void *opaque, hwaddr offset, uint64_t value,
                                   unsigned size)
 {
     ArtInChipSyscfgState *s = opaque;
-    const ArtInChipSyscfgReg *regs = s->v11 ? syscfg_v11 : syscfg_v10;
-    size_t count = s->v11 ? ARRAY_SIZE(syscfg_v11) : ARRAY_SIZE(syscfg_v10);
+    size_t count;
+    const ArtInChipSyscfgReg *regs = artinchip_syscfg_regs(s, &count);
 
     if (!clock_is_enabled(s->clock)) {
         return;
@@ -132,8 +161,8 @@ static void artinchip_syscfg_init(Object *obj)
 static void artinchip_syscfg_reset(Object *obj, ResetType type)
 {
     ArtInChipSyscfgState *s = ARTINCHIP_SYSCFG(obj);
-    const ArtInChipSyscfgReg *regs = s->v11 ? syscfg_v11 : syscfg_v10;
-    size_t count = s->v11 ? ARRAY_SIZE(syscfg_v11) : ARRAY_SIZE(syscfg_v10);
+    size_t count;
+    const ArtInChipSyscfgReg *regs = artinchip_syscfg_regs(s, &count);
 
     for (unsigned index = 0; index < count; index++) {
         s->regs[index] = regs[index].reset;
@@ -155,6 +184,7 @@ static const VMStateDescription vmstate_artinchip_syscfg = {
 
 static const Property artinchip_syscfg_properties[] = {
     DEFINE_PROP_BOOL("v11", ArtInChipSyscfgState, v11, false),
+    DEFINE_PROP_BOOL("v21", ArtInChipSyscfgState, v21, false),
 };
 
 static void artinchip_syscfg_class_init(ObjectClass *klass, const void *data)

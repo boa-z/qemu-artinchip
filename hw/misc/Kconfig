@@ -8,6 +8,9 @@ config ARTINCHIP_CE
 config ARTINCHIP_CMU
     bool
 
+config ARTINCHIP_CMU_V31
+    bool
+
 config ARTINCHIP_CMU_V32
     bool
 
