@@ -18,6 +18,9 @@ config ARTINCHIP_CMU_V32
 config ARTINCHIP_AXICFG
     bool
 
+config ARTINCHIP_MBOX
+    bool
+
 config ARTINCHIP_MTOP
     bool
     select PTIMER

@@ -52,6 +52,9 @@ The four application I2C and two RT I2C controllers share the ArtInChip
 I2C master model with v2.0 identification, separate buses, CMU or PRCM
 gates and resets, and PLIC interrupts. I2C DMA and board-specific slaves
 are pending.
+Mailbox v1.1 exposes both application and real-time apertures and their
+paired 32-word FIFOs. The application interrupt is routed to PLIC 88.
+Real-time CPU interrupt delivery and debug loopback are pending.
 ADCIM v1.3 has CMU-controlled APB access and reset, module enable, calibration
 configuration and version registers. Analog calibration and conversion
 are pending.
@@ -101,14 +104,17 @@ The UDC test checks endpoint 7 FIFO accounting and flush, endpoint interrupt
 delivery and acknowledgement, and CMU reset.
 The I2C test checks independent domain gating, a write and repeated-start
 read of an EEPROM, the STOP interrupt and CMU reset.
+The mailbox test exchanges data between both apertures and checks completion
+and watermark status, the application interrupt and FIFO error handling.
 The RT UART test checks data loopback and delivery of the receive interrupt.
 
 An independent SPL diagnostic loads the vendor SPL into DDR and supplies
 the initial QSPI clock state. In that run, SPL loads the NAND FIT, OpenSBI
 enters U-Boot. U-Boot reads its environment, kernel and device tree from
 SPI NAND and enters the original Linux kernel. ADCIM v1.3, EPWM, all three
-DMA controllers, RT UART0, MTOP, AXICFG, UDC and I2C3 probe. Linux detects
-the SPI NAND chip and enumerates its partitions, then faults on the
-application mailbox interrupt-control write at ``0x104f0008``.
+DMA controllers, RT UART0, MTOP, AXICFG, UDC, I2C3 and the mailbox probe.
+Linux detects the SPI NAND chip and enumerates its partitions. Its remoteproc
+driver attaches to the shared rings. The next fault is a GPAI v2.2 register
+read at ``0x19251000``.
 DDR training, secondary-hart release, the E907 real-time core and boot
 through to a Linux shell remain outstanding.
