@@ -40,7 +40,15 @@
 #define AVC_V51_SPS         0x1020
 #define AVC_V51_SLICE       0x1028
 #define AVC_V51_FIRST_MB    0x102c
+#define AVC_V51_REF_COUNT   0x1034
 #define AVC_V51_DBLK        0x1038
+#define AVC_V51_REF_LIST    0x1054
+#define AVC_V51_CACHE_CTRL  0x10c0
+#define AVC_V51_CACHE_SIZE  0x10c4
+#define AVC_V51_CACHE_BUF   0x10c8
+#define AVC_V51_CACHE_CFG   0x10cc
+#define AVC_V51_CACHE_VALID BIT(5)
+#define AVC_V51_CACHE_WORDS 4
 #define AVC_V51_VLD_CTRL    0x1200
 #define AVC_V51_START_EXT   0x1208
 #define AVC_V51_END_EXT     0x1210
@@ -105,6 +113,7 @@ struct ArtInChipVEState {
     uint32_t avc_status;
     uint32_t avc_mb_count;
     uint8_t avc_v51_unsupported;
+    uint32_t avc_v51_cache[AVC_V51_CACHE_WORDS];
     ArtInChipVEAVC avc;
     ArtInChipVEJPEG jpeg;
     uint32_t jpeg_rgb;
@@ -440,7 +449,12 @@ static void ve_avc_try_start(ArtInChipVEState *s)
     }
 
 #ifdef CONFIG_ARTINCHIP_VE_AVC
-    if (!s->avc_v51_unsupported) {
+    uint32_t pps = s->avc.params[(AVC_PPS - AVC_SPS) / 4];
+    uint32_t slice = s->avc.params[(AVC_SLICE - AVC_SPS) / 4];
+    bool weighted_p = s->version == 0x501 && (pps & BIT(4)) &&
+                      extract32(slice, 8, 4) == 0;
+
+    if (!s->avc_v51_unsupported && !weighted_p) {
         count = artinchip_ve_decode_avc(&s->avc, s->avc_input,
                                        s->avc_control, s->jpeg.pic);
     }
@@ -467,6 +481,7 @@ static void ve_avc_reset(ArtInChipVEState *s)
     s->avc_status = 0;
     s->avc_mb_count = 0;
     s->avc_v51_unsupported = 0;
+    memset(s->avc_v51_cache, 0, sizeof(s->avc_v51_cache));
     memset(&s->avc, 0, sizeof(s->avc));
     memset(s->avc_input, 0, sizeof(s->avc_input));
     ve_update_irq(s);
@@ -714,6 +729,8 @@ static hwaddr ve_v51_avc_offset(hwaddr offset)
         return AVC_PPS;
     case 0x1044:
         return AVC_QP;
+    case AVC_V51_REF_LIST:
+        return AVC_REF_LIST;
     case 0x1204:
         return AVC_INPUT_START;
     case 0x120c:
@@ -737,11 +754,31 @@ static hwaddr ve_v51_avc_offset(hwaddr offset)
     }
 }
 
+static bool ve_v51_cache_load(ArtInChipVEState *s)
+{
+    uint32_t size = s->avc_v51_cache[1];
+    uint32_t buffer = s->avc_v51_cache[2];
+    uint32_t config = s->avc_v51_cache[3];
+    unsigned slot = extract32(config, 16, 5);
+    const uint32_t *pic = &s->jpeg.pic[slot * 5];
+
+    return !(config & (BIT(0) | BIT(1))) && pic[1] &&
+           !!(pic[0] & BIT(16)) == !!(config & BIT(2)) &&
+           extract32(size, 16, 3) && extract32(size, 20, 3) &&
+           extract32(buffer, 16, 8) && extract32(buffer, 8, 8) &&
+           (extract32(buffer, 0, 8) || (config & BIT(2))) &&
+           artinchip_ve_dma_range(pic[2], 1, false) &&
+           artinchip_ve_dma_range(pic[3], 1, false) &&
+           ((config & BIT(2)) || artinchip_ve_dma_range(pic[4], 1, false));
+}
+
 static bool ve_v51_avc_write(ArtInChipVEState *s, hwaddr offset, uint32_t value)
 {
     uint32_t *slice = &s->avc.params[(AVC_SLICE - AVC_SPS) / 4];
     uint32_t *sps = &s->avc.params[0];
+    uint32_t *deblock = &s->avc.params[(AVC_DEBLOCK - AVC_SPS) / 4];
     unsigned unsupported_bit;
+    unsigned slice_type;
 
     switch (offset) {
     case AVC_V51_CODEC:
@@ -774,21 +811,35 @@ static bool ve_v51_avc_write(ArtInChipVEState *s, hwaddr offset, uint32_t value)
                                            (value & (BIT(7) | BIT(15))) != 0);
         return true;
     case AVC_V51_SLICE:
+        slice_type = extract32(value, 8, 4);
         *slice = (*slice & ~AVC_V51_SLICE_MASK) |
                  (value & 0x1f00) | ((value & 3) << 3);
         s->avc_v51_unsupported = deposit32(s->avc_v51_unsupported, 4, 1,
-                                           extract32(value, 8, 4) != 2);
+                                           slice_type != 2 && slice_type != 0);
         return true;
     case AVC_V51_FIRST_MB:
         *sps = (*sps & ~BIT(31)) | (value & AVC_V51_FIRST_SLICE);
         *slice = deposit32(*slice, 5, 1, value >> 31);
         *slice = deposit32(*slice, 16, 1, (value & 0x00ff00ff) != 0);
         return true;
+    case AVC_V51_REF_COUNT:
+        *deblock = deposit32(*deblock, 12, 1, value & BIT(0));
+        *deblock = deposit32(*deblock, 24, 5, extract32(value, 16, 5));
+        return true;
     case AVC_V51_DBLK:
-        s->avc.params[(AVC_DEBLOCK - AVC_SPS) / 4] = value & 0x3ff;
+        *deblock = deposit32(*deblock, 0, 10, value);
         return true;
     case AVC_V51_CABAC:
         *slice = deposit32(*slice, 0, 2, value);
+        return true;
+    case AVC_V51_CACHE_CTRL:
+        s->avc_v51_cache[0] = value & 3;
+        if (s->avc_v51_cache[0] == 1 && ve_v51_cache_load(s)) {
+            s->avc_v51_cache[0] |= AVC_V51_CACHE_VALID;
+        }
+        return true;
+    case AVC_V51_CACHE_SIZE ... AVC_V51_CACHE_CFG:
+        s->avc_v51_cache[(offset - AVC_V51_CACHE_CTRL) / 4] = value;
         return true;
     case AVC_V51_VLD_CTRL:
         s->avc_control = deposit32(s->avc_control, 13, 1,
@@ -814,6 +865,9 @@ static uint64_t ve_read(void *opaque, hwaddr offset, unsigned size)
         hwaddr canonical = HWADDR_MAX;
 
         if (s->version == 0x501) {
+            if (offset >= AVC_V51_CACHE_CTRL && offset <= AVC_V51_CACHE_CFG) {
+                return s->avc_v51_cache[(offset - AVC_V51_CACHE_CTRL) / 4];
+            }
             if (offset == AVC_V51_IRQ_ENABLE) {
                 return extract32(s->avc_control, 3, 3);
             }
@@ -1004,7 +1058,7 @@ static void ve_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
         s->avc_input[(offset - AVC_INPUT_VALID) / 4] = value;
         return;
     case AVC_REF_LIST:
-        if (value & BIT(31)) {
+        if ((value & BIT(31)) && (s->version != 0x501 || (value & BIT(30)))) {
             unsigned index = extract32(value, 16, 5);
 
             if (index) {
@@ -1125,6 +1179,25 @@ static int ve_post_load(void *opaque, int version_id)
     return 0;
 }
 
+static bool ve_v51_cache_needed(void *opaque)
+{
+    ArtInChipVEState *s = opaque;
+
+    return s->version == 0x501;
+}
+
+static const VMStateDescription ve_v51_cache_vmstate = {
+    .name = TYPE_ARTINCHIP_VE "/v51-cache",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = ve_v51_cache_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_ARRAY(avc_v51_cache, ArtInChipVEState,
+                             AVC_V51_CACHE_WORDS),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription ve_vmstate = {
     .name = TYPE_ARTINCHIP_VE,
     .version_id = 10,
@@ -1165,6 +1238,10 @@ static const VMStateDescription ve_vmstate = {
                                AVC_REF_ENTRIES - 1, 9),
         VMSTATE_UINT8_V(avc_v51_unsupported, ArtInChipVEState, 10),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &ve_v51_cache_vmstate,
+        NULL,
     },
 };
 
