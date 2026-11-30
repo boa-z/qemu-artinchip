@@ -30,7 +30,11 @@ expose the ``sdmc0`` through ``sdmc2`` card buses. The CMU provides their
 clock and reset signals. Watchdog expiry raises the board reset and records
 the cause in WRI. The watchdog model uses a fixed 32 kHz tick. The two mapped
 RT XPWM instances support continuous PWM with PRCM clock and reset, a PWM
-output, polarity control and period-boundary updates. Pulse and FIFO modes
+output, polarity control and period-boundary updates. Four application
+XPWM v1.0 instances at ``0x11240000`` reuse the same model with independent
+CMU AHB gates and resets and PLIC interrupts 144 through 147. QTest checks
+the waveform, clock pause and resume, compare interrupt and reset. The
+stock Demo132 device tree disables these four nodes. Pulse and FIFO modes
 and the analog voltage regulator are outside the implemented model.
 The main-domain EPWM supports continuous up-counting on six channels,
 with A/B output actions, clock division, zero-count shadow updates,
