@@ -162,6 +162,8 @@ static bool de_v20_draw_yuv(DisplaySurface *surface, const uint32_t *layer,
     unsigned luma_stride = extract32(strides, 0, 16);
     unsigned chroma_stride = extract32(strides, 16, 16);
     bool planar = layout->chroma_planes == 2;
+    bool packed = layout->packed;
+    unsigned luma_bytes = width * (packed ? 2 : 1);
     unsigned chroma_width = DIV_ROUND_UP(width, layout->hsub);
     unsigned chroma_height = DIV_ROUND_UP(height, layout->vsub);
     unsigned chroma_bytes = chroma_width * (planar ? 1 : 2);
@@ -171,15 +173,16 @@ static bool de_v20_draw_yuv(DisplaySurface *surface, const uint32_t *layer,
     unsigned draw_w = scaled ? extract32(scaler[1], 0, 13) + 1 : width;
     unsigned draw_h = scaled ? extract32(scaler[1], 16, 13) + 1 : height;
     unsigned prev_y = UINT_MAX, prev_uv = UINT_MAX;
-    uint8_t line_y[DE_MAX_DIM], line_uv[2 * DE_MAX_DIM], line_v[DE_MAX_DIM];
+    uint8_t line_y[2 * DE_MAX_DIM], line_uv[2 * DE_MAX_DIM], line_v[DE_MAX_DIM];
     int matrix[3][4];
 
     if (!(layer[0] & DE_LAYER_CSC_ENABLE) || width > DE_MAX_DIM ||
-        height > DE_MAX_DIM || width > luma_stride ||
-        chroma_bytes > chroma_stride ||
+        height > DE_MAX_DIM || luma_bytes > luma_stride ||
+        (packed && (width & 1)) ||
         !artinchip_graphics_ram(luma, (height - 1) * (hwaddr)luma_stride +
-                                width, false) ||
-        !artinchip_graphics_ram(cb, chroma_span, false) ||
+                                luma_bytes, false) ||
+        (layout->chroma_planes && (chroma_bytes > chroma_stride ||
+         !artinchip_graphics_ram(cb, chroma_span, false))) ||
         (planar && !artinchip_graphics_ram(cr, chroma_span, false))) {
         return false;
     }
@@ -205,13 +208,18 @@ static bool de_v20_draw_yuv(DisplaySurface *surface, const uint32_t *layer,
                                                  chroma_height) :
                                    row / layout->vsub;
         hwaddr row_offset = row_uv * (hwaddr)chroma_stride;
+        const uint8_t *packed_uv = row_uv == row_y ? line_y : line_uv;
 
         if ((prev_y != row_y && dma_memory_read(&address_space_memory,
                                                luma + row_y *
                                                (hwaddr)luma_stride,
-                                               line_y, width,
+                                               line_y, luma_bytes,
                                                attrs) != MEMTX_OK) ||
-            (prev_uv != row_uv &&
+            (packed && row_uv != row_y &&
+             dma_memory_read(&address_space_memory,
+                             luma + row_uv * (hwaddr)luma_stride,
+                             line_uv, luma_bytes, attrs) != MEMTX_OK) ||
+            (layout->chroma_planes && prev_uv != row_uv &&
              (dma_memory_read(&address_space_memory, cb + row_offset,
                               line_uv, chroma_bytes, attrs) != MEMTX_OK ||
               (planar && dma_memory_read(&address_space_memory,
@@ -227,11 +235,23 @@ static bool de_v20_draw_yuv(DisplaySurface *surface, const uint32_t *layer,
             unsigned uv = scaled ? de_v20_sample(scaler + 6, col,
                                                  chroma_width) :
                                    col / layout->hsub;
-            unsigned u = line_uv[planar ? uv : 2 * uv + layout->swap_uv];
-            unsigned v = planar ? line_v[uv] :
-                                  line_uv[2 * uv + !layout->swap_uv];
+            unsigned y_sample = line_y[col_y];
+            unsigned u = 128, v = 128;
 
-            out[col] = artinchip_yuv_rgb(matrix, line_y[col_y], u, v);
+            if (packed) {
+                unsigned offset = artinchip_yuv422_cb_offset(layout);
+
+                y_sample = line_y[2 * col_y + layout->chroma_first];
+                u = packed_uv[4 * uv + offset];
+                v = packed_uv[4 * uv + (offset ^ 2)];
+            } else if (planar) {
+                u = line_uv[uv];
+                v = line_v[uv];
+            } else if (layout->chroma_planes) {
+                u = line_uv[2 * uv + layout->swap_uv];
+                v = line_uv[2 * uv + !layout->swap_uv];
+            }
+            out[col] = artinchip_yuv_rgb(matrix, y_sample, u, v);
         }
     }
     return true;
@@ -262,7 +282,7 @@ static bool de_v20_draw_rect(DisplaySurface *surface, const uint32_t *layer,
     if (layer[0] & BIT(1)) {
         return false;
     }
-    if (layout && layout->chroma_planes) {
+    if (layout) {
         return de_v20_draw_yuv(surface, layer, layer + addr,
                                layer[config + 2], x, y, width, height, layout);
     }
