@@ -160,6 +160,12 @@ space and range. QTest covers NV12, NV21 and invalid chroma DMA. An SDK
 library test blits NV12 to a DRM framebuffer and compares both the DMA
 result and the panel scanout. The conversion uses fixed-point BT.601 and
 BT.709 matrices. Silicon rounding and chroma filtering need validation.
+Linear gradient fills sample the 16-, 64- or 256-entry color table loaded
+by CMDQ. The model implements pad, reflect and repeat using the signed
+gradient origin and steps. QTest checks DMA output for all three spread
+modes, including negative phase. The model selects one table entry per
+pixel without interpolation. The unmodified SDK gradient DRM test checks
+the 1024-by-600 scanout with a 256-entry color table and edge padding.
 DE v2.0 port 0 fetches its command
 descriptors and scanout buffer from guest RAM. The display clock drives
 vblank and the pending buffer becomes active at the frame boundary. The
