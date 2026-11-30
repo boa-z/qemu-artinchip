@@ -129,7 +129,7 @@ static uint64_t artinchip_rtc_read(void *opaque, hwaddr offset, unsigned size)
     case RTC_ANALOG ... RTC_ANALOG + 12:
         return s->analog[(offset - RTC_ANALOG) / 4];
     case RTC_KEY:
-        return s->key;
+        return s->key == RTC_UNLOCK;
     case RTC_BACKUP ... RTC_BACKUP + 60:
         return s->backup[(offset - RTC_BACKUP) / 4];
     case RTC_COUNTER:

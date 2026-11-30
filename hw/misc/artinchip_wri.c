@@ -10,7 +10,10 @@
 #define WRI_FLAGS 0x000
 #define WRI_POR BIT(0)
 #define WRI_WATCHDOG BIT(10)
+#define WRI_BOOT_INFO 0x100
+#define WRI_SYS_BAK 0x104
 #define WRI_VERSION 0xffc
+#define WRI_VERSION_16 0x106
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipWRIState, ARTINCHIP_WRI)
 
@@ -19,6 +22,8 @@ struct ArtInChipWRIState {
     MemoryRegion mmio;
     uint32_t flags;
     uint32_t version;
+    uint32_t boot_info;
+    uint32_t sys_bak;
 };
 
 static uint64_t artinchip_wri_read(void *opaque, hwaddr offset, unsigned size)
@@ -30,11 +35,20 @@ static uint64_t artinchip_wri_read(void *opaque, hwaddr offset, unsigned size)
         return s->flags;
     case WRI_VERSION:
         return s->version;
-    default:
-        qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
-                      __func__, offset);
-        return 0;
+    case WRI_BOOT_INFO:
+        if (s->version == WRI_VERSION_16) {
+            return s->boot_info;
+        }
+        break;
+    case WRI_SYS_BAK:
+        if (s->version == WRI_VERSION_16) {
+            return s->sys_bak;
+        }
+        break;
     }
+    qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
+                  __func__, offset);
+    return 0;
 }
 
 static void artinchip_wri_write(void *opaque, hwaddr offset, uint64_t value,
@@ -44,6 +58,10 @@ static void artinchip_wri_write(void *opaque, hwaddr offset, uint64_t value,
 
     if (offset == WRI_FLAGS) {
         s->flags &= ~value;
+    } else if (s->version == WRI_VERSION_16 && offset == WRI_BOOT_INFO) {
+        s->boot_info = value;
+    } else if (s->version == WRI_VERSION_16 && offset == WRI_SYS_BAK) {
+        s->sys_bak = value;
     }
 }
 
@@ -77,6 +95,23 @@ static void artinchip_wri_init(Object *obj)
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->mmio);
 }
 
+static bool artinchip_wri_v16_needed(void *opaque)
+{
+    return ARTINCHIP_WRI(opaque)->version == WRI_VERSION_16;
+}
+
+static const VMStateDescription vmstate_artinchip_wri_v16 = {
+    .name = TYPE_ARTINCHIP_WRI "/v16",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_wri_v16_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(boot_info, ArtInChipWRIState),
+        VMSTATE_UINT32(sys_bak, ArtInChipWRIState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_artinchip_wri = {
     .name = TYPE_ARTINCHIP_WRI,
     .version_id = 1,
@@ -84,6 +119,10 @@ static const VMStateDescription vmstate_artinchip_wri = {
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(flags, ArtInChipWRIState),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_artinchip_wri_v16,
+        NULL
     },
 };
 

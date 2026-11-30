@@ -24,6 +24,9 @@ config JAZZ_LED
 config ARTINCHIP_DE
     bool
 
+config ARTINCHIP_DSI
+    bool
+
 config ARTINCHIP_DVP
     bool
     select DIGITAL_VIDEO
