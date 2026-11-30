@@ -1141,6 +1141,10 @@ static void test_udc(void)
     const uint32_t guest = DDR_BASE + 0xa000;
     const uint32_t peer = DDR_BASE + 0xb000;
     const uint32_t qh = DDR_BASE + 0xc000;
+    const uint32_t periodic_qh = qh + 0xd00;
+    const uint32_t periodic_qtd = periodic_qh + 0x80;
+    const uint32_t frame_list = DDR_BASE + 0xe000;
+    uint32_t frames[1024];
     uint8_t bulk_in[520];
     uint8_t received[sizeof(bulk_in)];
     uint32_t pending_token;
@@ -1229,6 +1233,34 @@ static void test_udc(void)
     qtest_memread(qts, peer, received, sizeof(received));
     g_assert_cmpmem(received, sizeof(received), bulk_in, sizeof(bulk_in));
     g_assert_cmphex(qtest_readl(qts, UDC_BASE + 0x2a4), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, UDC_BASE + 0x264), ==, BIT(0));
+    qtest_writel(qts, UDC_BASE + 0x264, BIT(0));
+
+    qtest_writel(qts, host + 0x10, 1);
+    qtest_clock_step(qts, 2000000);
+    for (unsigned index = 0; index < ARRAY_SIZE(frames); index++) {
+        frames[index] = cpu_to_le32(periodic_qh | 2);
+    }
+    qtest_memwrite(qts, frame_list, frames, sizeof(frames));
+    qtest_writel(qts, periodic_qh, 1);
+    qtest_writel(qts, periodic_qh + 4, (16 << 16) | 0x6105);
+    qtest_writel(qts, periodic_qh + 8, BIT(30) | 1);
+    qtest_writel(qts, periodic_qh + 0x10, periodic_qtd);
+    qtest_writel(qts, periodic_qh + 0x14, 1);
+    qtest_writel(qts, periodic_qtd, 1);
+    qtest_writel(qts, periodic_qtd + 4, 1);
+    qtest_writel(qts, periodic_qtd + 8, (8 << 16) | 0xd80);
+    qtest_writel(qts, periodic_qtd + 12, peer);
+    qtest_writel(qts, host + 0x24, frame_list);
+    qtest_writel(qts, guest, 0x0001a1);
+    qtest_writel(qts, guest + 4, 0);
+    qtest_writel(qts, UDC_BASE + 0x304, guest);
+    qtest_writel(qts, UDC_BASE + 0x2a4, BIT(19) | 8);
+    qtest_writel(qts, UDC_BASE + 0x224, 0x840c8010);
+    qtest_writel(qts, host + 0x10, 0x11);
+    qtest_clock_step(qts, 2000000);
+    g_assert_cmphex(qtest_readl(qts, periodic_qtd + 8) & 0x7fff00f8, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, peer), ==, 0x0001a1);
     g_assert_cmphex(qtest_readl(qts, UDC_BASE + 0x264), ==, BIT(0));
     qtest_writel(qts, UDC_BASE + 0x264, BIT(0));
 
