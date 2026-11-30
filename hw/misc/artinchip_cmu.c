@@ -68,6 +68,8 @@
 #define CMU_DDR_MASK    0x1fff1f
 #define CMU_DDRC_APB_CLOCK_ENABLE BIT(10)
 #define CMU_DDRC_APB_RESET_N BIT(11)
+#define CMU_DDR_PHY_CLOCK_ENABLE BIT(12)
+#define CMU_DDR_PHY_RESET_N BIT(13)
 #define CMU_DDR_PHY_APB_CLOCK_ENABLE BIT(14)
 #define CMU_DDR_PHY_APB_RESET_N BIT(15)
 #define CMU_PLL_COMMON_INDEX 7
@@ -127,6 +129,8 @@ struct ArtInChipCMUState {
     qemu_irq rtc_bus_enable;
     qemu_irq ddrc_apb_clock_enable;
     qemu_irq ddrc_apb_reset;
+    qemu_irq ddr_phy_clock_enable;
+    qemu_irq ddr_phy_reset;
     qemu_irq ddr_phy_apb_clock_enable;
     qemu_irq ddr_phy_apb_reset;
     qemu_irq syscfg_reset;
@@ -205,6 +209,9 @@ static void artinchip_cmu_update_ddr(ArtInChipCMUState *s)
     qemu_set_irq(s->ddrc_apb_clock_enable,
                  !!(s->ddr & CMU_DDRC_APB_CLOCK_ENABLE));
     qemu_set_irq(s->ddrc_apb_reset, !(s->ddr & CMU_DDRC_APB_RESET_N));
+    qemu_set_irq(s->ddr_phy_clock_enable,
+                 !!(s->ddr & CMU_DDR_PHY_CLOCK_ENABLE));
+    qemu_set_irq(s->ddr_phy_reset, !(s->ddr & CMU_DDR_PHY_RESET_N));
     qemu_set_irq(s->ddr_phy_apb_clock_enable,
                  !!(s->ddr & CMU_DDR_PHY_APB_CLOCK_ENABLE));
     qemu_set_irq(s->ddr_phy_apb_reset, !(s->ddr & CMU_DDR_PHY_APB_RESET_N));
@@ -707,6 +714,9 @@ static void artinchip_cmu_init(Object *obj)
                             "ddrc-apb-clock-enable", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->ddrc_apb_reset,
                             "ddrc-apb-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->ddr_phy_clock_enable,
+                            "ddr-phy-clock-enable", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->ddr_phy_reset, "ddr-phy-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->ddr_phy_apb_clock_enable,
                             "ddr-phy-apb-clock-enable", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->ddr_phy_apb_reset,

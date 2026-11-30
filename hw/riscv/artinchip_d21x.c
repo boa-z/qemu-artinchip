@@ -181,6 +181,10 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(ddr_phy), 0, 0x18500000);
     sysbus_mmio_map(SYS_BUS_DEVICE(ddr_phy), 1, 0x18400000);
+    qdev_connect_gpio_out_named(cmu, "ddr-phy-clock-enable", 0,
+                qdev_get_gpio_in_named(ddr_phy, "clock-enable", 0));
+    qdev_connect_gpio_out_named(cmu, "ddr-phy-reset", 0,
+                qdev_get_gpio_in_named(ddr_phy, "reset", 0));
     qdev_connect_gpio_out_named(cmu, "ddr-phy-apb-clock-enable", 0,
                 qdev_get_gpio_in_named(ddr_phy, "apb-clock-enable", 0));
     qdev_connect_gpio_out_named(cmu, "ddr-phy-apb-reset", 0,

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "qemu/osdep.h"
+#include "qemu/bitops.h"
 #include "qemu/log.h"
 #include "hw/core/resettable.h"
 #include "hw/core/sysbus.h"
@@ -10,7 +11,10 @@
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD21xDDRPHY, ARTINCHIP_D21X_DDR_PHY)
 
 #define PHY_MMIO_SIZE 0x10000
+#define PHY_PIR 0x004
+#define PHY_PIR_INIT BIT(0)
 #define PHY_PGSR0 0x010
+#define PHY_PGSR0_IDONE BIT(0)
 #define PHY_DX0_GCR 0x1c0
 #define PHY_DX1_GCR 0x200
 #define PHY_CONFIG_WORDS (PHY_DX1_GCR / 4 + 1)
@@ -44,6 +48,9 @@ struct ArtInChipD21xDDRPHY {
     bool ddrc_sw_done;
     uint32_t phy_config[PHY_CONFIG_WORDS];
     bool apb_clock;
+    bool core_clock;
+    bool core_reset;
+    bool init_pending;
 };
 
 static bool d21x_ddrc_config_register(hwaddr offset)
@@ -178,6 +185,7 @@ static uint32_t *d21x_phy_lcdlr(ArtInChipD21xDDRPHY *s, hwaddr offset)
 static uint32_t *d21x_phy_config_register(ArtInChipD21xDDRPHY *s, hwaddr offset)
 {
     switch (offset) {
+    case PHY_PIR:
     case 0x008:
     case 0x00c:
     case 0x018:
@@ -209,7 +217,8 @@ static MemTxResult d21x_phy_read(void *opaque, hwaddr offset, uint64_t *value,
         return MEMTX_ERROR;
     }
     if (offset == PHY_PGSR0) {
-        *value = 0;
+        *value = s->core_clock && !s->core_reset && !s->init_pending ?
+                 PHY_PGSR0_IDONE : 0;
         return MEMTX_OK;
     }
     reg = d21x_phy_config_register(s, offset);
@@ -233,6 +242,12 @@ static MemTxResult d21x_phy_write(void *opaque, hwaddr offset, uint64_t value,
     }
     if (offset == PHY_PGSR0) {
         return MEMTX_OK;
+    }
+    if (offset == PHY_PIR && (value & PHY_PIR_INIT) &&
+        s->core_clock && !s->core_reset) {
+        s->init_pending = true;
+        qemu_log_mask(LOG_UNIMP, "d21x-ddr-phy: PIR request 0x%08" PRIx64
+                      " pending\n", value);
     }
     reg = d21x_phy_config_register(s, offset);
     if (reg) {
@@ -269,9 +284,27 @@ static void d21x_phy_apb_reset(void *opaque, int line, int level)
     }
 }
 
+static void d21x_phy_core_clock(void *opaque, int line, int level)
+{
+    ArtInChipD21xDDRPHY *s = opaque;
+
+    s->core_clock = level;
+}
+
+static void d21x_phy_core_reset(void *opaque, int line, int level)
+{
+    ArtInChipD21xDDRPHY *s = opaque;
+
+    s->core_reset = level;
+    if (level) {
+        s->init_pending = false;
+    }
+}
+
 static void d21x_phy_reset(Object *obj, ResetType type)
 {
     d21x_phy_apb_reset(obj, 0, 1);
+    d21x_phy_core_reset(obj, 0, 1);
     d21x_ddrc_apb_reset(obj, 0, 1);
 }
 
@@ -288,6 +321,9 @@ static void d21x_phy_init(Object *obj)
     qdev_init_gpio_in_named(DEVICE(obj), d21x_phy_apb_clock,
                            "apb-clock-enable", 1);
     qdev_init_gpio_in_named(DEVICE(obj), d21x_phy_apb_reset, "apb-reset", 1);
+    qdev_init_gpio_in_named(DEVICE(obj), d21x_phy_core_clock,
+                           "clock-enable", 1);
+    qdev_init_gpio_in_named(DEVICE(obj), d21x_phy_core_reset, "reset", 1);
     qdev_init_gpio_in_named(DEVICE(obj), d21x_ddrc_apb_clock,
                            "ddrc-apb-clock-enable", 1);
     qdev_init_gpio_in_named(DEVICE(obj), d21x_ddrc_apb_reset,
@@ -296,7 +332,7 @@ static void d21x_phy_init(Object *obj)
 
 static const VMStateDescription d21x_phy_vmstate = {
     .name = TYPE_ARTINCHIP_D21X_DDR_PHY,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(lcdlr, ArtInChipD21xDDRPHY,
@@ -310,6 +346,9 @@ static const VMStateDescription d21x_phy_vmstate = {
         VMSTATE_UINT32_ARRAY_V(phy_config, ArtInChipD21xDDRPHY,
                                PHY_CONFIG_WORDS, 2),
         VMSTATE_BOOL_V(apb_clock, ArtInChipD21xDDRPHY, 2),
+        VMSTATE_BOOL_V(core_clock, ArtInChipD21xDDRPHY, 3),
+        VMSTATE_BOOL_V(core_reset, ArtInChipD21xDDRPHY, 3),
+        VMSTATE_BOOL_V(init_pending, ArtInChipD21xDDRPHY, 3),
         VMSTATE_END_OF_LIST()
     },
 };
