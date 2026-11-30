@@ -88,6 +88,39 @@ config ARTINCHIP_D13X_DEMO88
     select SSI_M25P80
     select SSI_W25N01GV
 
+config ARTINCHIP_D126
+    bool
+    default y
+    depends on RISCV32 && TCG
+    select ARTINCHIP_ADCIM
+    select ARTINCHIP_CMU_V32
+    select ARTINCHIP_DE
+    select ARTINCHIP_DMA
+    select ARTINCHIP_DSI
+    select ARTINCHIP_GE
+    select ARTINCHIP_GPIO
+    select ARTINCHIP_GPAI
+    select ARTINCHIP_GTC
+    select ARTINCHIP_I2C
+    select ARTINCHIP_QSPI
+    select ARTINCHIP_RTC
+    select ARTINCHIP_SDMC
+    select ARTINCHIP_SID
+    select ARTINCHIP_SYSCFG
+    select ARTINCHIP_TSEN
+    select ARTINCHIP_UART
+    select ARTINCHIP_UDC
+    select ARTINCHIP_USB_HOST
+    select ARTINCHIP_VE
+    select ARTINCHIP_WDT
+    select ARTINCHIP_WRI
+    select ARTINCHIP_XSPI
+    select GT911
+    select RISCV_ACLINT
+    select RISCV_CLIC
+    select SPLIT_IRQ
+    select SSI_M25P80
+
 config MICROCHIP_PFSOC
     bool
     default y

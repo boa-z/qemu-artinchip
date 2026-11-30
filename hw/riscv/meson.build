@@ -11,6 +11,8 @@ riscv_ss.add(when: 'CONFIG_ARTINCHIP_D213',
                             'artinchip_d21x_boot.c'))
 riscv_ss.add(when: 'CONFIG_ARTINCHIP_D13X_DEMO88',
              if_true: files('artinchip_d13x.c', 'artinchip_d13x_boards.c'))
+riscv_ss.add(when: 'CONFIG_ARTINCHIP_D126',
+             if_true: files('artinchip_d12p.c', 'artinchip_d126.c'))
 riscv_ss.add(when: 'CONFIG_OPENTITAN', if_true: files('opentitan.c'))
 riscv_ss.add(when: 'CONFIG_RISCV_VIRT', if_true: files('virt.c'))
 riscv_ss.add(when: 'CONFIG_RISCV_SERVER_PLATFORM_REF', if_true: files('server_platform_ref.c'))
