@@ -186,24 +186,33 @@ static size_t jpeg_write_header(const ArtInChipVEJPEG *s, VEJPEGDecode *job,
     return position - header;
 }
 
-static bool jpeg_rgb_layout(VEJPEGDecode *job, hwaddr address, unsigned stride)
+static bool jpeg_rgb_layout(VEJPEGDecode *job, hwaddr address, unsigned stride,
+                            unsigned width, unsigned height,
+                            unsigned scaled_width, unsigned scaled_height)
 {
     static const unsigned formats[] = { 0, 1, 2, 3, 8, 9, 14, 15 };
     VEJPEGPlane *plane = &job->plane[0];
+    bool swap = job->rotation & 1;
+    unsigned cols = swap ? height : width;
+    unsigned rows = swap ? width : height;
+    unsigned horiz = job->reverse_x ? scaled_width - cols : 0;
+    unsigned vert = job->reverse_y ? scaled_height - rows : 0;
+    unsigned x_offset, y_offset;
     unsigned row_bytes;
 
-    if (job->x_step != 1 || job->y_step != 1 || job->rotation ||
-        job->reverse_x || job->reverse_y) {
-        return false;
-    }
     job->rgb_format = formats[extract32(job->rgb_control, 1, 3)];
     job->pixel_bytes = artinchip_rgb_bytes(job->rgb_format);
-    row_bytes = job->width * job->pixel_bytes;
-    plane->address = address;
+    x_offset = (swap ? vert : horiz) * job->pixel_bytes;
+    y_offset = swap ? horiz : vert;
+    row_bytes = width * job->pixel_bytes;
+    plane->width = width;
+    plane->height = height;
+    plane->pitch = job->width * 3;
+    plane->address = address + x_offset + (hwaddr)y_offset * stride;
     plane->stride = stride;
-    return stride >= row_bytes &&
-           artinchip_ve_dma_range(address, row_bytes +
-                                  (job->height - 1) * stride, true);
+    return stride >= x_offset + row_bytes &&
+           artinchip_ve_dma_range(plane->address, row_bytes +
+                                  (height - 1) * stride, true);
 }
 
 static bool jpeg_job_layout(const ArtInChipVEJPEG *s, VEJPEGDecode *job)
@@ -288,12 +297,14 @@ static bool jpeg_job_layout(const ArtInChipVEJPEG *s, VEJPEGDecode *job)
     if (job->y_step > 1) {
         job->height = padded_height;
     }
-    if (rgb) {
-        return jpeg_rgb_layout(job, s->pic[5 * frame + 2], stride);
-    }
-    alignment = hsub == 1 && vsub == 1 ? 8 : 16;
+    alignment = !rgb && hsub == 1 && vsub == 1 ? 8 : 16;
     scaled_width = ROUND_UP(padded_width / job->x_step, alignment);
     scaled_height = ROUND_UP(padded_height / job->y_step, alignment);
+    if (rgb) {
+        return jpeg_rgb_layout(job, s->pic[5 * frame + 2], stride,
+                               out_width, out_height, scaled_width,
+                               scaled_height);
+    }
     for (unsigned comp = 0; comp < job->components; comp++) {
         VEJPEGPlane *plane = &job->plane[comp];
         unsigned xsub = comp ? hsub : 1;
@@ -337,13 +348,49 @@ static bool jpeg_job_layout(const ArtInChipVEJPEG *s, VEJPEGDecode *job)
     return true;
 }
 
+static uint8_t jpeg_sample(const VEJPEGDecode *job, const VEJPEGPlane *plane,
+                           unsigned x, unsigned y, unsigned channels,
+                           unsigned channel)
+{
+    bool swap = job->rotation & 1;
+    unsigned width = swap ? plane->height : plane->width;
+    unsigned height = swap ? plane->width : plane->height;
+    unsigned col = swap ? y : x;
+    unsigned row = swap ? x : y;
+    unsigned sum = 0;
+    unsigned area = job->x_step * job->y_step;
+    const uint8_t *sample;
+
+    if (job->reverse_x) {
+        col = width - 1 - col;
+    }
+    if (job->reverse_y) {
+        row = height - 1 - row;
+    }
+    sample = plane->data + row * job->y_step * plane->pitch +
+             col * job->x_step * channels + channel;
+    for (unsigned sy = 0; sy < job->y_step; sy++) {
+        for (unsigned sx = 0; sx < job->x_step; sx++) {
+            sum += sample[sy * plane->pitch + sx * channels];
+        }
+    }
+    return (sum + area / 2) / area;
+}
+
+static bool jpeg_transformed(const VEJPEGDecode *job)
+{
+    return job->x_step > 1 || job->y_step > 1 || job->rotation ||
+           job->reverse_x || job->reverse_y;
+}
+
 static bool jpeg_decode_rgb(VEJPEGDecode *job)
 {
     struct jpeg_decompress_struct *jpeg = &job->jpeg;
-    const VEJPEGPlane *plane = &job->plane[0];
+    VEJPEGPlane *plane = &job->plane[0];
     MemTxAttrs attrs = { .memory = true };
     uint32_t alpha = extract32(job->rgb_control, 8, 8) << 24;
-    unsigned row_bytes = job->width * job->pixel_bytes;
+    unsigned row_bytes = plane->width * job->pixel_bytes;
+    bool transformed = jpeg_transformed(job);
     uint8_t samples[JPEG_MAX_DIM * 3];
     uint8_t output[JPEG_MAX_DIM * 4];
     JSAMPROW scanline = samples;
@@ -354,15 +401,35 @@ static bool jpeg_decode_rgb(VEJPEGDecode *job)
         jpeg->output_height != job->height) {
         return false;
     }
-    while (jpeg->output_scanline < jpeg->output_height) {
-        hwaddr dest = plane->address + jpeg->output_scanline * plane->stride;
-
-        if (!jpeg_read_scanlines(jpeg, &scanline, 1)) {
+    if (transformed) {
+        plane->data = g_try_malloc_n(job->height, plane->pitch);
+        if (!plane->data) {
             return false;
         }
-        for (unsigned col = 0; col < job->width; col++) {
-            const uint8_t *rgb = samples + col * 3;
-            uint32_t pixel = alpha | (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+        for (unsigned row = 0; row < job->height; row++) {
+            JSAMPROW source = plane->data + row * plane->pitch;
+
+            if (!jpeg_read_scanlines(jpeg, &source, 1)) {
+                return false;
+            }
+        }
+    }
+    for (unsigned row = 0; row < plane->height; row++) {
+        hwaddr dest = plane->address + row * plane->stride;
+
+        if (!transformed && !jpeg_read_scanlines(jpeg, &scanline, 1)) {
+            return false;
+        }
+        for (unsigned col = 0; col < plane->width; col++) {
+            uint32_t pixel = alpha;
+
+            for (unsigned channel = 0; channel < 3; channel++) {
+                unsigned sample = transformed ?
+                    jpeg_sample(job, plane, col, row, 3, channel) :
+                    samples[col * 3 + channel];
+
+                pixel |= sample << (16 - channel * 8);
+            }
 
             artinchip_rgb_store(output + col * job->pixel_bytes,
                                 job->rgb_format, pixel);
@@ -418,39 +485,11 @@ static bool jpeg_decode_image(VEJPEGDecode *job, uint8_t *input, size_t size)
     return jpeg_finish_decompress(jpeg);
 }
 
-static uint8_t jpeg_sample(const VEJPEGDecode *job, const VEJPEGPlane *plane,
-                           unsigned x, unsigned y)
-{
-    bool swap = job->rotation & 1;
-    unsigned width = swap ? plane->height : plane->width;
-    unsigned height = swap ? plane->width : plane->height;
-    unsigned col = swap ? y : x;
-    unsigned row = swap ? x : y;
-    unsigned sum = 0;
-    unsigned area = job->x_step * job->y_step;
-    const uint8_t *sample;
-
-    if (job->reverse_x) {
-        col = width - 1 - col;
-    }
-    if (job->reverse_y) {
-        row = height - 1 - row;
-    }
-    sample = plane->data + row * job->y_step * plane->pitch + col * job->x_step;
-    for (unsigned sy = 0; sy < job->y_step; sy++) {
-        for (unsigned sx = 0; sx < job->x_step; sx++) {
-            sum += sample[sy * plane->pitch + sx];
-        }
-    }
-    return (sum + area / 2) / area;
-}
-
 static bool jpeg_store_planes(VEJPEGDecode *job)
 {
     uint8_t output[JPEG_MAX_DIM * 2];
     MemTxAttrs attrs = { .memory = true };
-    bool transformed = job->x_step > 1 || job->y_step > 1 ||
-                       job->rotation || job->reverse_x || job->reverse_y;
+    bool transformed = jpeg_transformed(job);
 
     for (unsigned comp = 0; comp < job->components; comp++) {
         VEJPEGPlane *plane = &job->plane[comp];
@@ -472,7 +511,7 @@ static bool jpeg_store_planes(VEJPEGDecode *job)
 
                     for (unsigned col = 0; col < plane->width; col++) {
                         output[col * channels + channel] =
-                            jpeg_sample(job, src, col, row);
+                            jpeg_sample(job, src, col, row, 1, 0);
                     }
                 }
                 samples = output;

@@ -400,6 +400,10 @@ static void test_ve_jpeg_rgb(void)
     const uint32_t output = PSRAM_BASE + 0x1000;
     const unsigned stride = 48;
     const uint8_t scan[] = { 0x0f, 0xff, 0xd9 };
+#ifdef CONFIG_ARTINCHIP_VE_JPEG
+    const uint8_t transform_scan[] = { 0x14, 0x03, 0xff, 0xd9 };
+    const unsigned transform_stride = 68;
+#endif
     QTestState *qts = qtest_init("-M artinchip-demo88-nand");
 
     qtest_memwrite(qts, PSRAM_BASE, scan, sizeof(scan));
@@ -456,6 +460,45 @@ static void test_ve_jpeg_rgb(void)
     qtest_writel(qts, VE_JPEG_START, 1);
     qtest_clock_step(qts, 10000);
     g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, VE_JPEG_ERROR);
+#ifdef CONFIG_ARTINCHIP_VE_JPEG
+    qtest_writel(qts, VE_JPEG_STATUS, 3);
+    qtest_memwrite(qts, PSRAM_BASE, transform_scan, sizeof(transform_scan));
+    qtest_memset(qts, output, 0x5a, 8 * transform_stride);
+    for (unsigned bank = 0; bank < 3; bank++) {
+        qtest_writel(qts, VE_BASE + 0x230, (bank << 10) | 3);
+        qtest_writel(qts, VE_BASE + 0x234, bank << 10);
+        qtest_writel(qts, VE_BASE + 0x238, 0);
+        qtest_writel(qts, VE_BASE + 0x238, bank == 2 ? 1 : 2);
+    }
+    qtest_writel(qts, VE_BASE + 0x230, (3 << 10) | 1);
+    qtest_writel(qts, VE_BASE + 0x234, (3 << 10) | 1);
+    qtest_writel(qts, VE_BASE + 0x238, 7);
+    qtest_writel(qts, VE_BASE + 0x214, (16 << 16) | 8);
+    qtest_writel(qts, VE_BASE + 0x24c, BIT(4) | 3);
+    qtest_writel(qts, VE_BASE + 0x250, BIT(4) | (1 << 2) | 1);
+    qtest_writel(qts, VE_BASE + 0x604, (4 << 16) | 8);
+    qtest_writel(qts, VE_BASE + 0x600, (4 << 17) | transform_stride);
+    qtest_writel(qts, VE_JPEG_START, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_VE_IP), ==, 1);
+    for (unsigned row = 0; row < 8; row++) {
+        uint32_t color = row < 4 ? 0x8080807f : 0x8888887f;
+
+        for (unsigned col = 0; col < transform_stride / 4; col++) {
+            uint32_t pixel = qtest_readl(qts, output + row * transform_stride +
+                                        col * 4);
+
+            g_assert_cmphex(pixel, ==, col >= 12 && col < 16 ? color :
+                            0x5a5a5a5a);
+        }
+    }
+    qtest_writel(qts, VE_JPEG_STATUS, 3);
+    qtest_writel(qts, VE_BASE + 0x600, (4 << 17) | 60);
+    qtest_writel(qts, VE_JPEG_START, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, VE_JPEG_ERROR);
+#endif
     qtest_quit(qts);
 }
 

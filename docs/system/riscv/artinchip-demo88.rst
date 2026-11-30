@@ -398,8 +398,13 @@ Support status
      - Partial v3.0 PNG and JPEG register windows, CMU clock/reset and
        interrupt routing. Baseline JPEG decode into packed RGB uses
        libjpeg and renders the stock boot logo and LVGL images. Packed
-       RGB scaling and rotation, crop, v3.0 JPEG encode and AVC are
-       unimplemented.
+       RGB supports power-of-two downscaling and the rotation and mirror
+       controls. QTest checks combined scaling and rotation, the aligned
+       output offset, stride padding and error status for a short stride.
+       The Luban-Lite ``pic_test`` command scaled a 384 by 256 color test
+       image by one half, rotated it clockwise and rendered the 128 by 192
+       result through GE and DE.
+       Clipping, v3.0 JPEG encode and AVC remain unimplemented.
    * - GT911 touchscreen
      - One absolute contact on I2C2 with reset and IRQ via GPIOA.
        QMP input opens the dashboard in the stock LVGL hub.
