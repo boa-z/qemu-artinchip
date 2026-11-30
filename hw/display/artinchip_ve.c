@@ -468,12 +468,11 @@ static void ve_finish(void *opaque)
 static void ve_jpeg_finish(void *opaque)
 {
     ArtInChipVEState *s = opaque;
+    unsigned control = s->jpeg.regs[JPG_CONTROL / 4];
+    bool encode = (control & JPG_ENC_MODE) == JPG_ENC_MODE;
     unsigned status = JPG_ERROR;
 
 #ifdef CONFIG_ARTINCHIP_VE_JPEG
-    unsigned control = s->jpeg.regs[JPG_CONTROL / 4];
-    bool encode = (control & JPG_ENC_MODE) == JPG_ENC_MODE;
-
     if (encode ? artinchip_ve_encode_jpeg(&s->jpeg) :
                  artinchip_ve_decode_jpeg(&s->jpeg, s->jpeg_rgb)) {
         status = JPG_DONE;
@@ -483,6 +482,7 @@ static void ve_jpeg_finish(void *opaque)
 #endif
     s->jpeg.regs[JPG_STATUS / 4] |= status;
     s->jpeg_pending = false;
+    trace_artinchip_ve_jpeg_finish(encode, status, s->jpeg.regs[JPG_SIZE / 4]);
     ve_update_irq(s);
 }
 
