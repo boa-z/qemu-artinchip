@@ -1854,6 +1854,18 @@ static void test_de_page_flip(void)
     de_check_image(qts, yuv);
 #endif
 
+    qtest_writel(qts, first, 0x80808080);
+    qtest_writel(qts, first + 4, 0x91f0515a);
+    qtest_writel(qts, DE + 0x1028, 4);
+    qtest_writel(qts, DE + 0x1064, CMU);
+    qtest_writel(qts, DE + 0x1110, 0x10000);
+    qtest_writel(qts, DE + 0x1000, BIT(16) | (0x28 << 8) | 1);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, 1);
+#ifdef CONFIG_PIXMAN
+    de_check_image(qts, yuv);
+#endif
+
     qtest_writel(qts, GPIO_C + 0x10, BIT(7));
 #ifdef CONFIG_PIXMAN
     static const uint8_t dark[] = { 0, 0, 0, 0, 0, 0 };

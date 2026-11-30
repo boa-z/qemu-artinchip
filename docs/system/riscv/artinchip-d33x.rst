@@ -162,13 +162,13 @@ programmed by the EK79007AD driver. GPIO C7 controls the backlight. The
 D-PHY model covers digital bring-up. The display clock mux supports
 PLL_FRA2 and DPLL0. QTest checks pixel contents, a page flip, display-clock
 switching, PHY gating, and backlight blanking.
-DE can also scan out opaque planar and semiplanar YUV. It fetches luma and
-chroma through independent DMA addresses with a luma stride and a shared
-chroma stride. It applies the programmed color conversion matrix and
+DE can also scan out opaque planar, semiplanar and packed YUV, including
+YUV400. Planar and semiplanar formats use independent luma and chroma DMA
+addresses. The model applies the programmed color conversion matrix and
 samples the scaler using its programmed phase and ratio. QTest checks
-NV12, NV21, YUV420P and NV16, including invalid Cr DMA and an NV16 chroma
-row selected by scaler phase. The SDK DRM driver presents YUV420P and
-NV16 with the expected 1024-by-600 scanout. The model uses nearest-neighbor
+NV12, NV21, YUV420P, NV16 and UYVY, including invalid Cr DMA and independent
+luma and chroma scaler rows. The SDK DRM driver presents YUV420P, NV16 and
+UYVY with the expected 1024-by-600 scanout. The model uses nearest-neighbor
 sampling. The hardware multi-tap scaler is pending.
 
 The stock Demo132 NAND kernel enables DRM but leaves
