@@ -27,6 +27,7 @@
 #include "hw/core/sysbus.h"
 #include "target/riscv/cpu.h"
 #include "hw/core/qdev-properties.h"
+#include "hw/intc/riscv_clic.h"
 #include "hw/riscv/riscv_hart.h"
 #include "qemu/error-report.h"
 
@@ -55,6 +56,8 @@ static const Property riscv_harts_props[] = {
                       uint64_t),
     DEFINE_PROP_LINK("memory", RISCVHartArrayState, memory,
                      TYPE_MEMORY_REGION, MemoryRegion *),
+    DEFINE_PROP_LINK("clic", RISCVHartArrayState, clic,
+                     TYPE_RISCV_CLIC, RISCVCLICState *),
 };
 
 static void riscv_harts_cpu_reset(void *opaque)
@@ -148,6 +151,7 @@ static bool riscv_hart_realize(RISCVHartArrayState *s, int idx,
     }
 
     s->harts[idx].env.mhartid = s->hartid_base + idx;
+    s->harts[idx].clic = s->clic;
     qemu_register_reset(riscv_harts_cpu_reset, &s->harts[idx]);
     return qdev_realize(DEVICE(&s->harts[idx]), NULL, errp);
 }
@@ -157,6 +161,10 @@ static void riscv_harts_realize(DeviceState *dev, Error **errp)
     RISCVHartArrayState *s = RISCV_HART_ARRAY(dev);
     int n;
 
+    if (s->clic && s->num_harts != 1) {
+        error_setg(errp, "A CLIC can be linked to only one hart");
+        return;
+    }
     s->harts = g_new0(RISCVCPU, s->num_harts);
 
 #if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
