@@ -9,6 +9,7 @@ test_riscv64_timeouts = {
 
 tests_riscv64_system_quick = [
   'artinchip_d213',
+  'artinchip_d33x',
   'thead_c907fd',
   'thead_c9xx',
   'migration',

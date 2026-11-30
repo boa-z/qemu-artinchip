@@ -69,6 +69,7 @@ undocumented; you can get a complete list by running
    riscv/artinchip-d126
    riscv/artinchip-d13x
    riscv/artinchip-d213
+   riscv/artinchip-d33x
    riscv/k230
    riscv/microblaze-v-generic
    riscv/microchip-icicle-kit
