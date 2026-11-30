@@ -359,6 +359,8 @@ from NAND; Linux 5.10.44 mounts UBIFS and reaches the console shell.
 
 Generate the SDK's burner image in a scratch directory. The SDK needs its
 usual image packaging dependencies and the host tools from the build.
+If the SDK checkout moved since the build, update absolute symlinks in the
+scratch copy to point into the current checkout before packaging.
 Do not pass an ``AIC.FW`` upgrade container to the NAND device: it is not
 a flash dump and contains packaging metadata and a UBIFS payload rather
 than the on-media UBI image.
@@ -367,11 +369,12 @@ than the on-media UBI image.
 
   sdk=/home/boa/Documents/luban-d211
   build="$sdk/output/d211_demo128_nand"
+  host="$build/host"
   scratch=$(mktemp -d)
   mkdir -p "$scratch/images/burner"
   cp -a "$build/images/." "$scratch/images/"
-  PYTHONDONTWRITEBYTECODE=1 PATH="$build/host/bin:$PATH" \
-    python3 "$sdk/tools/scripts/mk_image.py" \
+  PYTHONDONTWRITEBYTECODE=1 PATH="$host/bin:$host/sbin:$PATH" \
+    LD_LIBRARY_PATH="$host/lib" "$host/bin/python3" "$sdk/tools/scripts/mk_image.py" \
     -d "$scratch/images" -o "$scratch" -b
 
   python3 - "$scratch"/burner/d211_demo128_nand_page_2k_block_128k_v1.0.0.bin \
@@ -433,6 +436,25 @@ from the host backing file. This verifies USB1 high-speed enumeration,
 bulk I/O and filesystem persistence. The stock Linux tree configures
 USB0 as a device.
 
+Stock NAND regression
+~~~~~~~~~~~~~~~~~~~~~
+
+Supply the OOB-interleaved images from the preceding procedures to run
+both stock firmware tests. Each test checks the boot from reset to the
+guest shell. The RT-Thread test reads the read-only filesystem and writes
+and reads a file on ``/data``. The Linux test checks that the root
+filesystem is mounted read/write from UBIFS. The tests use temporary
+snapshots so the supplied NAND files can be reused.
+
+.. code-block:: sh
+
+  cd build-d213
+  QEMU_TEST_D213_RTTHREAD_NAND=/path/to/rtthread/nand.raw \
+    QEMU_TEST_D213_LINUX_NAND=/path/to/linux/nand.raw \
+    ./run ./pyvenv/bin/meson test --no-rebuild func-riscv64-artinchip_d213
+
+Each stock test skips when its image variable is unset.
+
 USB0 device mode
 ----------------
 
@@ -462,8 +484,10 @@ and physical USB host export remain open. Live migration with the optional
 bridge is disabled.
 
 The stock Luban 5.10.44 NAND image reaches the shell and registers
-``10200000.udc``. Its ADB startup currently faults on a misaligned UDC
-write. In ``aic_core_hw_init1()``, the vendor driver calls
+``10200000.udc``. The startup script can report ``-ENODEV`` if it binds
+the gadget before ``adbd`` has supplied the FunctionFS descriptors.
+Retrying the gadget bind from the shell reaches the UDC driver and
+faults on a misaligned write. In ``aic_core_hw_init1()``, the vendor driver calls
 ``aic_writel(gg, USBDEVFUNC, USBDEVFUNC_SFTDISCON)`` with the value and
 register arguments reversed, issuing a word store at offset ``0x2``.
 The stock image remains unattached in the loopback test. A separate

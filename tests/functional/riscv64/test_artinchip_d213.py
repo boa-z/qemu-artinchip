@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+import os
 import shutil
 import struct
 import subprocess
 from pathlib import Path
 
-from qemu_test import QemuSystemTest, wait_for_console_pattern
+from qemu_test import (QemuSystemTest, exec_command_and_wait_for_pattern,
+                       wait_for_console_pattern)
 
 
 class ArtInChipD213(QemuSystemTest):
@@ -131,6 +133,48 @@ class ArtInChipD213(QemuSystemTest):
         self.vm.shutdown()
         self.assertIn('D213 boot ROM: invalid AICP NAND page table',
                       self.vm.get_log())
+
+
+class ArtInChipD213StockNAND(QemuSystemTest):
+    def _boot_stock(self, image_var, markers, failure_message=None):
+        image = os.environ.get(image_var)
+        if not image:
+            self.skipTest(f'Set {image_var} to a stock D213 NAND backing file')
+        image = str(Path(image).resolve()).replace(',', ',,')
+        self.set_machine('artinchip-d213-evb')
+        self.require_accelerator('tcg')
+        self.vm.set_console()
+        drive = f'if=none,id=nand,format=raw,snapshot=on,file={image}'
+        self.vm.add_args('-accel', 'tcg', '-machine', 'boot-nand=on',
+                         '-audio', 'driver=none', '-nic', 'none',
+                         '-drive', drive,
+                         '-device', 'w25n01gv,bus=qspi0,drive=nand')
+        self.vm.launch()
+        for marker in markers:
+            wait_for_console_pattern(self, marker,
+                                     failure_message=failure_message)
+
+    def test_stock_rtthread_nand(self):
+        self._boot_stock('QEMU_TEST_D213_RTTHREAD_NAND',
+                         ('tinySPL (full)', 'FDT CRC32 verify OK.',
+                          'Welcome to ArtInChip Luban-Lite', 'aic />'))
+        output = exec_command_and_wait_for_pattern(self, 'ls /rodata', 'aic />')
+        self.assertIn(b'lvgl_data', output)
+        exec_command_and_wait_for_pattern(
+            self, 'echo qemu-d213-nand /data/qemu-check.txt', 'aic />')
+        output = exec_command_and_wait_for_pattern(
+            self, 'cat /data/qemu-check.txt', 'aic />')
+        self.assertIn(b'qemu-d213-nand', output)
+
+    def test_stock_linux_nand(self):
+        self._boot_stock('QEMU_TEST_D213_LINUX_NAND',
+                         ('U-Boot SPL', 'Jumping to U-Boot via RISC-V OpenSBI',
+                          'Starting kernel', 'Welcome to ArtInChip Luban Linux',
+                          '[aic@] #'), failure_message='Kernel panic')
+        output = exec_command_and_wait_for_pattern(
+            self, 'cat /proc/mounts', '[aic@] #',
+            failure_message='Kernel panic')
+        self.assertIn(b'ubi0:rootfs / ubifs rw,', output)
 
 
 if __name__ == '__main__':

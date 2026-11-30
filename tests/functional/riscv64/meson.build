@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 test_riscv64_timeouts = {
+  'artinchip_d213' : 450,
   'boston' : 120,
   'k230' : 120,
   'server_ref' : 120,
