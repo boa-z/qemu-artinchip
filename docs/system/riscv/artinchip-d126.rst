@@ -109,6 +109,11 @@ Model coverage
        the SDK's SPL U-disk option enabled
      - The stock demo disables the U-disk path. D126 gadget operation
        remains unverified
+   * - RTC v1.2.1
+     - RT-Thread date setting and warm-reset retention, one-shot alarm
+       via CLIC, and write-protected wake and backup registers
+     - RTC pin events, sleep and wake transitions, oscillator failure
+       and clock calibration effects are unmodeled
 
 Regression tests
 ----------------
@@ -122,6 +127,6 @@ build directory::
     func-riscv32-thead_e907fd
 
 The functional test builds the ROM from source. With the stock NOR fixture
-set, it checks cold boot, a file read, pixel output, QMP reset and a
-watchdog reset from the stock firmware. The
-malformed-header test uses a generated fixture.
+set, it checks cold boot, a file read, pixel output, RTC time setting
+and retention across QMP reset, and a watchdog reset from the stock
+firmware. The malformed-header test uses a generated fixture.

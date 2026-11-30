@@ -5,6 +5,7 @@
 #include "qemu/log.h"
 #include "qemu/timer.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/rtc/artinchip_rtc.h"
 #include "migration/vmstate.h"
@@ -13,24 +14,37 @@
 #define RTC_INIT            0x004
 #define RTC_IRQ_ENABLE      0x008
 #define RTC_IRQ_STATUS      0x00c
+#define RTC_IO1_CONFIG      0x010
+#define RTC_SLEEP_CONFIG    0x014
 #define RTC_TIME            0x020
 #define RTC_ALARM           0x030
 #define RTC_CALIBRATION     0x040
 #define RTC_ANALOG          0x050
 #define RTC_KEY             0x0fc
 #define RTC_BACKUP          0x100
+#define RTC_WAKE_ADDRESS    0x110
+#define RTC_WAKE_STATUS     0x130
+#define RTC_BOOT_INFO       0x134
 #define RTC_COUNTER         0x800
 #define RTC_DETECT          0x804
+#define RTC_OSC_IRQ_ENABLE  0x808
+#define RTC_OSC_IRQ_STATUS  0x80c
 #define RTC_VERSION         0x8fc
 #define RTC_SIZE            0x1000
 
 #define RTC_COUNT_ENABLE    BIT(0)
+#define RTC_CLOCK_SELECT    BIT(1)
 #define RTC_ALARM_ENABLE    BIT(2)
 #define RTC_IO_MASK         (3 << 4)
 #define RTC_IO_ALARM        (2 << 4)
 #define RTC_ALARM_IRQ       BIT(0)
 #define RTC_IO_STATUS       BIT(1)
 #define RTC_OSC_IRQ         BIT(2)
+#define RTC_IO1_EDGE_IRQS   (BIT(7) | BIT(6))
+#define RTC_IO_MUX          (BIT(7) | BIT(6))
+#define RTC_IO1_CONFIG_MASK (BIT(3) | BIT(2) | BIT(0))
+#define RTC_SLEEP_START     BIT(4)
+#define RTC_WAKE_STATUS_MASK (BIT(7) | BIT(4) | BIT(0))
 #define RTC_UNLOCK          0xac
 #define RTC_DETECT_RESET    0x0c000000
 
@@ -55,7 +69,10 @@ struct ArtInChipRTCState {
     uint8_t calibration[2];
     uint8_t analog[4];
     uint8_t backup[16];
+    uint8_t io1_config;
+    uint8_t osc_irq_enable;
     bool bus_enabled;
+    bool v121;
 };
 
 static uint64_t artinchip_rtc_elapsed(ArtInChipRTCState *s, int64_t now)
@@ -97,7 +114,7 @@ static void artinchip_rtc_alarm(void *opaque)
 
     s->control &= ~RTC_ALARM_ENABLE;
     s->irq_status |= RTC_ALARM_IRQ;
-    if ((s->control & RTC_IO_MASK) == RTC_IO_ALARM) {
+    if (!s->v121 && (s->control & RTC_IO_MASK) == RTC_IO_ALARM) {
         s->irq_status |= RTC_IO_STATUS;
     }
     artinchip_rtc_update_irq(s);
@@ -120,6 +137,17 @@ static uint64_t artinchip_rtc_read(void *opaque, hwaddr offset, unsigned size)
         return s->irq_enable;
     case RTC_IRQ_STATUS:
         return s->irq_status;
+    case RTC_IO1_CONFIG:
+        if (s->v121) {
+            return s->io1_config;
+        }
+        break;
+    case RTC_SLEEP_CONFIG:
+    case RTC_OSC_IRQ_STATUS:
+        if (s->v121) {
+            return 0;
+        }
+        break;
     case RTC_TIME ... RTC_TIME + 12:
         return extract32(s->time_set, (offset - RTC_TIME) * 2, 8);
     case RTC_ALARM ... RTC_ALARM + 12:
@@ -131,19 +159,29 @@ static uint64_t artinchip_rtc_read(void *opaque, hwaddr offset, unsigned size)
     case RTC_KEY:
         return s->key == RTC_UNLOCK;
     case RTC_BACKUP ... RTC_BACKUP + 60:
+        if (s->v121 && (offset < RTC_WAKE_ADDRESS || offset > RTC_BOOT_INFO)) {
+            return 0;
+        }
         return s->backup[(offset - RTC_BACKUP) / 4];
     case RTC_COUNTER:
         return (uint32_t)(s->seconds + artinchip_rtc_elapsed(
             s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)) / NANOSECONDS_PER_SECOND);
     case RTC_DETECT:
         return s->detect;
+    case RTC_OSC_IRQ_ENABLE:
+        if (s->v121) {
+            return s->osc_irq_enable;
+        }
+        break;
     case RTC_VERSION:
-        return 0x100;
+        return s->v121 ? 0x102 : 0x100;
     default:
-        qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
-                      __func__, offset);
-        return 0;
+        break;
     }
+
+    qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
+                  __func__, offset);
+    return 0;
 }
 
 static void artinchip_rtc_write(void *opaque, hwaddr offset, uint64_t value,
@@ -153,6 +191,7 @@ static void artinchip_rtc_write(void *opaque, hwaddr offset, uint64_t value,
     ArtInChipRTCState *s = opaque;
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     uint64_t elapsed;
+    uint8_t mask;
     unsigned index;
 
     if (!s->bus_enabled) {
@@ -179,20 +218,34 @@ static void artinchip_rtc_write(void *opaque, hwaddr offset, uint64_t value,
                 s->init = 0;
             }
         }
-        s->control = value & (RTC_IO_MASK | RTC_ALARM_ENABLE |
-                              RTC_COUNT_ENABLE);
+        mask = RTC_IO_MASK | RTC_ALARM_ENABLE | RTC_COUNT_ENABLE;
+        if (s->v121) {
+            mask |= RTC_IO_MUX | RTC_CLOCK_SELECT;
+        }
+        s->control = value & mask;
         artinchip_rtc_schedule(s, now);
         break;
     case RTC_INIT:
         s->init = value & 1;
         break;
     case RTC_IRQ_ENABLE:
-        s->irq_enable = value & (RTC_ALARM_IRQ | RTC_OSC_IRQ);
+        mask = RTC_ALARM_IRQ | (s->v121 ? RTC_IO1_EDGE_IRQS : RTC_OSC_IRQ);
+        s->irq_enable = value & mask;
         artinchip_rtc_update_irq(s);
         break;
     case RTC_IRQ_STATUS:
         s->irq_status &= ~value;
         artinchip_rtc_update_irq(s);
+        break;
+    case RTC_IO1_CONFIG:
+        if (s->v121) {
+            s->io1_config = value & RTC_IO1_CONFIG_MASK;
+        }
+        break;
+    case RTC_SLEEP_CONFIG:
+        if (s->v121 && (value & RTC_SLEEP_START)) {
+            qemu_log_mask(LOG_UNIMP, "artinchip-rtc: sleep is not modeled\n");
+        }
         break;
     case RTC_TIME ... RTC_TIME + 12:
         s->time_set = deposit32(s->time_set, (offset - RTC_TIME) * 2, 8, value);
@@ -209,14 +262,34 @@ static void artinchip_rtc_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case RTC_ANALOG ... RTC_ANALOG + 12:
         index = (offset - RTC_ANALOG) / 4;
-        s->analog[index] = value & analog_mask[index];
+        mask = analog_mask[index];
+        if (s->v121 && index == 0) {
+            mask &= ~BIT(6);
+        } else if (s->v121 && index == 3) {
+            mask |= BIT(3);
+        }
+        s->analog[index] = value & mask;
         break;
     case RTC_BACKUP ... RTC_BACKUP + 60:
+        if (s->v121) {
+            if (offset < RTC_WAKE_ADDRESS || offset > RTC_BOOT_INFO) {
+                break;
+            }
+            if (offset == RTC_WAKE_STATUS) {
+                value &= RTC_WAKE_STATUS_MASK;
+            }
+        }
         s->backup[(offset - RTC_BACKUP) / 4] = value;
         break;
     case RTC_DETECT:
         s->detect = value & 0x0fff0001;
         break;
+    case RTC_OSC_IRQ_ENABLE:
+        if (s->v121) {
+            s->osc_irq_enable = value & RTC_OSC_IRQ;
+        }
+        break;
+    case RTC_OSC_IRQ_STATUS:
     case RTC_COUNTER:
     case RTC_VERSION:
         break;
@@ -274,11 +347,22 @@ static void artinchip_rtc_finalize(Object *obj)
     timer_free(s->timer);
 }
 
+static void artinchip_rtc_realize(DeviceState *dev, Error **errp)
+{
+    ArtInChipRTCState *s = ARTINCHIP_RTC(dev);
+
+    if (s->v121) {
+        s->analog[0] = 0x03;
+        s->analog[3] = 0x01;
+    }
+}
+
 static void artinchip_rtc_reset(Object *obj, ResetType type)
 {
     ArtInChipRTCState *s = ARTINCHIP_RTC(obj);
 
     s->detect = RTC_DETECT_RESET;
+    s->osc_irq_enable = 0;
 }
 
 static void artinchip_rtc_reset_exit(Object *obj, ResetType type)
@@ -291,6 +375,25 @@ static int artinchip_rtc_post_load(void *opaque, int version_id)
     artinchip_rtc_update_irq(opaque);
     return 0;
 }
+
+static bool artinchip_rtc_v121_needed(void *opaque)
+{
+    ArtInChipRTCState *s = opaque;
+
+    return s->v121;
+}
+
+static const VMStateDescription vmstate_artinchip_rtc_v121 = {
+    .name = TYPE_ARTINCHIP_RTC "/v121",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_rtc_v121_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT8(io1_config, ArtInChipRTCState),
+        VMSTATE_UINT8(osc_irq_enable, ArtInChipRTCState),
+        VMSTATE_END_OF_LIST()
+    },
+};
 
 static const VMStateDescription vmstate_artinchip_rtc = {
     .name = TYPE_ARTINCHIP_RTC,
@@ -315,6 +418,14 @@ static const VMStateDescription vmstate_artinchip_rtc = {
         VMSTATE_TIMER_PTR(timer, ArtInChipRTCState),
         VMSTATE_END_OF_LIST()
     },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_artinchip_rtc_v121,
+        NULL
+    },
+};
+
+static const Property artinchip_rtc_properties[] = {
+    DEFINE_PROP_BOOL("v121", ArtInChipRTCState, v121, false),
 };
 
 static void artinchip_rtc_class_init(ObjectClass *klass, const void *data)
@@ -322,8 +433,10 @@ static void artinchip_rtc_class_init(ObjectClass *klass, const void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
     ResettableClass *rc = RESETTABLE_CLASS(klass);
 
+    dc->realize = artinchip_rtc_realize;
     dc->vmsd = &vmstate_artinchip_rtc;
     dc->user_creatable = false;
+    device_class_set_props(dc, artinchip_rtc_properties);
     rc->phases.hold = artinchip_rtc_reset;
     rc->phases.exit = artinchip_rtc_reset_exit;
 }

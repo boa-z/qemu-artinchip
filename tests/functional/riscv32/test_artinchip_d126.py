@@ -66,11 +66,17 @@ class ArtInChipD126(QemuSystemTest):
             self.skipTest('Set QEMU_TEST_D126_NOR to a stock D126 NOR image')
         self._launch(image)
         self._wait_for_shell()
+        exec_command_and_wait_for_pattern(self, 'date 2025 1 1 12 34 0',
+                                          'now: Wed Jan  1 12:34:00 2025')
+        wait_for_console_pattern(self, 'aic />')
         exec_command_and_wait_for_pattern(self, 'cat /data/readme.txt',
                                           'This is a file that stored in /data')
         self._check_scanout()
         self.vm.cmd('system_reset')
         self._wait_for_shell()
+        exec_command_and_wait_for_pattern(self, 'date',
+                                          'local time: Wed Jan  1 12:')
+        wait_for_console_pattern(self, 'aic />')
         exec_command_and_wait_for_pattern(self, 'test_wdt -s 2',
                                           'set timeout: 2')
         self._wait_for_shell(watchdog=True)

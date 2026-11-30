@@ -13,6 +13,7 @@
 #define QSPI 0x10400000
 #define XSPI 0x10300000
 #define DMA 0x10000000
+#define RTC 0x19030000
 #define CLIC_PENDING(irq) (0x20801000 + (irq) * 4)
 
 static void test_cmu_auth(void)
@@ -74,6 +75,67 @@ static void test_coret(void)
     g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(7)), ==, 1);
     qtest_writeq(qts, compare, UINT64_MAX);
     g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(7)), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_rtc(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t cmu_rtc = CMU_BASE + 0x908;
+    const uint32_t aon_irq_enable = RTC + 0x008;
+    const uint32_t aon_irq_status = RTC + 0x00c;
+    const uint32_t write_key = RTC + 0x0fc;
+    const uint32_t osc_irq_enable = RTC + 0x808;
+    const uint32_t irq = CLIC_PENDING(50);
+
+    g_assert_cmphex(qtest_readl(qts, RTC + 0x8fc), ==, 0x102);
+    g_assert_cmphex(qtest_readb(qts, RTC + 0x050), ==, 0x03);
+    g_assert_cmphex(qtest_readb(qts, RTC + 0x05c), ==, 0x01);
+    qtest_writeb(qts, RTC + 0x120, 0x55);
+    g_assert_cmphex(qtest_readb(qts, RTC + 0x120), ==, 0);
+
+    qtest_writeb(qts, write_key, 0xac);
+    qtest_writeb(qts, RTC + 0x010, 0xff);
+    g_assert_cmphex(qtest_readb(qts, RTC + 0x010), ==, 0x0d);
+    qtest_writeb(qts, RTC + 0x100, 0xff);
+    g_assert_cmphex(qtest_readb(qts, RTC + 0x100), ==, 0);
+    qtest_writeb(qts, RTC + 0x110, 0x78);
+    qtest_writeb(qts, RTC + 0x120, 0x55);
+    qtest_writeb(qts, RTC + 0x130, 0xff);
+    g_assert_cmphex(qtest_readb(qts, RTC + 0x130), ==, 0x91);
+    qtest_writeb(qts, RTC + 0x134, 0x31);
+
+    qtest_writeb(qts, RTC + 0x020, 100);
+    qtest_writeb(qts, RTC + 0x004, 1);
+    qtest_writeb(qts, RTC + 0x030, 101);
+    qtest_writeb(qts, aon_irq_enable, 0xff);
+    g_assert_cmphex(qtest_readb(qts, aon_irq_enable), ==, 0xc1);
+    qtest_writel(qts, osc_irq_enable, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, osc_irq_enable), ==, BIT(2));
+    qtest_writeb(qts, RTC, 0xff);
+    g_assert_cmphex(qtest_readb(qts, RTC), ==, 0xf7);
+    g_assert_cmphex(qtest_readl(qts, RTC + 0x800), ==, 100);
+    qtest_clock_step(qts, 999999999);
+    g_assert_cmphex(qtest_readb(qts, irq), ==, 0);
+    qtest_clock_step(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, RTC + 0x800), ==, 101);
+    g_assert_cmphex(qtest_readb(qts, aon_irq_status), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, RTC) & BIT(2), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, irq), ==, 1);
+    qtest_writeb(qts, aon_irq_status, 1);
+    g_assert_cmphex(qtest_readb(qts, irq), ==, 0);
+    qtest_writeb(qts, write_key, 0);
+
+    qtest_writel(qts, cmu_rtc, 0);
+    g_assert_cmphex(qtest_readl(qts, RTC + 0x800), ==, 0);
+    qtest_clock_step(qts, 1000000000);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, RTC + 0x800), ==, 102);
+    g_assert_cmphex(qtest_readb(qts, RTC + 0x010), ==, 0x0d);
+    g_assert_cmphex(qtest_readb(qts, RTC + 0x110), ==, 0x78);
+    g_assert_cmphex(qtest_readb(qts, RTC + 0x120), ==, 0x55);
+    g_assert_cmphex(qtest_readb(qts, RTC + 0x134), ==, 0x31);
+    g_assert_cmphex(qtest_readl(qts, osc_irq_enable), ==, 0);
     qtest_quit(qts);
 }
 
@@ -241,6 +303,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d126/xspi", test_xspi);
     qtest_add_func("/artinchip-d126/usb-host", test_usb_host);
     qtest_add_func("/artinchip-d126/coret", test_coret);
+    qtest_add_func("/artinchip-d126/rtc", test_rtc);
     qtest_add_func("/artinchip-d126/dma", test_dma);
     qtest_add_func("/artinchip-d126/dma-nor-fifo", test_dma_nor_fifo);
     return g_test_run();
