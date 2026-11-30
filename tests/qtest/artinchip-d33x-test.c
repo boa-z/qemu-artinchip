@@ -1830,9 +1830,29 @@ static void test_de_page_flip(void)
 #ifdef CONFIG_PIXMAN
     de_check_image(qts, yuv);
 #endif
-    qtest_writel(qts, DE + 0x1064, CMU);
+    qtest_writeb(qts, second, 90);
+    qtest_writeb(qts, payload, 240);
+    qtest_writel(qts, DE + 0x1068, payload);
+    qtest_writel(qts, DE + 0x1000, BIT(16) | (0x20 << 8) | 1);
+    qtest_clock_step(qts, 1000000);
+#ifdef CONFIG_PIXMAN
+    de_check_image(qts, yuv);
+#endif
+    qtest_writel(qts, DE + 0x1068, CMU);
     qtest_clock_step(qts, 1000000);
     g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(2) | 1);
+
+    qtest_writew(qts, second, 0x8080);
+    qtest_writew(qts, second + 2, 0xf05a);
+    qtest_writel(qts, DE + 0x1020, BIT(16) | 1);
+    qtest_writel(qts, DE + 0x1120, 0x10000);
+    qtest_writel(qts, DE + 0x1000, BIT(16) | (0x24 << 8) | 1);
+    qtest_writel(qts, DE + 0x10108, BIT(2) | 1);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, 1);
+#ifdef CONFIG_PIXMAN
+    de_check_image(qts, yuv);
+#endif
 
     qtest_writel(qts, GPIO_C + 0x10, BIT(7));
 #ifdef CONFIG_PIXMAN
