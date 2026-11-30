@@ -10,6 +10,7 @@
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/sifive_plic.h"
 #include "hw/misc/artinchip_cmu_v31.h"
+#include "hw/misc/artinchip_d33x_ddr.h"
 #include "hw/misc/artinchip_syscfg.h"
 #include "hw/misc/artinchip_wri.h"
 #include "hw/riscv/artinchip_d33x.h"
@@ -41,6 +42,8 @@
 #define D33X_GPIO_BASE 0x10700000
 #define D33X_RT_GPIO_BASE 0x01700000
 #define D33X_SYSCFG_BASE 0x18000000
+#define D33X_DDRC_BASE 0x18400000
+#define D33X_DDR_PHY_BASE 0x18500000
 #define D33X_RTC_BASE 0x09030000
 #define D33X_RTC_IRQ 33
 #define D33X_WRI_BASE 0x0900f000
@@ -81,6 +84,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *cmu = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *prcm = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *syscfg = qdev_new(TYPE_ARTINCHIP_SYSCFG);
+    DeviceState *ddr = qdev_new(TYPE_ARTINCHIP_D33X_DDR);
     DeviceState *rtc = qdev_new(TYPE_ARTINCHIP_RTC);
     DeviceState *wri = qdev_new(TYPE_ARTINCHIP_WRI);
     DeviceState *wdt = qdev_new(TYPE_ARTINCHIP_WDT);
@@ -127,6 +131,15 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     qdev_prop_set_bit(prcm, "rt-domain", true);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(prcm), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(prcm), 0, D33X_PRCM_BASE);
+
+    object_property_add_child(OBJECT(soc), "ddr", OBJECT(ddr));
+    qdev_connect_gpio_out_named(cmu, "ddr-apb-reset", 0,
+                               qdev_get_gpio_in_named(ddr, "apb-reset", 0));
+    qdev_connect_gpio_out_named(cmu, "ddr-apb-reset", 1,
+                               qdev_get_gpio_in_named(ddr, "apb-reset", 1));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(ddr), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(ddr), 0, D33X_DDRC_BASE);
+    sysbus_mmio_map(SYS_BUS_DEVICE(ddr), 1, D33X_DDR_PHY_BASE);
 
     for (unsigned index = 0; index < ARRAY_SIZE(rt_pwm_channels); index++) {
         unsigned channel = rt_pwm_channels[index];

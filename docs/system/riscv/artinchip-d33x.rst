@@ -8,8 +8,11 @@ W25N01GV-compatible SPI NAND interface. The SoC maps ROM and SRAM at
 
 The NAND boot ROM reads the ArtInChip AICP page table through the QSPI
 controller, verifies the PBP2 and PDAT data, and passes control to the vendor
-PBP2 in SRAM. Cold boot currently stops when PBP2 reads the DDR PHY register
-at ``0x18500288`` to check whether DDR has already been initialized.
+PBP2 in SRAM. PBP2 reads the DDR PHY cold-reset state at ``0x18500288``,
+selects the DDR3 parameters and programs the controller and PHY over APB.
+The model handles configuration readback, APB resets and the controller
+``SWCTL``/``SWSTAT`` handshake. Cold boot currently waits for DFI initialization
+completion at ``0x184001bc``. PHY readiness and training are pending.
 
 The SoC shares the ArtInChip SDMC and watchdog models. SDMC0 through SDMC2
 expose the ``sdmc0`` through ``sdmc2`` card buses. The CMU provides their
@@ -49,10 +52,12 @@ For direct Linux debugging, supply the SDK's ``fw_dynamic.elf`` with
 Validation status
 -----------------
 
-The functional tests cover entry into the vendor PBP2 and rejection of an
-invalid NAND page table. Set ``QEMU_TEST_D33X_NAND`` to the converted NAND
-backend and ``QEMU_TEST_RISCV64_GCC`` to the cross compiler to run both tests.
-The qtests cover clock authorization, NAND iDMA, SD card command response,
+The functional tests cover entry into vendor PBP2 DDR3 initialization and
+rejection of an invalid NAND page table. Set ``QEMU_TEST_D33X_NAND`` to the
+converted NAND backend and ``QEMU_TEST_RISCV64_GCC`` to the cross compiler
+to run both tests.
+The qtests cover clock authorization, DDR APB reset and register access,
+NAND iDMA, SD card command response,
 interrupt routing, SDMC reset, watchdog expiry, RT XPWM output timing and
 USB host role, reset and device connection detection.
 
