@@ -18,6 +18,7 @@ typedef struct ArtInChipSyscfgReg {
 
 #define SYSCFG_USB_PLL 0x400
 #define SYSCFG_USB0 0x40c
+#define SYSCFG_DDR_REXT 0x044
 #define SYSCFG_USB_PLL_ENABLE (BIT(18) | BIT(16))
 
 static const ArtInChipSyscfgReg syscfg_v10[] = {
@@ -25,7 +26,7 @@ static const ArtInChipSyscfgReg syscfg_v10[] = {
     { 0x024, 0x0f70ff0f, 0x00000009 },
     { 0x028, 0x0000007f, 0x00000043 },
     { 0x040, 0x00000f0f, 0x00000808 },
-    { 0x044, 0x000001ff, 0x00000136 },
+    { SYSCFG_DDR_REXT, 0x000001ff, 0x00000136 },
     { 0x048, 0x000001ff, 0x00000000 },
     { 0x04c, 0x000001ff, 0x00000160 },
     { 0x140, 0x0000ffff, 0x00000000 },
@@ -58,6 +59,7 @@ static const ArtInChipSyscfgReg syscfg_v21[] = {
     { 0x420, 0x60820002, 0 },
     { 0x424, 0x00d10f70, 0 },
     { SYSCFG_USB0, 0x00000001, 0x00000001 },
+    { SYSCFG_DDR_REXT, 0x000001ff, 0x00000136 },
 };
 
 QEMU_BUILD_BUG_ON(ARRAY_SIZE(syscfg_v21) > ARRAY_SIZE(syscfg_v10));

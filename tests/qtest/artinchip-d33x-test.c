@@ -193,6 +193,11 @@ static void test_board_registers(void)
     qtest_writel(qts, CMU + 0x800, BIT(20));
     qtest_writel(qts, SYSCFG + 0x400, UINT32_MAX);
     g_assert_cmphex(qtest_readl(qts, SYSCFG + 0x400), ==, 0x1f0dff31);
+    g_assert_cmphex(qtest_readl(qts, SYSCFG + 0x44), ==, 0x136);
+    qtest_writel(qts, SYSCFG + 0x44, 0xfffffe36);
+    g_assert_cmphex(qtest_readl(qts, SYSCFG + 0x44), ==, 0x36);
+    qtest_writel(qts, SYSCFG + 0x44, 0x136);
+    g_assert_cmphex(qtest_readl(qts, SYSCFG + 0x44), ==, 0x136);
     g_assert_cmphex(qtest_readl(qts, WRI + 0xffc), ==, 0x201);
     g_assert_cmphex(qtest_readl(qts, WRI + 0x10c), ==, 0);
     qtest_writel(qts, WRI + 0x10c, 128);

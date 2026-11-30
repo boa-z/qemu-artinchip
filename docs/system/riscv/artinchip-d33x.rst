@@ -15,7 +15,8 @@ The model handles configuration readback and APB resets. It commits
 and PHY core clocks and resets configured, it models DFI initialization
 as a digital handshake and exposes PHY readiness once the controller enters
 normal mode. Cold boot reaches the PBP2 ZQ calibration status read at
-``0x18500164``. ZQ calibration and data-lane training are pending.
+``0x18500164``. SYSCFG exposes the DDR reference resistor control that PBP2
+programs before ZQ. ZQ calibration and data-lane training are pending.
 
 The SoC shares the ArtInChip SDMC and watchdog models. SDMC0 through SDMC2
 expose the ``sdmc0`` through ``sdmc2`` card buses. The CMU provides their
