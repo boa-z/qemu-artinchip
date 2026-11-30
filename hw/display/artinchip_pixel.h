@@ -6,6 +6,21 @@
 #include "qemu/bitops.h"
 #include "qemu/bswap.h"
 
+static inline unsigned artinchip_pixel_alpha(uint32_t pixel, uint32_t ctrl)
+{
+    unsigned alpha = pixel >> 24;
+    unsigned global = ctrl >> 24;
+
+    switch (extract32(ctrl, 22, 2)) {
+    case 1:
+        return global;
+    case 2:
+        return (alpha * global + 127) / 255;
+    default:
+        return alpha;
+    }
+}
+
 typedef struct ArtInChipYUVLayout {
     unsigned hsub;
     unsigned vsub;

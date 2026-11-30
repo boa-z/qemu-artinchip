@@ -20,6 +20,7 @@ system_ss.add(when: 'CONFIG_ARTINCHIP_DSI', if_true: files('artinchip_dsi.c'))
 system_ss.add(when: 'CONFIG_ARTINCHIP_DVP', if_true: files('artinchip_dvp.c'))
 system_ss.add(when: 'CONFIG_DIGITAL_VIDEO', if_true: files('digital-video.c'))
 system_ss.add(when: 'CONFIG_ARTINCHIP_VE', if_true: [files('artinchip_ve.c'), zlib])
+system_ss.add(when: 'CONFIG_ARTINCHIP_ARTVG', if_true: files('artinchip_artvg.c'))
 if ve_jpeg.found()
   system_ss.add(when: 'CONFIG_ARTINCHIP_VE', if_true: [files('artinchip_ve_jpeg.c'), ve_jpeg])
 endif

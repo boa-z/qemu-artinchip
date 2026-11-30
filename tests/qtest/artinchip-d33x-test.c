@@ -35,6 +35,8 @@
 #define VE 0x18c00000
 #define VE_PNG (VE + 0x100)
 #define VE_IRQ 138
+#define ARTVG 0x18b00000
+#define ARTVG_IRQ 137
 #define EPWM 0x11200000
 #define EPWM_GLOBAL 0x1120f000
 #define DMA0 0x10000000
@@ -1009,6 +1011,102 @@ static void test_ve_png(void)
     qtest_quit(qts);
 }
 
+static void artvg_submit(QTestState *qts, const uint32_t *words,
+                         size_t count, unsigned offset)
+{
+    uint8_t commands[256];
+    unsigned length = count * sizeof(uint32_t);
+    unsigned first = MIN(length, sizeof(commands) - offset);
+
+    g_assert_cmpuint(length, <=, sizeof(commands));
+    for (unsigned index = 0; index < count; index++) {
+        stl_le_p(commands + index * 4, words[index]);
+    }
+    qtest_memwrite(qts, DDR + offset, commands, first);
+    if (first < length) {
+        qtest_memwrite(qts, DDR, commands + first, length - first);
+    }
+    qtest_writel(qts, ARTVG + 0x138, offset);
+    qtest_writel(qts, ARTVG + 0x13c, length);
+    qtest_writel(qts, ARTVG + 0x008, 1);
+}
+
+static void artvg_complete(QTestState *qts, unsigned status)
+{
+    g_assert_cmphex(qtest_readl(qts, ARTVG + 0x004), ==, status);
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, ARTVG_IRQ);
+    qtest_writel(qts, ARTVG + 0x004, status);
+    qtest_writel(qts, PLIC + 0x200004, ARTVG_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, 0);
+}
+
+static void test_artvg(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t output = DDR + 0x1000;
+    const uint32_t input = DDR + 0x2000;
+    const uint32_t gate = BIT(16) | BIT(17) | BIT(20) | BIT(22) | BIT(24);
+    const uint32_t fill[] = {
+        0x00300004, 0xff0000ff,
+        0x00100020, 0, 0, 0, BIT(14), 0, 0, 0, 0,
+        0x00b00004, 0,
+        0x01000020, 0, 0x00020002, 16, 1, output, 0, 0, 0,
+        0x00d00005, 0,
+    };
+    const uint32_t copy[] = {
+        0x00100020, 1, 0x00020002, 8, 0, input, 0, 0, 0,
+        0x00d00005, 0, 0,
+    };
+    const uint32_t blend[] = {
+        0x00100004, BIT(20) | 1,
+        0x00b00020, BIT(20) | 1, 0x00020002, 16, 1, output, 0, 0, 0,
+        0x00d00009, BIT(16) | (3 << 11) | (1 << 8) | 1, 0,
+    };
+    const uint32_t invalid[] = { 0x00080005, 1 };
+
+    qtest_memset(qts, output, 0x5a, 32);
+    qtest_writel(qts, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
+    qtest_writel(qts, CMU + 0x8c4, gate);
+    g_assert_cmphex(qtest_readl(qts, ARTVG + 0xffc), ==, 0x100);
+    qtest_writel(qts, PLIC + ARTVG_IRQ * 4, 1);
+    qtest_writel(qts, PLIC + 0x2000 + (ARTVG_IRQ / 32) * 4,
+                 BIT(ARTVG_IRQ % 32));
+    qtest_writel(qts, ARTVG, 3);
+    qtest_writel(qts, ARTVG + 0x130, DDR);
+    qtest_writel(qts, ARTVG + 0x134, 256);
+
+    artvg_submit(qts, fill, ARRAY_SIZE(fill), 240);
+    artvg_complete(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, output), ==, 0x5a5a5a5a);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff0000ff);
+    g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xff0000ff);
+    g_assert_cmphex(qtest_readl(qts, output + 28), ==, 0x5a5a5a5a);
+
+    qtest_writel(qts, input, 0xff00ff00);
+    qtest_writel(qts, input + 4, 0xff0000ff);
+    qtest_writel(qts, input + 8, 0xff12ab34);
+    qtest_writel(qts, input + 12, 0xff0000ff);
+    artvg_submit(qts, copy, ARRAY_SIZE(copy), 0);
+    artvg_complete(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff00ff00);
+    g_assert_cmphex(qtest_readl(qts, output + 20), ==, 0xff12ab34);
+
+    qtest_writel(qts, input + 4, 0x80ff0000);
+    artvg_submit(qts, blend, ARRAY_SIZE(blend), 0);
+    artvg_complete(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff80007f);
+
+    artvg_submit(qts, invalid, ARRAY_SIZE(invalid), 0);
+    artvg_complete(qts, 2);
+    g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff80007f);
+    qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(22));
+    g_assert_cmphex(qtest_readl(qts, ARTVG + 0xffc), ==, 0);
+    qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(24));
+    qtest_writel(qts, CMU + 0x8c4, gate);
+    g_assert_cmphex(qtest_readl(qts, ARTVG + 0x130), ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -1042,5 +1140,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/gtc", test_gtc);
     qtest_add_func("/artinchip-d33x/mbox", test_mbox);
     qtest_add_func("/artinchip-d33x/ve-png", test_ve_png);
+    qtest_add_func("/artinchip-d33x/artvg", test_artvg);
     return g_test_run();
 }
