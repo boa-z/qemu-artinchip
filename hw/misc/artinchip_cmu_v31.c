@@ -58,6 +58,8 @@
 #define CMU_XPWM0 0x990
 #define CMU_XPWM_COUNT 4
 #define CMU_XPWM3 (CMU_XPWM0 + 4 * (CMU_XPWM_COUNT - 1))
+#define CMU_DPLL0 0xe00
+#define CMU_DPLL0_CFG1 0xe04
 #define PRCM_PLL_INT 0xf00
 #define CMU_PLL_INT0 0xf00
 #define CMU_PLL_INT1 0xf10
@@ -77,6 +79,8 @@
 #define CMU_APB BIT(20)
 #define CMU_RESET_N BIT(24)
 #define CMU_APB_RESET_N BIT(25)
+#define CMU_DPLL_SUB_ENABLE BIT(31)
+#define CMU_DPLL_GATE BIT(28)
 #define CMU_PLL_ENABLE BIT(16)
 #define CMU_PLL_OUT BIT(18)
 #define CMU_PLL_FRAC_ENABLE BIT(20)
@@ -241,10 +245,23 @@ static void cmu_v31_update_display(ArtInChipCMUV31State *s, uint64_t pll_int1)
     uint32_t phy = s->regs[CMU_DPHY0 / 4];
     uint64_t de_parent = de & BIT(12) ?
         cmu_v31_pll_rate(s->regs[CMU_PLL_INT0 / 4], 0) : pll_int1;
-    uint64_t serial_rate = (sclk & (CMU_PRE | BIT(12))) == CMU_PRE ?
-        cmu_v31_pll_rate(s->regs[CMU_PLL_FRA2 / 4],
-                         s->regs[CMU_PLL_FRA2 / 4 + 1]) /
-            (extract32(sclk, 0, 6) + 1) : 0;
+    uint64_t serial_rate = 0;
+
+    if (sclk & CMU_PRE) {
+        if (sclk & BIT(12)) {
+            uint32_t cfg0 = s->regs[CMU_DPLL0 / 4];
+            uint32_t cfg1 = s->regs[CMU_DPLL0_CFG1 / 4];
+            uint32_t gates = CMU_DPLL_SUB_ENABLE | CMU_DPLL_GATE;
+
+            if ((cfg1 & gates) == gates) {
+                serial_rate = CMU_HOSC_HZ * extract32(cfg0, 0, 24) / 65536;
+            }
+        } else {
+            serial_rate = cmu_v31_pll_rate(s->regs[CMU_PLL_FRA2 / 4],
+                                           s->regs[CMU_PLL_FRA2 / 4 + 1]);
+        }
+        serial_rate /= extract32(sclk, 0, 6) + 1;
+    }
 
     qemu_set_irq(s->de_reset, !(de & CMU_RESET_N));
     qemu_set_irq(s->dsi0_reset, !(dsi & CMU_RESET_N));
@@ -543,6 +560,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
                            offset == CMU_DE || offset == CMU_DSI0 ||
                            offset == CMU_DPHY0 || offset == CMU_DISP0_SCLK ||
                            offset == CMU_DISP0_PIX || offset == CMU_PLL_INT0 ||
+                           offset == CMU_DPLL0 || offset == CMU_DPLL0_CFG1 ||
                            offset == CMU_PLL_FRA2 ||
                            offset == CMU_PLL_FRA2 + 4 ||
                            offset == CMU_PLL_FRA1 ||
