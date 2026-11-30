@@ -28,6 +28,7 @@ typedef struct ArtInChipDemo88BootConfig {
     const char *property;
     const char *property_desc;
     const char *rom;
+    bool gmac0_rtl8201f;
 } ArtInChipDemo88BootConfig;
 
 static const ArtInChipDemo88BootConfig demo88_nand_boot = {
@@ -42,6 +43,7 @@ static const ArtInChipDemo88BootConfig d133cbv_nor_boot = {
     .property = "boot-nor",
     .property_desc = "Boot from SPI NOR on QSPI0 CS0",
     .rom = D133CBV_NOR_ROM,
+    .gmac0_rtl8201f = true,
 };
 
 struct ArtInChipDemo88Class {
@@ -87,6 +89,7 @@ static void artinchip_demo88_init(MachineState *machine)
     object_initialize_child(OBJECT(board), "soc", &board->soc,
                             TYPE_ARTINCHIP_D13X_SOC);
     board->soc.uart0 = serial_hd(0);
+    board->soc.gmac0_rtl8201f = bc->boot->gmac0_rtl8201f;
     sysbus_realize(SYS_BUS_DEVICE(&board->soc), &error_fatal);
     touch = i2c_slave_new(TYPE_GT911, 0x5d);
     object_property_add_child(OBJECT(board), "touchscreen", OBJECT(touch));

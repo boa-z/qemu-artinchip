@@ -140,7 +140,8 @@ class ArtInChipD13x(QemuSystemTest):
         self.vm.set_console()
         drive = f'if=none,id=nor,format=raw,snapshot=on,file={backend}'
         self.vm.add_args('-accel', 'tcg', '-machine', 'boot-nor=on',
-                         '-audio', 'driver=none', '-drive', drive,
+                         '-audio', 'driver=none', '-nic', 'none',
+                         '-drive', drive,
                          '-device', 'w25q128,bus=qspi0,drive=nor')
         self.vm.launch()
 

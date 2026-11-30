@@ -18,6 +18,7 @@ struct ArtInChipD13xState {
     MemoryRegion brom;
     MemoryRegion sram;
     Chardev *uart0;
+    bool gmac0_rtl8201f;
     DeviceState *gpio;
     I2CBus *i2c[D13X_I2C_COUNT];
 };
