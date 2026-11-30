@@ -28,7 +28,20 @@
 #define PAGE_TABLE_ADDR 0x30040000
 #define IMAGE_BUFFER_ADDR 0x30040800
 #define PSRAM_BASE 0x40000000
+#ifdef ARTINCHIP_D126_ROM
+#define PSRAM_END 0x41000000
+#define PBP_ENTRY 0x30043000
+#define PRIVATE_ADDR 0x30040000
+#define PBP_MAGIC 0x32504250
+#define PRIVATE_MAGIC 0x54414450
+#define AUX_HEADER_LEN 32
+#define CMU_GTC 0x1802090c
+#define GTC_CONTROL 0x19050000
+#define XSPI_CONTROL 0x10300000
+#define XSPI_XIP_ENABLED 5
+#else
 #define PSRAM_END 0x40800000
+#endif
 #define NOR_SPL_PART_BYTES (512 * 1024)
 #define BOOT_SPI0_NOR 0x44
 #define BOOT_SPI0_NAND 0x45
@@ -218,9 +231,13 @@ static void start_spl(const ImageHeader *spl, uint32_t boot_source)
     for (size_t offset = 0; offset < spl->image_len; offset++) {
         destination[offset] = ((const uint8_t *)spl)[offset];
     }
+#ifdef ARTINCHIP_D126_ROM
+    boot_print("D126 boot ROM: SPI NOR SPL\r\n");
+#else
     boot_print(boot_source == BOOT_SPI0_NOR ?
                "Demo88 boot ROM: SPI NOR SPL\r\n" :
                "Demo88 boot ROM: SPI NAND SPL\r\n");
+#endif
     asm volatile ("fence.i" : : : "memory");
     entry = (void (*)(uint32_t, void *))spl->entry_point;
     entry(boot_source, spl->private_len ? destination + spl->private_offset
@@ -354,6 +371,70 @@ static void nor_boot(void)
 
 void demo88_boot(void)
 {
+#ifdef ARTINCHIP_D126_ROM
+    ImageHeader *header = (ImageHeader *)IMAGE_BUFFER_ADDR;
+    uint32_t *private = (uint32_t *)PRIVATE_ADDR;
+    uint32_t *pbp = (uint32_t *)(PBP_ENTRY - AUX_HEADER_LEN);
+    ImageHeader *spl;
+    void (*init_psram)(uint32_t, void *) =
+        (void (*)(uint32_t, void *))PBP_ENTRY;
+
+    MMIO32(CMU_GTC) = 0x1100000;
+    MMIO32(GTC_CONTROL) = 1;
+    MMIO32(CMU_QSPI0) = 0x1630000;
+    MMIO32(QSPI_CFG) = 0x83;
+    if (!nor_read(0, header, BOOT_HEADER_BYTES) ||
+        header->magic != BOOT_MAGIC || header->version != BOOT_HEADER_VERSION ||
+        header->signature || header->encryption ||
+        header->image_len < BOOT_HEADER_BYTES ||
+        header->image_len > NOR_SPL_PART_BYTES ||
+        !header->firmware_len ||
+        header->firmware_len > header->image_len - BOOT_HEADER_BYTES ||
+        header->pbp_len <= AUX_HEADER_LEN || header->pbp_len > 0x4800 ||
+        header->private_len <= AUX_HEADER_LEN || header->private_len > 0x800 ||
+        header->pbp_offset < BOOT_HEADER_BYTES + header->firmware_len ||
+        header->pbp_offset > header->image_len ||
+        header->pbp_len > header->image_len - header->pbp_offset ||
+        header->private_offset < header->pbp_offset + header->pbp_len ||
+        header->private_offset > header->image_len ||
+        header->private_len > header->image_len - header->private_offset ||
+        ((header->image_len | header->private_len | header->pbp_len |
+          header->private_offset | header->pbp_offset) & 3) ||
+        !nor_read(header->pbp_offset, pbp, header->pbp_len) ||
+        !nor_read(header->private_offset, private, header->private_len) ||
+        pbp[0] != PBP_MAGIC || pbp[2] != BOOT_HEADER_VERSION ||
+        pbp[3] != header->pbp_len ||
+        checksum(pbp, header->pbp_len) != UINT32_MAX ||
+        private[0] != PRIVATE_MAGIC || private[2] != BOOT_HEADER_VERSION ||
+        private[3] != header->private_len ||
+        checksum(private, header->private_len) != UINT32_MAX) {
+        boot_print("D126 boot ROM: invalid NOR boot resources\r\n");
+        return;
+    }
+    boot_print("D126 boot ROM: SPI NOR PBP2\r\n");
+    asm volatile ("fence.i" : : : "memory");
+    init_psram(BOOT_SPI0_NOR, private);
+    if ((MMIO32(XSPI_CONTROL) & XSPI_XIP_ENABLED) != XSPI_XIP_ENABLED) {
+        boot_print("D126 boot ROM: PSRAM XIP is disabled\r\n");
+        return;
+    }
+
+    if (header->load_address < PSRAM_BASE ||
+        header->load_address >= PSRAM_END ||
+        (header->load_address & 3) ||
+        header->image_len > PSRAM_END - header->load_address) {
+        boot_print("D126 boot ROM: invalid SPL load address\r\n");
+        return;
+    }
+    spl = (ImageHeader *)header->load_address;
+    if (!nor_read(0, spl, header->image_len) ||
+        !spl_valid(spl, header->image_len) ||
+        spl->load_address != (uintptr_t)spl) {
+        boot_print("D126 boot ROM: invalid SPL image\r\n");
+        return;
+    }
+    start_spl(spl, BOOT_SPI0_NOR);
+#else
     MMIO32(CMU_QSPI0) = 0x3100;
     MMIO32(QSPI_CFG) = 0x83;
     if (DEMO88_BOOT_NOR) {
@@ -361,4 +442,5 @@ void demo88_boot(void)
     } else {
         nand_boot();
     }
+#endif
 }
