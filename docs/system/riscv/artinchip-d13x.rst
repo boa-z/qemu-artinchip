@@ -394,8 +394,13 @@ Support status
    * - CLIC and core timer
      - Machine-mode edge and level sources, priority, thresholds,
        hardware vectoring, and interrupt nesting. The tests cover a
-       vectored edge interrupt and non-vectored timer nesting. Tail
-       chaining and privilege modes beyond machine mode are unimplemented.
+       vectored edge interrupt, non-vectored timer nesting, and ``mnxti``
+       tail chaining. The tail-chain path follows the XuanTie CLIC v0.8
+       reference by selecting enabled non-vectored requests above both the
+       saved interrupt level and the CLIC threshold. A write claims the
+       request and clears a pending edge. The CSR updates ``mstatus.MIE``
+       through CSR set and clear operations. The implementation covers
+       machine mode.
    * - SRAM, PSRAM and reset ROM window
      - One MiB of SRAM at ``0x30040000`` and 8 MiB of PSRAM at
        ``0x40000000``, based on the SDK linker map. The reset ROM
