@@ -540,6 +540,61 @@ static void test_ve_jpeg_rgb(void)
     qtest_quit(qts);
 }
 
+static void test_ve_jpeg_encode(void)
+{
+    const uint32_t output = PSRAM_BASE + 0x1000;
+    const uint8_t scan[] = {
+        0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 0x0f, 0xff, 0xd9,
+    };
+#ifdef CONFIG_ARTINCHIP_VE_JPEG
+    uint8_t actual[sizeof(scan)];
+#endif
+    QTestState *qts = qtest_init("-M artinchip-demo88-nor");
+
+    qtest_memset(qts, PSRAM_BASE, 128, 16 * 8);
+    qtest_memset(qts, output, 0x5a, sizeof(scan) + 1);
+    qtest_writel(qts, CMU_VE, 0x3100);
+    qtest_writel(qts, VE_BASE, 1);
+    qtest_writel(qts, VE_BASE + 0x008, 1);
+    qtest_writel(qts, VE_BASE + 0x00c, 1);
+    qtest_writel(qts, VE_BASE + 0x014, 1);
+    qtest_writel(qts, VE_BASE + 0x600, (4 << 17) | 16);
+    qtest_writel(qts, VE_BASE + 0x604, (16 << 16) | 8);
+    qtest_writel(qts, VE_BASE + 0x608, PSRAM_BASE);
+    qtest_writel(qts, VE_JPEG_CONTROL, 0x3318);
+    qtest_writel(qts, VE_BASE + 0x214, (16 << 16) | 8);
+    qtest_writel(qts, VE_BASE + 0x21c, 0x11500);
+    qtest_writel(qts, VE_BASE + 0x224, 3);
+    for (unsigned index = 0; index < 64; index++) {
+        qtest_writel(qts, VE_BASE + 0x22c, BIT(19) / 3);
+    }
+    qtest_writel(qts, VE_BASE + 0x230, 3);
+    for (unsigned index = 0; index < 512 + 12; index++) {
+        qtest_writel(qts, VE_BASE + 0x238,
+                     index == 0 || index == 512 ? 0 : 0xf0000);
+    }
+    qtest_writel(qts, VE_BASE + 0x398, output + sizeof(scan));
+    qtest_writel(qts, VE_BASE + 0x39c, output);
+    qtest_writel(qts, VE_BASE + 0x3a4, output);
+    qtest_writel(qts, VE_JPEG_IRQ_MASK, 3);
+    qtest_writel(qts, VE_JPEG_START, 1);
+    qtest_clock_step(qts, 10000);
+#ifdef CONFIG_ARTINCHIP_VE_JPEG
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, VE_BASE + 0x3a4), ==,
+                    output + sizeof(scan));
+    qtest_memread(qts, output, actual, sizeof(actual));
+    g_assert_cmpmem(actual, sizeof(actual), scan, sizeof(scan));
+#else
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG_STATUS), ==, VE_JPEG_ERROR);
+#endif
+    g_assert_cmphex(qtest_readb(qts, output + sizeof(scan)), ==, 0x5a);
+    g_assert_cmphex(qtest_readb(qts, CLIC_VE_IP), ==, 1);
+    qtest_writel(qts, VE_JPEG_STATUS, 3);
+    g_assert_cmphex(qtest_readb(qts, CLIC_VE_IP), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_gt911_route(void)
 {
     static const uint8_t id[] = { '9', '1', '1', 0 };
@@ -633,6 +688,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/sdmc-routes", test_sdmc_routes);
     qtest_add_func("/artinchip-demo88/ve-v30", test_ve_v30);
     qtest_add_func("/artinchip-demo88/ve-jpeg-rgb", test_ve_jpeg_rgb);
+    qtest_add_func("/artinchip-demo88/ve-jpeg-encode", test_ve_jpeg_encode);
     qtest_add_func("/artinchip-demo88/gt911-route", test_gt911_route);
     qtest_add_func("/artinchip-demo88/warm-reset-flags", test_warm_reset_flags);
     qtest_add_func("/artinchip-demo88/gpai-single-sample",

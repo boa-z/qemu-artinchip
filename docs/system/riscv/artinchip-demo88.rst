@@ -407,8 +407,12 @@ Support status
        Packed RGB clipping supports an input rectangle and an independent
        framebuffer offset. The Luban-Lite ``pic_crop_test`` command renders
        the clipped pixels directly into the UI framebuffer. Combining
-       clipping with scaling, rotation or mirroring remains unimplemented,
-       as do v3.0 JPEG encode and AVC.
+       clipping with scaling, rotation or mirroring remains unimplemented.
+       JPEG encoding shares the libjpeg backend with D213. The Demo88
+       QTest checks the v3.0 stream write pointer and IRQ. The Luban-Lite
+       ``jpeg_encode_test`` command writes a JPEG to SD after a Guest SDK
+       fix for unaligned stores in the JPEG header writer. AVC remains
+       unimplemented.
    * - GT911 touchscreen
      - One absolute contact on I2C2 with reset and IRQ via GPIOA.
        QMP input opens the dashboard in the stock LVGL hub.
