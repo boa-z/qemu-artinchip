@@ -440,7 +440,7 @@ static void ve_jpeg_finish(void *opaque)
     unsigned control = s->jpeg.regs[JPG_CONTROL / 4];
     bool encode = (control & JPG_ENC_MODE) == JPG_ENC_MODE;
 
-    if (encode ? (!s->v30 && artinchip_ve_encode_jpeg(&s->jpeg)) :
+    if (encode ? artinchip_ve_encode_jpeg(&s->jpeg) :
                  artinchip_ve_decode_jpeg(&s->jpeg, s->jpeg_rgb)) {
         status = JPG_DONE;
     }
