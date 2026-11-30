@@ -29,6 +29,7 @@
 #define SDMC_MASKED     0x040
 #define SDMC_RAW        0x044
 #define SDMC_FIFO_CFG   0x048
+#define SDMC_HOST_INFO  0x050
 #define SDMC_DMA_CFG    0x080
 #define SDMC_DMA_KICK   0x084
 #define SDMC_DMA_DESC   0x088
@@ -57,6 +58,7 @@
 #define CTRL_RESET      BIT(0)
 #define STAT_BUSY       BIT(9)
 #define STAT_EMPTY      BIT(2)
+#define HOST_INFO_WIDTH_32 BIT(7)
 #define IRQ_AUTO_STOP   BIT(14)
 #define IRQ_LOCK        BIT(12)
 #define IRQ_FIFO        BIT(11)
@@ -328,6 +330,8 @@ static uint64_t sdmc_read(void *opaque, hwaddr offset, unsigned size)
     switch (offset) {
     case SDMC_MASKED:
         return s->regs[SDMC_RAW / 4] & s->regs[SDMC_MASK / 4];
+    case SDMC_HOST_INFO:
+        return HOST_INFO_WIDTH_32;
     case SDMC_STATUS: {
         unsigned words = 0;
 
@@ -383,7 +387,12 @@ static void sdmc_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case SDMC_CONTROL:
         if (value & CTRL_RESET) {
-            sdmc_reset_regs(s);
+            s->remaining = 0;
+            s->regs[SDMC_CMD / 4] = 0;
+            memset(&s->regs[SDMC_RESP / 4], 0, 4 * sizeof(s->regs[0]));
+            s->regs[SDMC_CARD_BYTES / 4] = 0;
+            s->regs[SDMC_HOST_BYTES / 4] = 0;
+            s->regs[SDMC_RAW / 4] &= IRQ_CARD;
         }
         if (value & CTRL_FIFO_RESET) {
             s->remaining = 0;
