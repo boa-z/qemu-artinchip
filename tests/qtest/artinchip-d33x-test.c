@@ -1181,7 +1181,7 @@ static void test_de_page_flip(void)
 
     qtest_writel(qts, PLIC + DE_PORT0_IRQ * 4, 1);
     qtest_writel(qts, PLIC + 0x2010, BIT(DE_PORT0_IRQ % 32));
-    qtest_writel(qts, DE, BIT(12) | 1);
+    qtest_writel(qts, DE, 1);
     g_assert_cmphex(qtest_readl(qts, DE + 8), ==, BIT(31));
     qtest_writel(qts, DE + 8, BIT(31));
     qtest_writel(qts, DE + 0x10, 1);

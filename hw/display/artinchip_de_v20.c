@@ -35,7 +35,7 @@
 #define DE_V_PORCH 0x10118
 #define DE_SYNC 0x1011c
 #define DE_ENABLE BIT(0)
-#define DE_TIMING_ENABLE BIT(12)
+#define DE_DISPLAY_MODE_MASK (3U << 8)
 #define DE_VBLANK BIT(0)
 #define DE_UNDERFLOW BIT(2)
 #define DE_CMD_DONE BIT(4)
@@ -213,8 +213,8 @@ static uint64_t de_v20_period(ArtInChipDEV20State *s)
         extract32(sync, 16, 11);
 
     if (!clock_is_enabled(s->clock) || !clock_is_enabled(s->pixel_clock) ||
-        (s->regs[DE_CTRL / 4] & (DE_ENABLE | DE_TIMING_ENABLE)) !=
-            (DE_ENABLE | DE_TIMING_ENABLE) ||
+        !(s->regs[DE_CTRL / 4] & DE_ENABLE) ||
+        (s->regs[DE_CTRL / 4] & DE_DISPLAY_MODE_MASK) ||
         !(s->regs[DE_TIMING_CTRL / 4] & BIT(0))) {
         return 0;
     }
