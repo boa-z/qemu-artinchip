@@ -17,6 +17,7 @@
 #define VG_SRC 0x010
 #define VG_SRC_FUNC 0x01c
 #define VG_FILL_COLOR 0x030
+#define VG_AFFINE_MATRIX 0x058
 #define VG_DST 0x0b0
 #define VG_BLEND 0x0d0
 #define VG_COLOR_KEY 0x0d4
@@ -32,6 +33,9 @@
 #define VG_DONE BIT(0)
 #define VG_ERROR BIT(1)
 #define VG_SOLID_FILL BIT(14)
+#define VG_AFFINE BIT(16)
+#define VG_AFFINE_FRAC_BITS 16
+#define VG_AFFINE_UNIT (1 << VG_AFFINE_FRAC_BITS)
 #define VG_H_FLIP BIT(7)
 #define VG_V_FLIP BIT(6)
 #define VG_ROTATION_MASK (BIT(5) | BIT(4))
@@ -53,6 +57,35 @@ typedef struct VGSurface {
     unsigned format;
     unsigned bpp;
 } VGSurface;
+
+typedef struct VGAffineAxis {
+    int32_t col_step;
+    int32_t row_step;
+    int64_t origin;
+} VGAffineAxis;
+
+static bool vg_affine_axis(const uint32_t *regs, unsigned width,
+                          unsigned height, unsigned limit, VGAffineAxis *axis)
+{
+    int64_t cols, rows, first, last;
+
+    axis->col_step = sextract32(regs[0], 0, 26);
+    axis->row_step = sextract32(regs[1], 0, 26);
+    axis->origin = (int64_t)sextract32(regs[2], 0, 29) * 256;
+    cols = (int64_t)axis->col_step * (width - 1);
+    rows = (int64_t)axis->row_step * (height - 1);
+    first = axis->origin + MIN(cols, 0) + MIN(rows, 0);
+    last = axis->origin + MAX(cols, 0) + MAX(rows, 0);
+
+    return first >= 0 && last < (int64_t)limit * VG_AFFINE_UNIT;
+}
+
+static unsigned vg_affine_coord(const VGAffineAxis *axis, unsigned col,
+                                unsigned row)
+{
+    return (axis->origin + (int64_t)axis->col_step * col +
+            (int64_t)axis->row_step * row) >> VG_AFFINE_FRAC_BITS;
+}
 
 static bool vg_surface(const uint32_t *regs, bool source, bool write,
                        unsigned width, unsigned height, VGSurface *surface)
@@ -143,19 +176,21 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     bool alpha = blend & BIT(0);
     bool keying = blend & BIT(1);
     uint32_t key = s->regs[VG_COLOR_KEY / 4] & 0xffffff;
+    bool affine = func == VG_AFFINE;
     unsigned width = extract32(out[1], 0, 14);
     unsigned height = extract32(out[1], 16, 14);
     unsigned rotation = extract32(func, 4, 2);
     unsigned src_width = rotation & 1 ? height : width;
     unsigned src_height = rotation & 1 ? width : height;
     VGSurface input, background, output;
+    VGAffineAxis horizontal, vertical;
     g_autofree uint8_t *src_pixels = NULL;
     g_autofree uint8_t *dst_pixels = NULL;
     g_autofree uint8_t *line = NULL;
 
     if (!width || !height || width * height > *budget || width > 4096 ||
         height > 4096 ||
-        (fill ? func != VG_SOLID_FILL :
+        (fill ? func != VG_SOLID_FILL : !affine &&
          (func & ~(VG_ROTATION_MASK | VG_H_FLIP | VG_V_FLIP))) ||
         (out[0] & ~(MAKE_64BIT_MASK(8, 7) | MAKE_64BIT_MASK(2, 2))) ||
         (blend & ~(BIT(16) | MAKE_64BIT_MASK(8, 6) | BIT(1) | BIT(0))) ||
@@ -166,6 +201,19 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
         return false;
     }
     *budget -= width * height;
+    if (affine) {
+        const uint32_t *matrix = s->regs + VG_AFFINE_MATRIX / 4;
+
+        src_width = extract32(src[1], 0, 14);
+        src_height = extract32(src[1], 16, 14);
+        if (!src_width || !src_height || src_width > 4096 ||
+            src_height > 4096 || src_width * src_height > *budget ||
+            !vg_affine_axis(matrix, width, height, src_width, &horizontal) ||
+            !vg_affine_axis(matrix + 3, width, height, src_height, &vertical)) {
+            return false;
+        }
+        *budget -= src_width * src_height;
+    }
     if (!fill) {
         if (!(src[0] & BIT(0)) || (src[0] & (BIT(1) | BIT(6))) ||
             !vg_surface(src, true, false, src_width, src_height, &input)) {
@@ -200,13 +248,18 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
                 unsigned src_row = row;
                 unsigned src_index;
 
-                artinchip_pixel_unrotate(src_width, src_height, rotation,
-                                         &src_col, &src_row);
-                if (func & VG_H_FLIP) {
-                    src_col = src_width - 1 - src_col;
-                }
-                if (func & VG_V_FLIP) {
-                    src_row = src_height - 1 - src_row;
+                if (affine) {
+                    src_col = vg_affine_coord(&horizontal, col, row);
+                    src_row = vg_affine_coord(&vertical, col, row);
+                } else {
+                    artinchip_pixel_unrotate(src_width, src_height, rotation,
+                                             &src_col, &src_row);
+                    if (func & VG_H_FLIP) {
+                        src_col = src_width - 1 - src_col;
+                    }
+                    if (func & VG_V_FLIP) {
+                        src_row = src_height - 1 - src_row;
+                    }
                 }
                 src_index = src_row * src_width + src_col;
                 pixel = artinchip_rgb_load(src_pixels + src_index * input.bpp,
