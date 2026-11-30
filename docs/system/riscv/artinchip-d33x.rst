@@ -304,6 +304,10 @@ The experimental ``-smp 3`` configuration includes an E907F held at reset
 until the PRCM enables its clock and releases reset. The core uses a private
 CLIC, timer and SYSMAP over shared RAM and peripheral mappings. SYSMAP
 stores region boundaries and attributes without simulating cache policy.
+The PRCM reset entry defaults to ``0x30040000``. The mailbox functional test
+loads its RV32 program there and releases the core through PRCM. It checks
+the CLIC interrupt stack and restoration of registers through ``th.ipush``
+and ``th.ipop`` before sending the mailbox reply.
 This configuration assigns the E907F hart ID 2. The application harts and
 the real-time hart appear as separate GDB processes with RV64 and RV32
 register descriptions. Use ``target extended-remote`` to connect, then
@@ -311,4 +315,10 @@ register descriptions. Use ``target extended-remote`` to connect, then
 The SDK real-time image programs SYSMAP and reaches its first software
 interrupt, CLIC source 7. GDB observes a zero ``mscratch`` before entry.
 The interrupt entry exchanges it with the current stack pointer, producing
-a store fault in ``th.ipush`` before the handler completes.
+a store fault in ``th.ipush`` before the handler completes. Disabling the
+hardware exchange in a debugger allows the first handler to run, but the
+later CLIC source 3 handler exchanges the stack in software and faults on
+its first store. Initializing ``mscratch`` in a debugger before enabling
+interrupts allowed the stock Linux ``rsh help`` command and the RT-Thread
+response to traverse RPMsg. The real board's initial interrupt stack setup
+still needs to be verified.

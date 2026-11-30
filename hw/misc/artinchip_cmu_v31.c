@@ -14,6 +14,7 @@
 #define CMU_SIZE 0x1000
 #define CMU_CPU0 0x180
 #define PRCM_CPU_ENTRY 0x184
+#define PRCM_CPU_ENTRY_RESET 0x30040000
 #define CMU_CPU1 0x190
 #define CMU_CPU1_ENTRY 0x194
 #define CMU_WDOG 0x20c
@@ -730,6 +731,7 @@ static void cmu_v31_reset(Object *obj, ResetType type)
 
     memset(s->regs, 0, sizeof(s->regs));
     if (s->rt_domain) {
+        s->regs[PRCM_CPU_ENTRY / 4] = PRCM_CPU_ENTRY_RESET;
         s->regs[PRCM_RTC / 4] = CMU_APB;
         s->regs[PRCM_GTC / 4] = CMU_APB | CMU_RESET_N;
         s->regs[PRCM_AHB / 4] = 2;
