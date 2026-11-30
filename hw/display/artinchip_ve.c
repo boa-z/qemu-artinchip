@@ -55,6 +55,8 @@
 #define PNG_PALETTE_ADDR    0x4c
 #define PNG_RESET           0x50
 #define PNG_STATE           0x5c
+#define PNG_CLIP_BASE       0x60
+#define PNG_CLIP_SIZE       0x64
 #define PNG_CONSUMED_BITS   0xbc
 #define PNG_COUNTER         0xc0
 #define PNG_REG_WORDS       (PNG_COUNTER / 4 + 1)
@@ -96,6 +98,10 @@ struct ArtInChipVEState {
 typedef struct VEPNGLayout {
     unsigned width;
     unsigned height;
+    unsigned clip_x;
+    unsigned clip_y;
+    unsigned clip_width;
+    unsigned clip_height;
     unsigned depth;
     unsigned type;
     unsigned channels;
@@ -122,13 +128,15 @@ bool artinchip_ve_dma_range(hwaddr address, hwaddr size, bool write)
            !memory_region_is_rom(region);
 }
 
-static bool ve_png_layout(const uint32_t *regs, VEPNGLayout *layout)
+static bool ve_png_layout(const uint32_t *regs, bool v30, VEPNGLayout *layout)
 {
     static const unsigned channels[8] = { 1, 0, 3, 1, 2, 0, 4, 0 };
     static const unsigned formats[8] = { 0, 1, 2, 3, 8, 9, 14, 15 };
     uint32_t ctrl = regs[PNG_CONTROL / 4];
     uint32_t size = regs[PNG_SIZE / 4];
     uint32_t format = regs[PNG_FORMAT / 4];
+    uint32_t clip = regs[PNG_CLIP_SIZE / 4];
+    hwaddr limit = regs[PNG_OUT_LIMIT / 4];
     unsigned extent;
 
     if (format >= ARRAY_SIZE(formats)) {
@@ -145,17 +153,32 @@ static bool ve_png_layout(const uint32_t *regs, VEPNGLayout *layout)
     layout->pixel_bytes = artinchip_rgb_bytes(layout->format);
     layout->stride = regs[PNG_STRIDE / 4];
     layout->address = regs[PNG_OUT_ADDR / 4];
+    layout->clip_x = 0;
+    layout->clip_y = 0;
+    layout->clip_width = layout->width;
+    layout->clip_height = layout->height;
+    if (v30 && (clip & BIT(31))) {
+        uint32_t base = regs[PNG_CLIP_BASE / 4];
+
+        layout->clip_x = extract32(base, 16, 13);
+        layout->clip_y = extract32(base, 0, 13);
+        layout->clip_width = extract32(clip, 16, 13);
+        layout->clip_height = extract32(clip, 0, 13);
+    }
 
     if (!layout->width || !layout->height || !layout->channels ||
         layout->width > VE_MAX_DIM || layout->height > VE_MAX_DIM ||
+        !layout->clip_width || !layout->clip_height ||
+        layout->clip_x + layout->clip_width > layout->width ||
+        layout->clip_y + layout->clip_height > layout->height ||
         (layout->depth != 8 && layout->type != 0 && layout->type != 3) ||
-        layout->stride < layout->width * layout->pixel_bytes ||
+        layout->stride < layout->clip_width * layout->pixel_bytes ||
         layout->stride > UINT16_MAX) {
         return false;
     }
-    extent = (layout->height - 1) * layout->stride +
-             layout->width * layout->pixel_bytes;
-    return extent <= regs[PNG_OUT_LIMIT / 4] &&
+    extent = (layout->clip_height - 1) * layout->stride +
+             layout->clip_width * layout->pixel_bytes;
+    return extent + (v30 ? (hwaddr)layout->address : 0) <= limit &&
            artinchip_ve_dma_range(layout->address, extent, true);
 }
 
@@ -250,20 +273,26 @@ static bool ve_write_png(const VEPNGLayout *layout, uint32_t palette_address,
             return false;
         }
     }
-    for (unsigned row = 0; row < layout->height; row++) {
+    for (unsigned row = 0; row < layout->clip_y + layout->clip_height; row++) {
         uint8_t *line = raw + row * scanline + 1;
-        hwaddr address = layout->address + (hwaddr)row * layout->stride;
+        hwaddr address;
 
         ve_defilter(line, row ? line - scanline : NULL, layout->row_bytes,
                     step, line[-1]);
-        for (unsigned col = 0; col < layout->width; col++) {
-            uint32_t pixel = ve_png_pixel(layout, line, palette, col);
+        if (row < layout->clip_y) {
+            continue;
+        }
+        address = layout->address + (hwaddr)(row - layout->clip_y) *
+                  layout->stride;
+        for (unsigned col = 0; col < layout->clip_width; col++) {
+            uint32_t pixel = ve_png_pixel(layout, line, palette,
+                                          layout->clip_x + col);
 
             artinchip_rgb_store(output + col * layout->pixel_bytes,
                                 layout->format, pixel);
         }
         if (dma_memory_write(&address_space_memory, address, output,
-                             layout->width * layout->pixel_bytes,
+                             layout->clip_width * layout->pixel_bytes,
                              attrs) != MEMTX_OK) {
             return false;
         }
@@ -299,7 +328,7 @@ static unsigned ve_decode(ArtInChipVEState *s)
         return PNG_ERROR;
     }
     if (png) {
-        if (!ve_png_layout(regs, &layout)) {
+        if (!ve_png_layout(regs, s->v30, &layout)) {
             return PNG_ERROR;
         }
         capacity = (layout.row_bytes + 1) * layout.height;
@@ -344,7 +373,7 @@ static unsigned ve_decode(ArtInChipVEState *s)
             !ve_write_png(&layout, regs[PNG_PALETTE_ADDR / 4], output)) {
             return PNG_ERROR;
         }
-        regs[PNG_OUT_COUNT / 4] = layout.width * layout.height *
+        regs[PNG_OUT_COUNT / 4] = layout.clip_width * layout.clip_height *
                                   layout.pixel_bytes;
     } else {
         if (dma_memory_write(&address_space_memory, destination, output,
@@ -568,7 +597,7 @@ static void ve_jpeg_write(ArtInChipVEState *s, hwaddr reg, uint32_t value)
     }
 }
 
-static bool ve_png_rw(hwaddr offset)
+static bool ve_png_rw(hwaddr offset, bool v30)
 {
     switch (offset) {
     case PNG_CONTROL ... PNG_OUT_LIMIT:
@@ -576,6 +605,9 @@ static bool ve_png_rw(hwaddr offset)
     case PNG_FILTER_ADDR:
     case PNG_PALETTE_ADDR:
         return true;
+    case PNG_CLIP_BASE:
+    case PNG_CLIP_SIZE:
+        return v30;
     default:
         return false;
     }
@@ -705,7 +737,7 @@ static uint64_t ve_read(void *opaque, hwaddr offset, unsigned size)
     if (offset >= VE_JPEG_BASE && offset <= VE_JPEG_BASE + JPG_STREAM_BLOCKS) {
         return s->jpeg.regs[(offset - VE_JPEG_BASE) / 4];
     }
-    if (ve_png_rw(reg) || reg <= PNG_START || reg == PNG_OUT_COUNT ||
+    if (ve_png_rw(reg, s->v30) || reg <= PNG_START || reg == PNG_OUT_COUNT ||
         reg == PNG_CHECKSUM || reg == PNG_IN_VALID || reg == PNG_STATE ||
         reg == PNG_CONSUMED_BITS || reg == PNG_RESET) {
         return s->png[reg / 4];
@@ -888,7 +920,7 @@ static void ve_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
         }
         return;
     default:
-        if (ve_png_rw(reg)) {
+        if (ve_png_rw(reg, s->v30)) {
             if (!s->pending) {
                 s->png[reg / 4] = value;
             }
