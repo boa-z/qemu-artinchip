@@ -450,6 +450,14 @@ static void ve_avc_try_start(ArtInChipVEState *s)
         return;
     }
 
+    trace_artinchip_ve_avc_start(s->avc.params[0],
+                                s->avc.params[(AVC_SLICE - AVC_SPS) / 4],
+                                s->avc_input[0],
+                                s->avc_input[(AVC_INPUT_OFFSET -
+                                              AVC_INPUT_VALID) / 4],
+                                s->avc_input[(AVC_INPUT_BITS -
+                                              AVC_INPUT_VALID) / 4],
+                                s->avc_v51_unsupported);
 #ifdef CONFIG_ARTINCHIP_VE_AVC
     if (!s->avc_v51_unsupported) {
         count = artinchip_ve_decode_avc(&s->avc, s->avc_input,
@@ -815,6 +823,7 @@ static bool ve_v51_avc_write(ArtInChipVEState *s, hwaddr offset, uint32_t value)
                                            slice_type != 2 && slice_type != 0);
         return true;
     case AVC_V51_FIRST_MB:
+        trace_artinchip_ve_avc_v51_first_mb(value);
         *sps = (*sps & ~BIT(31)) | (value & AVC_V51_FIRST_SLICE);
         *slice = deposit32(*slice, 5, 1, value >> 31);
         *slice = deposit32(*slice, 16, 1, (value & 0x00ff00ff) != 0);
