@@ -35,6 +35,19 @@
 #define MAC_HASH_LOW    0x48
 #define MAC_ADDR_HIGH   0x50
 #define MAC_ADDR_LOW    0x54
+#define MAC_ADDR_COUNT  8
+#define MAC_ADDR_ENABLE BIT(31)
+#define MAC_ADDR_SOURCE BIT(30)
+#define FILTER_ALL      BIT(31)
+#define FILTER_HASH_OR_PERFECT BIT(10)
+#define FILTER_SOURCE   BIT(9)
+#define FILTER_INV_SRC  BIT(8)
+#define FILTER_NO_BCAST BIT(5)
+#define FILTER_ALL_MCAST BIT(4)
+#define FILTER_INV_DST  BIT(3)
+#define FILTER_HASH_MCAST BIT(2)
+#define FILTER_HASH_UCAST BIT(1)
+#define FILTER_PROMISC  BIT(0)
 #define MII_COMMAND     0x90
 #define MII_DATA        0x94
 #define TX_BASE         0xb0
@@ -283,27 +296,58 @@ static bool gmac_can_receive(NetClientState *nc)
            (s->regs[MAC_RX / 4] & 1) && (s->regs[DMA_RX / 4] & DMA_START);
 }
 
-static bool gmac_accept(ArtInChipGMAC *s, const uint8_t *buf)
+static bool gmac_address_match(const ArtInChipGMAC *s, const uint8_t *addr,
+                               bool source)
+{
+    uint32_t addr_low = ldl_le_p(addr);
+    uint16_t addr_high = lduw_le_p(addr + 4);
+
+    for (unsigned slot = source; slot < MAC_ADDR_COUNT; slot++) {
+        uint32_t high = s->regs[MAC_ADDR_HIGH / 4 + 2 * slot];
+        uint32_t low = s->regs[MAC_ADDR_LOW / 4 + 2 * slot];
+
+        if (slot && (!(high & MAC_ADDR_ENABLE) ||
+                     !!(high & MAC_ADDR_SOURCE) != source)) {
+            continue;
+        }
+        if (low == addr_low && (uint16_t)high == addr_high) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool gmac_accept(const ArtInChipGMAC *s, const uint8_t *buf)
 {
     uint32_t filter = s->regs[MAC_FILTER / 4];
-    uint8_t mac[6];
+    bool multicast = is_multicast_ether_addr(buf);
 
-    if (filter & (BIT(31) | BIT(0))) {
+    if (filter & (FILTER_ALL | FILTER_PROMISC)) {
         return true;
     }
-    if (is_broadcast_ether_addr(buf)) {
-        return !(filter & BIT(5));
+    if ((filter & FILTER_SOURCE) &&
+        gmac_address_match(s, buf + ETH_ALEN, true) ==
+        !!(filter & FILTER_INV_SRC)) {
+        return false;
     }
-    if (is_multicast_ether_addr(buf)) {
+    if (is_broadcast_ether_addr(buf)) {
+        return !(filter & FILTER_NO_BCAST);
+    }
+    if (multicast && (filter & FILTER_ALL_MCAST)) {
+        return true;
+    }
+    if (filter & (multicast ? FILTER_HASH_MCAST : FILTER_HASH_UCAST)) {
         uint32_t hash = ~net_crc32(buf, ETH_ALEN) >> 26;
         unsigned reg = hash >= 32 ? MAC_HASH_HIGH : MAC_HASH_LOW;
 
-        return (filter & BIT(4)) ||
-               ((filter & BIT(2)) && (s->regs[reg / 4] & BIT(hash % 32)));
+        if (s->regs[reg / 4] & BIT(hash % 32)) {
+            return true;
+        }
+        if (!(filter & FILTER_HASH_OR_PERFECT)) {
+            return false;
+        }
     }
-    stl_le_p(mac, s->regs[MAC_ADDR_LOW / 4]);
-    stw_le_p(mac + 4, s->regs[MAC_ADDR_HIGH / 4]);
-    return !memcmp(buf, mac, ETH_ALEN) != !!(filter & BIT(3));
+    return gmac_address_match(s, buf, false) != !!(filter & FILTER_INV_DST);
 }
 
 static ssize_t gmac_receive(NetClientState *nc, const uint8_t *buf, size_t len)
@@ -487,7 +531,7 @@ static void gmac_write(void *opaque, hwaddr offset, uint64_t value,
     case MAC_VLAN:
     case MAC_HASH_HIGH:
     case MAC_HASH_LOW:
-    case MAC_ADDR_HIGH ... MAC_ADDR_LOW + 7 * 8:
+    case MAC_ADDR_HIGH ... MAC_ADDR_LOW + (MAC_ADDR_COUNT - 1) * 8:
         s->regs[offset / 4] = value;
         break;
     default:
