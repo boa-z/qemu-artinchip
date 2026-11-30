@@ -324,6 +324,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
 
     udc = qdev_new(TYPE_ARTINCHIP_UDC);
     object_property_add_child(OBJECT(soc), "udc", OBJECT(udc));
+    qdev_prop_set_bit(udc, "np-tx-fifo", true);
     qdev_connect_clock_in(udc, "clock", qdev_get_clock_out(cmu, "usbd-clock"));
     qdev_connect_clock_in(udc, "phy-clock",
                           qdev_get_clock_out(cmu, "usbphy0-clock"));

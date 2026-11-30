@@ -54,6 +54,7 @@
 #define UDC_TUNE 0x8018
 
 #define UDC_DMA BIT(11)
+#define UDC_NP_FIFO_EMPTY_THRESHOLD BIT(10)
 #define UDC_CONF_RESERVED MAKE_64BIT_MASK(23, 4)
 #define UDC_GLOBAL_IRQ BIT(9)
 #define UDC_DISCONNECT BIT(1)
@@ -72,6 +73,7 @@
 #define UDC_IRQ_IN BIT(18)
 #define UDC_IRQ_ENUM BIT(13)
 #define UDC_IRQ_RESET BIT(12)
+#define UDC_IRQ_NP_TX_EMPTY BIT(5)
 #define UDC_IRQ_RX BIT(4)
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipUDC, ARTINCHIP_UDC)
@@ -101,6 +103,7 @@ struct ArtInChipUDC {
     uint16_t rx_read, rx_used;
     uint32_t rx_status, rx_done;
     bool v30;
+    bool np_tx_fifo;
     bool device_mode, set_address;
 };
 
@@ -112,10 +115,22 @@ static unsigned udc_num_eps(const ArtInChipUDC *s)
 static unsigned udc_tx_free(const ArtInChipUDC *s, unsigned ep)
 {
     unsigned offset = ep ? UDC_TX_SIZE_EP1 + (ep - 1) * 4 : UDC_TX_SIZE;
-    unsigned depth = s->v30 ? (s->regs[offset / 4] >> 16) * 4 : UDC_FIFO_BYTES;
-    unsigned capacity = MIN(depth, UDC_FIFO_BYTES);
+    unsigned depth = s->regs[offset / 4] >> 16;
+    bool programmed = s->v30 || (s->np_tx_fifo && !ep && depth);
+    unsigned bytes = programmed ? depth * 4 : UDC_FIFO_BYTES;
+    unsigned capacity = MIN(bytes, UDC_FIFO_BYTES);
 
     return capacity > s->tx_used[ep] ? (capacity - s->tx_used[ep]) / 4 : 0;
+}
+
+static bool udc_np_tx_empty(const ArtInChipUDC *s)
+{
+    unsigned used = s->tx_used[0];
+
+    if (s->regs[UDC_INIT / 4] & UDC_NP_FIFO_EMPTY_THRESHOLD) {
+        return !used;
+    }
+    return udc_tx_free(s, 0) >= DIV_ROUND_UP(used, 4);
 }
 
 static uint32_t udc_ep_summary(ArtInChipUDC *s)
@@ -140,6 +155,7 @@ static uint32_t udc_status(ArtInChipUDC *s)
     return s->regs[UDC_ISR / 4] |
            (endpoints & 0xffff ? UDC_IRQ_IN : 0) |
            (endpoints >> 16 ? UDC_IRQ_OUT : 0) |
+           (s->np_tx_fifo && udc_np_tx_empty(s) ? UDC_IRQ_NP_TX_EMPTY : 0) |
            (s->rx_status || s->rx_done ? UDC_IRQ_RX : 0);
 }
 
@@ -759,6 +775,7 @@ static const VMStateDescription vmstate_udc = {
 
 static const Property udc_properties[] = {
     DEFINE_PROP_BOOL("v30", ArtInChipUDC, v30, false),
+    DEFINE_PROP_BOOL("np-tx-fifo", ArtInChipUDC, np_tx_fifo, false),
 };
 
 static void udc_class_init(ObjectClass *klass, const void *data)
