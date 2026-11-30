@@ -3,6 +3,7 @@
 #include "qemu/osdep.h"
 #include "qemu/log.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/gpio/artinchip_gpio.h"
 #include "migration/vmstate.h"
@@ -51,6 +52,7 @@ struct ArtInChipGPIOState {
     qemu_irq irqs[GPIO_BANKS];
     qemu_irq pins[GPIO_BANKS * GPIO_PINS];
     qemu_irq pin_drive[GPIO_BANKS * GPIO_PINS];
+    bool contiguous_banks;
 };
 
 static bool gpio_is_input(uint32_t config)
@@ -113,10 +115,13 @@ static void gpio_set_input(void *opaque, int line, int level)
     qemu_set_irq(s->irqs[index], gpio_irq_status(bank) != 0);
 }
 
-static unsigned int gpio_bank_index(hwaddr addr)
+static unsigned int gpio_bank_index(ArtInChipGPIOState *s, hwaddr addr)
 {
     unsigned int group = addr / GPIO_BANK_STRIDE;
 
+    if (s->contiguous_banks) {
+        return MIN(group, GPIO_BANKS);
+    }
     return group == GPIO_BANK_PU ? GPIO_BANKS - 1 :
            group < GPIO_BANKS - 1 ? group : GPIO_BANKS;
 }
@@ -124,7 +129,7 @@ static unsigned int gpio_bank_index(hwaddr addr)
 static uint64_t artinchip_gpio_read(void *opaque, hwaddr addr, unsigned size)
 {
     ArtInChipGPIOState *s = opaque;
-    unsigned int index = gpio_bank_index(addr);
+    unsigned int index = gpio_bank_index(s, addr);
     unsigned int offset = addr % GPIO_BANK_STRIDE;
     const ArtInChipGPIOBank *bank;
     uint32_t mask = 0;
@@ -161,7 +166,7 @@ static void artinchip_gpio_write(void *opaque, hwaddr addr, uint64_t value,
                                  unsigned size)
 {
     ArtInChipGPIOState *s = opaque;
-    unsigned int index = gpio_bank_index(addr);
+    unsigned int index = gpio_bank_index(s, addr);
     unsigned int offset = addr % GPIO_BANK_STRIDE;
     ArtInChipGPIOBank *bank;
 
@@ -241,8 +246,10 @@ static void artinchip_gpio_reset(Object *obj, ResetType type)
         bank->irq_edges = 0;
         memset(bank->config, 0, sizeof(bank->config));
     }
-    for (unsigned int pin = 8; pin <= 11; pin++) {
-        s->banks[0].config[pin] = 0x336;
+    if (!s->contiguous_banks) {
+        for (unsigned int pin = 8; pin <= 11; pin++) {
+            s->banks[0].config[pin] = 0x336;
+        }
     }
     for (unsigned int index = 0; index < GPIO_BANKS; index++) {
         gpio_update_outputs(s, index);
@@ -287,12 +294,18 @@ static const VMStateDescription vmstate_artinchip_gpio = {
     },
 };
 
+static const Property gpio_properties[] = {
+    DEFINE_PROP_BOOL("contiguous-banks", ArtInChipGPIOState, contiguous_banks,
+                     false),
+};
+
 static void artinchip_gpio_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
     ResettableClass *rc = RESETTABLE_CLASS(klass);
 
     dc->vmsd = &vmstate_artinchip_gpio;
+    device_class_set_props(dc, gpio_properties);
     dc->user_creatable = false;
     rc->phases.hold = artinchip_gpio_reset;
 }

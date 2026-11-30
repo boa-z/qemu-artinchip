@@ -1,0 +1,256 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "qemu/osdep.h"
+#include "qemu/bitops.h"
+#include "qemu/log.h"
+#include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
+#include "hw/core/sysbus.h"
+#include "hw/misc/artinchip_cmu_v31.h"
+#include "migration/vmstate.h"
+
+#define CMU_SIZE 0x1000
+#define CMU_CPU0 0x180
+#define CMU_CPU1 0x190
+#define CMU_WDOG 0x20c
+#define CMU_DDR 0x210
+#define CMU_DDR_PHY 0x214
+#define CMU_QSPI0 0x460
+#define CMU_SYSCFG 0x800
+#define PRCM_RTC 0x908
+#define CMU_PLL_FRA0 0xf80
+#define CMU_WRITE_CONFIG 0xfe8
+#define CMU_WRITE_DISABLED 0xfec
+#define CMU_VERSION 0xffc
+#define CMU_WRITE_KEY 0xa1c
+#define CMU_DISABLE_KEY 0xd15
+#define CMU_AUTHORIZED BIT(16)
+#define CMU_MODULE BIT(16)
+#define CMU_PRE BIT(17)
+#define CMU_AHB BIT(21)
+#define CMU_APB BIT(20)
+#define CMU_RESET_N BIT(24)
+#define CMU_PLL_ENABLE BIT(16)
+#define CMU_PLL_OUT BIT(18)
+#define CMU_PLL_FRAC_ENABLE BIT(20)
+#define CMU_PLL_LOCK_DETECT BIT(2)
+#define CMU_PLL_LOCK_STATUS BIT(4)
+#define CMU_HOSC_HZ 24000000ULL
+
+OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipCMUV31State, ARTINCHIP_CMU_V31)
+
+struct ArtInChipCMUV31State {
+    SysBusDevice parent_obj;
+    MemoryRegion mmio;
+    uint32_t regs[CMU_SIZE / 4];
+    Clock *qspi;
+    Clock *syscfg;
+    qemu_irq qspi_enable;
+    qemu_irq qspi_reset;
+    qemu_irq rtc_enable;
+    bool rt_domain;
+};
+
+static bool cmu_v31_pll_status(hwaddr offset)
+{
+    switch (offset) {
+    case 0xf0c:
+    case 0xf1c:
+    case 0xf8c:
+    case 0xf9c:
+    case 0xfac:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool cmu_v31_write_protected(ArtInChipCMUV31State *s, hwaddr offset)
+{
+    if (offset == CMU_CPU0 || offset == CMU_WDOG) {
+        return true;
+    }
+    if (s->rt_domain) {
+        return offset == 0xd80 || offset == 0xd84;
+    }
+    return offset == CMU_CPU1 || offset == CMU_DDR || offset == CMU_DDR_PHY;
+}
+
+static void cmu_v31_update(ArtInChipCMUV31State *s)
+{
+    uint32_t gate = s->regs[CMU_QSPI0 / 4];
+    uint32_t pll = s->regs[CMU_PLL_FRA0 / 4];
+    uint32_t frac = s->regs[(CMU_PLL_FRA0 + 4) / 4];
+    uint64_t rate = 0;
+
+    if ((gate & (CMU_PRE | CMU_MODULE)) == (CMU_PRE | CMU_MODULE) &&
+        (pll & (CMU_PLL_ENABLE | CMU_PLL_OUT)) ==
+        (CMU_PLL_ENABLE | CMU_PLL_OUT)) {
+        unsigned div = (extract32(pll, 0, 1) + 1) *
+                       (extract32(pll, 4, 2) + 1);
+        uint64_t factor = (extract32(pll, 8, 8) + 1) * 0x1ffff;
+
+        if (frac & CMU_PLL_FRAC_ENABLE) {
+            factor += extract32(frac, 0, 17);
+        }
+        rate = CMU_HOSC_HZ * factor / 0x1ffff / div /
+               (extract32(gate, 0, 5) + 1);
+    }
+    clock_update_hz(s->qspi, rate);
+    clock_update_hz(s->syscfg, s->regs[CMU_SYSCFG / 4] & CMU_APB ?
+                    CMU_HOSC_HZ : 0);
+    qemu_set_irq(s->qspi_enable, (gate & (CMU_AHB | CMU_RESET_N)) ==
+                 (CMU_AHB | CMU_RESET_N));
+    qemu_set_irq(s->qspi_reset, !(gate & CMU_RESET_N));
+    qemu_set_irq(s->rtc_enable, s->rt_domain &&
+                 (s->regs[PRCM_RTC / 4] & CMU_APB));
+}
+
+static uint64_t cmu_v31_read(void *opaque, hwaddr offset, unsigned size)
+{
+    ArtInChipCMUV31State *s = opaque;
+    uint32_t val = s->regs[offset / 4];
+
+    if (offset == CMU_VERSION) {
+        return s->rt_domain ? 0x201 : 0x301;
+    }
+    if (cmu_v31_pll_status(offset) && (val & CMU_PLL_LOCK_DETECT) &&
+        (s->regs[(offset - 0xc) / 4] & CMU_PLL_ENABLE)) {
+        val |= CMU_PLL_LOCK_STATUS;
+    }
+    return val;
+}
+
+static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
+                          unsigned size)
+{
+    ArtInChipCMUV31State *s = opaque;
+    uint32_t *auth = &s->regs[CMU_WRITE_CONFIG / 4];
+    bool authorized = *auth == (CMU_AUTHORIZED | offset);
+
+    *auth &= ~CMU_AUTHORIZED;
+    if (offset == CMU_WRITE_CONFIG) {
+        unsigned key = extract32(value, 20, 12);
+
+        *auth = extract32(value, 0, 16);
+        if (key == CMU_WRITE_KEY && cmu_v31_write_protected(s, *auth)) {
+            *auth |= CMU_AUTHORIZED;
+        } else if (key == CMU_DISABLE_KEY && *auth == CMU_WDOG) {
+            s->regs[CMU_WRITE_DISABLED / 4] = 1;
+        }
+        return;
+    }
+    if (offset == CMU_VERSION || offset == CMU_WRITE_DISABLED ||
+        (offset == CMU_WDOG && s->regs[CMU_WRITE_DISABLED / 4])) {
+        return;
+    }
+    if (cmu_v31_write_protected(s, offset) && !authorized) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "artinchip-cmu-v31: unauthorized write to 0x%" HWADDR_PRIx
+                      "\n", offset);
+        return;
+    }
+    if (cmu_v31_pll_status(offset)) {
+        value &= 0xf;
+    }
+    s->regs[offset / 4] = value;
+    if (offset == CMU_QSPI0 || offset == CMU_SYSCFG || offset == PRCM_RTC ||
+        offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0 + 4) {
+        cmu_v31_update(s);
+    }
+}
+
+static const MemoryRegionOps cmu_v31_ops = {
+    .read = cmu_v31_read,
+    .write = cmu_v31_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 4,
+    .valid.max_access_size = 4,
+};
+
+static void cmu_v31_init(Object *obj)
+{
+    ArtInChipCMUV31State *s = ARTINCHIP_CMU_V31(obj);
+    DeviceState *dev = DEVICE(obj);
+
+    memory_region_init_io(&s->mmio, obj, &cmu_v31_ops, s,
+                          TYPE_ARTINCHIP_CMU_V31, CMU_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->mmio);
+    s->qspi = qdev_init_clock_out(dev, "qspi0");
+    s->syscfg = qdev_init_clock_out(dev, "syscfg");
+    qdev_init_gpio_out_named(dev, &s->qspi_enable, "qspi0-enable", 1);
+    qdev_init_gpio_out_named(dev, &s->qspi_reset, "qspi0-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->rtc_enable, "rtc-enable", 1);
+}
+
+static void cmu_v31_reset(Object *obj, ResetType type)
+{
+    ArtInChipCMUV31State *s = ARTINCHIP_CMU_V31(obj);
+
+    memset(s->regs, 0, sizeof(s->regs));
+    if (s->rt_domain) {
+        s->regs[PRCM_RTC / 4] = CMU_APB;
+    } else {
+        s->regs[CMU_CPU0 / 4] = 0x01030000;
+        s->regs[CMU_SYSCFG / 4] = CMU_APB;
+        s->regs[0xe00 / 4] = 0x00320000;
+        s->regs[0xf00 / 4] = 0x08003100;
+        s->regs[0xf10 / 4] = 0x08003100;
+        s->regs[0xf80 / 4] = 0x08002000;
+        s->regs[0xf90 / 4] = 0x08002810;
+        s->regs[0xfa0 / 4] = 0x08006201;
+        s->regs[0xf0c / 4] = 3;
+        s->regs[0xf1c / 4] = 3;
+        s->regs[0xf8c / 4] = 3;
+        s->regs[0xf9c / 4] = 3;
+        s->regs[0xfac / 4] = 3;
+    }
+    cmu_v31_update(s);
+}
+
+static int cmu_v31_post_load(void *opaque, int version)
+{
+    cmu_v31_update(opaque);
+    return 0;
+}
+
+static const VMStateDescription vmstate_cmu_v31 = {
+    .name = TYPE_ARTINCHIP_CMU_V31,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .post_load = cmu_v31_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_ARRAY(regs, ArtInChipCMUV31State, CMU_SIZE / 4),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static const Property cmu_v31_properties[] = {
+    DEFINE_PROP_BOOL("rt-domain", ArtInChipCMUV31State, rt_domain, false),
+};
+
+static void cmu_v31_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+
+    RESETTABLE_CLASS(klass)->phases.hold = cmu_v31_reset;
+    dc->vmsd = &vmstate_cmu_v31;
+    dc->user_creatable = false;
+    device_class_set_props(dc, cmu_v31_properties);
+}
+
+static const TypeInfo cmu_v31_info = {
+    .name = TYPE_ARTINCHIP_CMU_V31,
+    .parent = TYPE_SYS_BUS_DEVICE,
+    .instance_size = sizeof(ArtInChipCMUV31State),
+    .instance_init = cmu_v31_init,
+    .class_init = cmu_v31_class_init,
+};
+
+static void cmu_v31_register_types(void)
+{
+    type_register_static(&cmu_v31_info);
+}
+
+type_init(cmu_v31_register_types)
