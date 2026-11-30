@@ -1226,6 +1226,25 @@ static void test_de_page_flip(void)
     g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(5) | 1);
     g_assert_cmphex(qtest_readl(qts, CMU + 0x8c0), ==, gate);
     g_assert_cmphex(qtest_readl(qts, DE + 0x1060), ==, second);
+
+    qtest_writel(qts, DE + 0x10108, BIT(5) | 1);
+    qtest_writel(qts, CMU + 0x220, BIT(17) | BIT(12));
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, DSI0 + 0x84), ==, 0);
+    qtest_writel(qts, CMU + 0xe00, 0x00038000);
+    qtest_writel(qts, CMU + 0xe04, 0xf00000e0);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, 1);
+#ifdef CONFIG_PIXMAN
+    de_check_image(qts, green_blue);
+#endif
+    qtest_writel(qts, CMU + 0xe04, 0x40000000);
+    qtest_writel(qts, DE + 0x10108, 1);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, 0);
+    qtest_writel(qts, CMU + 0x220, BIT(17) | 1);
+
     qtest_writel(qts, GPIO_C + 0x10, BIT(7));
 #ifdef CONFIG_PIXMAN
     static const uint8_t dark[] = { 0, 0, 0, 0, 0, 0 };
