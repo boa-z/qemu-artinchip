@@ -10,6 +10,7 @@
 #include "hw/core/qdev-properties-system.h"
 #include "hw/core/split-irq.h"
 #include "hw/display/artinchip_de.h"
+#include "hw/display/artinchip_dvp.h"
 #include "hw/display/artinchip_ge.h"
 #include "hw/display/artinchip_ve.h"
 #include "hw/dma/artinchip_dma.h"
@@ -89,6 +90,8 @@
 #define D13X_LVDS_BASE 0x18810000
 #define D13X_DE_BASE 0x18a00000
 #define D13X_DE_IRQ 59
+#define D13X_DVP_BASE 0x18830000
+#define D13X_DVP_IRQ 57
 #define D13X_GE_BASE 0x18b00000
 #define D13X_GE_IRQ 60
 #define D13X_VE_BASE 0x18c00000
@@ -142,7 +145,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     DeviceState *cmu, *gtc, *gpio, *sid;
     DeviceState *dma, *udc, *usb_role;
     DeviceState *gmac;
-    DeviceState *display, *lvds, *ge, *ve;
+    DeviceState *display, *lvds, *ge, *ve, *dvp;
     DeviceState *codec;
     DeviceState *syscfg, *adcim, *tsen, *psadc, *gpai, *ce;
     DeviceState *rtc, *wdt, *wri;
@@ -298,6 +301,19 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(lvds), 0, D13X_LVDS_BASE);
+
+    dvp = qdev_new(TYPE_ARTINCHIP_DVP);
+    object_property_add_child(OBJECT(soc), "dvp", OBJECT(dvp));
+    qdev_prop_set_uint32(dvp, "version", 0x101);
+    qdev_connect_clock_in(dvp, "clock", qdev_get_clock_out(cmu, "dvp-clock"));
+    qdev_connect_gpio_out_named(cmu, "dvp-reset", 0,
+                               qdev_get_gpio_in_named(dvp, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(dvp), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(dvp), 0, D13X_DVP_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(dvp), 0,
+                       qdev_get_gpio_in(clic, D13X_DVP_IRQ));
 
     ge = qdev_new(TYPE_ARTINCHIP_GE);
     object_property_add_child(OBJECT(soc), "ge", OBJECT(ge));

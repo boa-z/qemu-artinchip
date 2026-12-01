@@ -41,6 +41,14 @@ They also check USB0 clock and reset, OHCI interrupt routing to CLIC, and
 the POR flag, W1C and watchdog reset flag retention in WRI.
 The graphics test fills PSRAM with the GE, scans it out through the DE and
 LVDS, and checks both GE completion and DE VBlank at CLIC.
+The DVP v1.1 at ``0x18830000`` uses CMU offset ``0x890`` and CLIC source
+57. QTest injects a BT.656 pixel stream and compares the NV12 planes
+written to PSRAM. It also checks line and frame completion, interrupt
+acknowledgement, rejection of an MMIO destination, and module reset.
+The model shares the D21x digital capture path and exposes the D13x
+version value. Camera pad routing, QoS arbitration and stock SDK
+capture remain unverified. The optional host video input blocks migration
+while attached.
 The SDMC test checks both controllers' reset and missing-card response
 timeout interrupt paths.
 The VE tests check the v3.0 JPEG register window, IRQ enable polarity,

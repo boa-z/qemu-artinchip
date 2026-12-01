@@ -7,6 +7,7 @@
 #include "hw/core/clock.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/display/artinchip_dvp.h"
 #include "hw/display/digital-video.h"
@@ -55,6 +56,7 @@ struct ArtInChipDVP {
     Clock *clock;
     qemu_irq irq;
     QEMUTimer *finish;
+    uint32_t version;
     uint32_t regs[DVP_REGS];
     uint32_t pending_addr[2], pending_stride[2], active_stride[2];
     bool pending;
@@ -201,7 +203,7 @@ static uint64_t dvp_read(void *opaque, hwaddr offset, unsigned size)
         return 0;
     }
     if (offset == DVP_VERT) {
-        return 0x100;
+        return s->version;
     }
     return offset < sizeof(s->regs) ? s->regs[offset / 4] : 0;
 }
@@ -341,6 +343,10 @@ static const VMStateDescription vmstate_dvp = {
     },
 };
 
+static const Property dvp_properties[] = {
+    DEFINE_PROP_UINT32("version", ArtInChipDVP, version, 0x100),
+};
+
 static void dvp_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
@@ -348,6 +354,7 @@ static void dvp_class_init(ObjectClass *klass, const void *data)
 
     dc->user_creatable = false;
     dc->vmsd = &vmstate_dvp;
+    device_class_set_props(dc, dvp_properties);
     rc->phases.hold = dvp_reset;
     DIGITAL_VIDEO_SINK_CLASS(klass)->frame = dvp_frame;
 }
