@@ -48,11 +48,14 @@ GPIO outputs. Interrupts, capture, synchronization, other counter modes,
 and the priority of coincident output events remain unverified.
 DMA0, DMA1 and R_DMA use the shared ArtInChip DMA engine with the v3.2
 interrupt groups and respectively 12, 4 and 4 channels. The model supports
-memory copies and codec FIFO transfers from 32-bit-addressed linked
-descriptors, CMU and PRCM gating and reset, and completion interrupts.
+memory copies, repeating 32-bit RAM fill and codec FIFO transfers from
+32-bit-addressed linked descriptors, CMU and PRCM gating and reset, and
+completion interrupts.
 It accepts the SDK Linux driver's ``0xff`` next-address byte for
 32-bit links. Other peripheral handshake routes, 40-bit addressing, AXI
 transfer timing, and the full v3.2 error and pause behavior are pending.
+QTest verifies that an in-progress fill resumes after migration and posts
+its completion interrupt.
 MTOP v4.0 samples descriptor reads and RAM transfers by these three DMA
 masters in periodic or software-triggered windows and raises the update
 interrupt through the PLIC. CPU and other bus masters are outside the
@@ -264,7 +267,8 @@ PBP2 returns without publishing the initialized DDR size. Set
 converted NAND backend and ``QEMU_TEST_RISCV64_GCC`` to the cross compiler
 to run the vendor PBP2 tests. One test checks the default pending ZQ
 status. Another enables the replay and checks the SPL hand-off, Linux
-shell, and read-write NAND UBIFS root mount.
+shell, and read-write NAND UBIFS root mount. It then uses the vendor
+kernel's built-in ``dmatest`` to verify eight DMA fills per selected channel.
 The qtests cover clock authorization, DDR APB reset and register access,
 the DFI handshake, ZQ and training control readback and pending status,
 NAND iDMA, SD card command response,

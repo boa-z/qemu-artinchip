@@ -247,9 +247,9 @@ default SID fuse values. The board provides 8 MiB at the D13x PSRAM base.
 The optional stock-firmware functional test accepts the imported NOR image
 via an absolute path. It checks the SPL and FIT handoff, reads
 ``/data/readme.txt`` from the RT-Thread shell and runs the SDK's DMA memory
-copy test. It then verifies boot and file reads after both a QMP reset and
-the shell's watchdog-backed ``reboot`` command. QEMU opens the image with a
-temporary snapshot::
+copy and nonzero pattern fill tests. It then verifies boot and file reads
+after both a QMP reset and the shell's watchdog-backed ``reboot`` command.
+QEMU opens the image with a temporary snapshot::
 
   QEMU_TEST_D133CBV_NOR=/path/to/demo88-nor.raw \
     meson test -C build --print-errorlogs func-riscv32-artinchip_d13x
@@ -425,6 +425,8 @@ Support status
        SID package identity and GPIO bank variants need further work.
    * - DMA, QSPI0 and SPI NAND
      - Common FIFO and DMA register paths at the native addresses.
+       DMA v1.2 fills PSRAM with a repeating 32-bit pattern and signals
+       completion through the CLIC.
        Demonstrated JEDEC ID and CLIC IRQ 44 with a W25N01GV backend.
        QSPI v1.1 internal DMA programs and reads NAND data through PSRAM
        and signals completion or a memory transaction error to CLIC.

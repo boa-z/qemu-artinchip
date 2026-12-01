@@ -35,6 +35,8 @@
 #define DMA_CH_MODE      0x28
 #define DMA_CH_FORMER    0x2c
 #define DMA_CH_PACKAGES  0x30
+#define DMA_CH_FILL_VALUE 0x34
+#define DMA_CH_FILL      BIT(4)
 
 #define DMA_IRQ_HALF     BIT(0)
 #define DMA_IRQ_TASK     BIT(1)
@@ -58,6 +60,8 @@
 #define DMA_V30_LINK_END 0xfffffffc
 #define DMA_V30_ADDR_ERR BIT(4)
 #define DMA_V30_MEMORY   2
+#define DMA_V30_FILL     3
+#define DMA_V30_CH_FILL_VALUE 0x18
 #define DMA_V32_CH_COUNT 12
 #define DMA_V32_CH_END \
     (DMA_CH_BASE + DMA_V32_CH_COUNT * DMA_V30_CH_STRIDE - 1)
@@ -69,6 +73,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipDMAState, ARTINCHIP_DMA)
 typedef struct ArtInChipDMAChannel {
     bool enabled;
     bool paused;
+    bool fill;
+    uint32_t fill_value;
     uint32_t task;
     uint32_t current;
     uint32_t former;
@@ -188,6 +194,12 @@ static bool artinchip_dma_valid(ArtInChipDMAState *s, ArtInChipDMAChannel *ch)
     uint32_t src_offset = src_fixed ? 0 : progress;
     uint32_t dst_offset = dst_fixed ? 0 : progress;
 
+    if (ch->fill) {
+        return ch->left && !ch->mode && !src_fixed && !dst_fixed &&
+               extract32(ch->config, 0, port_bits) <= 1 &&
+               extract32(ch->config, 16, port_bits) <= 1 &&
+               ch->dst >= progress && ch->dst <= UINT32_MAX - (ch->left - 1);
+    }
     if (!ch->mode && !s->v30) {
         beat = MAX(src_width, dst_width);
     }
@@ -240,8 +252,9 @@ static unsigned artinchip_dma_load(ArtInChipDMAState *s,
         uint32_t port_mask = s->v32_channels ?
             MAKE_64BIT_MASK(0, DMA_V32_PORT_BITS) :
             MAKE_64BIT_MASK(0, DMA_PORT_BITS);
-        bool src_io = src_type != DMA_V30_MEMORY;
-        bool dst_io = dst_type != DMA_V30_MEMORY;
+        bool fill = src_type == DMA_V30_FILL && dst_type == DMA_V30_FILL;
+        bool src_io = !fill && src_type != DMA_V30_MEMORY;
+        bool dst_io = !fill && dst_type != DMA_V30_MEMORY;
 
         if (le32_to_cpu(descriptor[0]) != s->link_id) {
             return DMA_IRQ_ERROR;
@@ -249,10 +262,12 @@ static unsigned artinchip_dma_load(ArtInChipDMAState *s,
         if ((cfg2 & 0xffff) ||
             (next != DMA_V30_LINK_END &&
              extract32(cfg2, 16, 8) != 0 && extract32(cfg2, 16, 8) != 0xff) ||
-            src_type == 3 || src_type > 4 || dst_type == 3 || dst_type > 4 ||
+            (!fill && (src_type == DMA_V30_FILL || dst_type == DMA_V30_FILL)) ||
+            src_type > 4 || dst_type > 4 ||
             src_width > (src_io ? 2 : 4) || dst_width > (dst_io ? 2 : 4)) {
             return DMA_V30_ADDR_ERR;
         }
+        ch->fill = fill;
         ch->config = cfg & (port_mask | (port_mask << 16));
         ch->mode = 0;
         if (src_io) {
@@ -305,17 +320,28 @@ static bool artinchip_dma_copy(ArtInChipDMAState *s, ArtInChipDMAChannel *ch,
                           1 << extract32(ch->config, 25, 2) : count;
     uint8_t buffer[DMA_MAX_CHUNK];
 
-    if ((source_ram && !artinchip_dma_ram(ch->src, read_size, false)) ||
-        (dest_ram && !artinchip_dma_ram(ch->dst, write_size, true)) ||
-        dma_memory_read(&address_space_memory, ch->src, buffer, read_size,
-                        MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
+    if (dest_ram && !artinchip_dma_ram(ch->dst, write_size, true)) {
         return false;
     }
-    if (s->account && source_ram) {
-        s->account(s->account_opaque, s->account_port, false, read_size);
-    }
-    for (unsigned offset = read_size; offset < count; offset += read_size) {
-        memcpy(buffer + offset, buffer, read_size);
+    if (ch->fill) {
+        uint32_t pattern = cpu_to_le32(ch->fill_value);
+
+        for (unsigned offset = 0; offset < count; offset += sizeof(pattern)) {
+            memcpy(buffer + offset, &pattern,
+                   MIN(count - offset, sizeof(pattern)));
+        }
+    } else {
+        if ((source_ram && !artinchip_dma_ram(ch->src, read_size, false)) ||
+            dma_memory_read(&address_space_memory, ch->src, buffer, read_size,
+                            MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
+            return false;
+        }
+        if (s->account && source_ram) {
+            s->account(s->account_opaque, s->account_port, false, read_size);
+        }
+        for (unsigned offset = read_size; offset < count; offset += read_size) {
+            memcpy(buffer + offset, buffer, read_size);
+        }
     }
     if (dma_memory_write(&address_space_memory, ch->dst,
                          buffer + count - write_size, write_size,
@@ -326,7 +352,7 @@ static bool artinchip_dma_copy(ArtInChipDMAState *s, ArtInChipDMAChannel *ch,
         s->account(s->account_opaque, s->account_port, true, write_size);
     }
 
-    if (!source_fixed) {
+    if (!source_fixed && !ch->fill) {
         ch->src += count;
     }
     if (!dest_fixed) {
@@ -492,6 +518,7 @@ static uint64_t artinchip_dma_v30_read(ArtInChipDMAState *s, hwaddr offset)
             return (ch->paused ? BIT(1) : 0) | (ch->left ? BIT(3) : 0);
         case 0x08: return ch->task;
         case 0x0c: return s->task_address_high[index];
+        case DMA_V30_CH_FILL_VALUE: return ch->fill_value;
         case 0x1c: return ch->left;
         case 0x20: return s->link_id;
         case 0x2c: return ch->src;
@@ -563,6 +590,9 @@ static void artinchip_dma_v30_write(ArtInChipDMAState *s, hwaddr offset,
         case 0x08:
             ch->task = value;
             return;
+        case DMA_V30_CH_FILL_VALUE:
+            ch->fill_value = value;
+            return;
         case 0x0c:
             if (s->v32_channels) {
                 s->task_address_high[index] = value & 0xff;
@@ -604,7 +634,8 @@ static uint64_t artinchip_dma_read(void *opaque, hwaddr offset, unsigned size)
 
         switch (relative % DMA_CH_STRIDE) {
         case DMA_CH_ENABLE:    return ch->enabled;
-        case DMA_CH_PAUSE:     return ch->paused;
+        case DMA_CH_PAUSE:
+            return ch->paused | (ch->fill ? DMA_CH_FILL : 0);
         case DMA_CH_TASK:      return ch->task;
         case DMA_CH_CONFIG:    return ch->config;
         case DMA_CH_SRC:       return ch->src;
@@ -615,6 +646,7 @@ static uint64_t artinchip_dma_read(void *opaque, hwaddr offset, unsigned size)
         case DMA_CH_MODE:      return ch->mode;
         case DMA_CH_FORMER:    return ch->former;
         case DMA_CH_PACKAGES:  return ch->packages;
+        case DMA_CH_FILL_VALUE: return ch->fill_value;
         }
         break;
     }
@@ -659,6 +691,7 @@ static void artinchip_dma_write(void *opaque, hwaddr offset, uint64_t value,
             return;
         case DMA_CH_PAUSE:
             ch->paused = value & 1;
+            ch->fill = value & DMA_CH_FILL;
             artinchip_dma_schedule(s);
             return;
         case DMA_CH_TASK:
@@ -668,6 +701,9 @@ static void artinchip_dma_write(void *opaque, hwaddr offset, uint64_t value,
             if (!ch->enabled) {
                 ch->mode = value & DMA_MODE_MASK;
             }
+            return;
+        case DMA_CH_FILL_VALUE:
+            ch->fill_value = value;
             return;
         }
         break;
@@ -809,6 +845,25 @@ static int artinchip_dma_post_load(void *opaque, int version_id)
     return 0;
 }
 
+static bool artinchip_dma_fill_needed(void *opaque)
+{
+    ArtInChipDMAChannel *ch = opaque;
+
+    return ch->fill || ch->fill_value;
+}
+
+static const VMStateDescription vmstate_artinchip_dma_fill = {
+    .name = "artinchip-dma/channel/fill",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_dma_fill_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(fill, ArtInChipDMAChannel),
+        VMSTATE_UINT32(fill_value, ArtInChipDMAChannel),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_artinchip_dma_channel = {
     .name = "artinchip-dma/channel",
     .version_id = 1,
@@ -828,6 +883,10 @@ static const VMStateDescription vmstate_artinchip_dma_channel = {
         VMSTATE_UINT32(length, ArtInChipDMAChannel),
         VMSTATE_UINT32(wait_cycles, ArtInChipDMAChannel),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_artinchip_dma_fill,
+        NULL
     },
 };
 

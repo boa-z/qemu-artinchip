@@ -1401,7 +1401,7 @@ static void test_mcan_frames(void)
 }
 
 #ifndef _WIN32
-static void test_mcan_mbox_migration(void)
+static void test_peripheral_migration(void)
 {
     const char *machine = MACHINE " -global driver=artinchip-mbox-v1.1,"
                           "property=experimental-replay-completions,value=on";
@@ -1410,6 +1410,13 @@ static void test_mcan_mbox_migration(void)
     g_autofree char *uri = g_strdup_printf("unix:%s", socket_path);
     const hwaddr can = 0x102c0000;
     const hwaddr ram = 0x102c8000;
+    const hwaddr dma_channel = DMA0 + 0x100 + 11 * 0x80;
+    const uint32_t fill = 0x193a5b7c;
+    const uint32_t fill_task[] = {
+        cpu_to_le32(0xa1c86688), cpu_to_le32(0x47814781), cpu_to_le32(128),
+        cpu_to_le32(DDR), cpu_to_le32(DDR), cpu_to_le32(4101),
+        cpu_to_le32(0x00ff0000), cpu_to_le32(0xfffffffc),
+    };
     QTestState *source = qtest_init(machine);
     QTestState *target = qtest_initf("%s -incoming defer", machine);
     bool complete = false;
@@ -1429,6 +1436,17 @@ static void test_mcan_mbox_migration(void)
     qtest_writel(source, ram + 0x204, 0x00840000);
     qtest_writel(source, ram + 0x208, 0x76543210);
     qtest_writel(source, can + 0xd0, 1);
+    qtest_writel(source, CMU + 0x400, BIT(21) | BIT(22) | BIT(24));
+    qtest_memwrite(source, SRAM + 0x200, fill_task, sizeof(fill_task));
+    qtest_writel(source, DMA0 + 8, BIT(26));
+    qtest_writel(source, dma_channel + 0x18, fill);
+    qtest_writel(source, dma_channel + 8, SRAM + 0x200);
+    qtest_writel(source, dma_channel, 1);
+    qtest_clock_step(source, 1000);
+    g_assert_cmphex(qtest_readl(source, dma_channel + 0x1c), ==, 5);
+    g_assert_cmphex(qtest_readl(source, DDR + 4092), ==, fill);
+    g_assert_cmphex(qtest_readl(source, DDR + 4096), ==, 0);
+    qtest_writel(source, dma_channel + 4, BIT(1));
 
     qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
                              "'arguments':{'uri':%s}}", uri);
@@ -1462,6 +1480,16 @@ static void test_mcan_mbox_migration(void)
     qtest_writel(target, can + 0xf8, 0);
     g_assert_cmphex(qtest_readl(target, can + 0xa4), ==, 0);
     g_assert_cmphex(qtest_readl(target, can + 0xf4), ==, 0);
+    g_assert_cmphex(qtest_readl(target, dma_channel + 0x18), ==, fill);
+    g_assert_cmphex(qtest_readl(target, dma_channel + 0x1c), ==, 5);
+    qtest_writel(target, dma_channel + 4, 0);
+    qtest_clock_step(target, 1000);
+    g_assert_cmphex(qtest_readl(target, DDR + 4096), ==, fill);
+    g_assert_cmphex(qtest_readl(target, DDR + 4100), ==, 0x7c);
+    g_assert_cmphex(qtest_readl(target, DMA0 + 0x48), ==, 7u << 24);
+    g_assert_true(qtest_readl(target, PLIC + 0x1008) & BIT(0));
+    qtest_writel(target, DMA0 + 0x48, 7u << 24);
+    g_assert_cmphex(qtest_readl(target, DMA0 + 0x48), ==, 0);
     qtest_quit(source);
     qtest_quit(target);
     unlink(socket_path);
@@ -2294,8 +2322,8 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/mcan-message-ram", test_mcan_message_ram);
     qtest_add_func("/artinchip-d33x/mcan-frames", test_mcan_frames);
 #ifndef _WIN32
-    qtest_add_func("/artinchip-d33x/mcan-mbox-migration",
-                   test_mcan_mbox_migration);
+    qtest_add_func("/artinchip-d33x/peripheral-migration",
+                   test_peripheral_migration);
     qtest_add_func("/artinchip-d33x/gmac-packets", test_gmac_packets);
 #endif
     qtest_add_func("/artinchip-d33x/ve-png", test_ve_png);

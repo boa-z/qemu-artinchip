@@ -864,11 +864,13 @@ the software test coverage. Every row is pending physical board comparison.
    * - DMA at ``0x10000000``, IRQ 32
      - Partially Implemented
      - Eight channels, SRAM and DDR copies with linear or fixed RAM addresses
-       in memory-to-memory mode, linked descriptors, residue,
-       pause, completion and address-error IRQs, and CMU gating and reset.
+       in memory-to-memory mode, repeating 32-bit RAM fill, linked
+       descriptors, residue, pause, completion and address-error IRQs, and
+       CMU gating and reset.
        QSPI0 through QSPI3 connect to request ports 10, 11, 8 and 9.
        PSADC, codec and all eight UARTs also connect to their SDK request ports.
-       Qtest verifies memory copies, chain and half-completion, IRQ W1C,
+       Qtest verifies memory copies, a fill with a partial final word,
+       pause/resume, chain and half-completion, IRQ W1C,
        rejection of MMIO on memory ports, and a NOR program/read round trip
        through QSPI FIFO DMA, including byte-wide FIFO reads to a
        word-configured memory endpoint. Luban boots from a NAND UBIFS
