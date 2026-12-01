@@ -94,6 +94,13 @@ Model coverage
      - The ROM covers unsigned and unencrypted images on QSPI0.
        QSPI1–5 pin routing, SDK transfers and the hardware reset groups
        remain unverified.
+   * - XPWM0–7
+     - Continuous PWM outputs, compare events on CLIC 96–103, and
+       separate AHB1 clock gates and resets. QTest checks output edges,
+       interrupt acknowledgement, pause and resume, and reset.
+     - Pausing the shared ptimer can round the counter by one tick.
+       PWM-to-pad routing, pulse mode, DMA requests 40–47 and SDK
+       waveform tests remain open.
    * - DMA v3.0
      - Linked descriptor memory transfer, QSPI FIFO handshake,
        repeating 32-bit RAM fill, completion IRQ, bad link ID and

@@ -101,6 +101,52 @@ static void test_qspi_reset_groups(void)
     qtest_quit(qts);
 }
 
+static void test_xpwm(gconstpointer opaque)
+{
+    unsigned index = GPOINTER_TO_UINT(opaque);
+    const uint32_t base = 0x110c0000 + index * 0x100;
+    const uint32_t clock = CMU_BASE + (index < 4 ? 0x990 + index * 4 :
+                                       0x9c0 + (index - 4) * 4);
+    const uint32_t gates = BIT(24) | BIT(21);
+    const uint32_t pending = CLIC_PENDING(96 + index);
+    g_autofree char *path = g_strdup_printf("/machine/soc/xpwm%u", index);
+    QTestState *qts = qtest_init(MACHINE);
+    uint32_t count;
+
+    qtest_irq_intercept_out_named(qts, path, "pwm");
+    g_assert_cmphex(qtest_readl(qts, base), ==, 0);
+    qtest_writel(qts, clock, gates);
+    g_assert_cmphex(qtest_readl(qts, base), ==, 0xc00);
+    qtest_writel(qts, base + 0x50, 8);
+    qtest_writel(qts, base + 0x60, 3);
+    qtest_writel(qts, base + 0x0c, BIT(8));
+    qtest_writel(qts, base, (11 << 16) | BIT(0));
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 2900);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 100);
+    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 1);
+    qtest_writel(qts, base + 0x08, BIT(8));
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 0);
+    count = qtest_readl(qts, base + 0x28);
+    qtest_writel(qts, clock, BIT(24));
+    qtest_clock_step(qts, 25000);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_writel(qts, clock, gates);
+    g_assert_cmpuint(qtest_readl(qts, base + 0x28), >=, count);
+    g_assert_cmpuint(qtest_readl(qts, base + 0x28), <=, count + 1);
+    qtest_clock_step(qts, 3000);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_clock_step(qts, 2100);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_writel(qts, clock, BIT(21));
+    qtest_writel(qts, clock, gates);
+    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, base + 0x50), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_coret(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -492,6 +538,12 @@ int main(int argc, char **argv)
         qtest_add_data_func(dma, GUINT_TO_POINTER(index), test_dma_nor_fifo);
     }
     qtest_add_func("/artinchip-d126/qspi-reset-groups", test_qspi_reset_groups);
+    for (unsigned index = 0; index < 8; index++) {
+        g_autofree char *name = g_strdup_printf("/artinchip-d126/xpwm%u",
+                                               index);
+
+        qtest_add_data_func(name, GUINT_TO_POINTER(index), test_xpwm);
+    }
     for (unsigned index = 0; index < 5; index++) {
         g_autofree char *name = g_strdup_printf("/artinchip-d126/uart%u-dma",
                                                index);

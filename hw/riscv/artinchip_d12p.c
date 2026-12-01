@@ -30,6 +30,7 @@
 #include "hw/ssi/artinchip_qspi.h"
 #include "hw/ssi/artinchip_xspi.h"
 #include "hw/timer/artinchip_gtc.h"
+#include "hw/timer/artinchip_xpwm.h"
 #include "hw/usb/artinchip_udc.h"
 #include "hw/usb/artinchip_usb.h"
 #include "hw/watchdog/artinchip_wdt.h"
@@ -47,6 +48,9 @@
 #define D12P_QSPI_COUNT 6
 #define D12P_UART0_DMA 8
 #define D12P_QSPI0_DMA 16
+#define D12P_XPWM0_BASE 0x110c0000
+#define D12P_XPWM0_IRQ 96
+#define D12P_XPWM_COUNT 8
 
 typedef struct D12PPeripheral {
     const char *name;
@@ -323,6 +327,21 @@ static void d12p_realize(DeviceState *dev, Error **errp)
                            qdev_get_gpio_in(clic, D12P_QSPI0_IRQ + index));
         soc_dma_port(qspi, dma, D12P_QSPI0_DMA + index,
                      base + ARTINCHIP_QSPI_RXD, base + ARTINCHIP_QSPI_TXD);
+    }
+    for (unsigned index = 0; index < D12P_XPWM_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("xpwm%u", index);
+        g_autofree char *reset = g_strdup_printf("%s-reset", name);
+        DeviceState *xpwm = soc_device(soc, name, TYPE_ARTINCHIP_XPWM);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(xpwm);
+
+        soc_clock(cmu, name, xpwm, "clock");
+        soc_connect(cmu, reset, xpwm, "reset", 0);
+        if (!sysbus_realize_and_unref(busdev, errp)) {
+            return;
+        }
+        sysbus_mmio_map(busdev, 0, D12P_XPWM0_BASE + index * 0x100);
+        sysbus_connect_irq(busdev, 0,
+                           qdev_get_gpio_in(clic, D12P_XPWM0_IRQ + index));
     }
     soc_connect(soc_child(soc, "wdt"), "timeout", soc_child(soc, "wri"),
                 "watchdog", 0);

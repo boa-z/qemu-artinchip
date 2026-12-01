@@ -121,6 +121,7 @@ config ARTINCHIP_D126
     select ARTINCHIP_WDT
     select ARTINCHIP_WRI
     select ARTINCHIP_XSPI
+    select ARTINCHIP_XPWM
     select GT911
     select RISCV_ACLINT
     select RISCV_CLIC
