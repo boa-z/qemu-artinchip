@@ -1643,6 +1643,95 @@ static void test_pwm_capture(void)
     qtest_quit(qts);
 }
 
+static void test_pwm_capture_pins(void)
+{
+    const char *gpio = "/machine/soc/gpio";
+    const unsigned pd3 = 3 * 32 + 3;
+    const unsigned pe5 = 4 * 32 + 5;
+    const unsigned pf27 = 5 * 32 + 27;
+    const hwaddr pd3_config = GPIO + 0x38c;
+    const hwaddr pe5_config = GPIO + 0x494;
+    const hwaddr pf27_config = GPIO + 0x5ec;
+    const hwaddr cap1 = CAP + 0x100;
+    const hwaddr cap2 = CAP + 0x200;
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU + 0xf10, (24 << 8) | BIT(16) | BIT(18));
+    qtest_writel(qts, CMU + 0x110, BIT(12) | 5);
+    qtest_writel(qts, CMU + 0x814, BIT(21) | BIT(24));
+    qtest_writel(qts, EPWM_GLOBAL + 0x24, BIT(0) | BIT(1));
+    qtest_writel(qts, CAP + 0x18, BIT(8) | BIT(2) | BIT(1));
+    qtest_writel(qts, CAP + 0x30, 0xffff0103);
+    g_assert_cmphex(qtest_readl(qts, CAP + 0x30), ==, 0x0103);
+    qtest_writel(qts, cap1 + 0x18, BIT(8));
+    qtest_writel(qts, cap1 + 0x30, 0x30);
+    qtest_writel(qts, pe5_config, 7);
+    qtest_writel(qts, cap1 + 0x1c, BIT(4));
+    qtest_writel(qts, pd3_config, 9);
+    qtest_writel(qts, CAP + 0x1c, BIT(4));
+
+    qtest_set_irq_in(qts, gpio, "pin-in", pd3, 1);
+    qtest_clock_step(qts, 100);
+    g_assert_cmphex(qtest_readl(qts, CAP + 0x24), ==, 0);
+    qtest_set_irq_in(qts, gpio, "pin-in", pd3, 0);
+    qtest_writel(qts, pd3_config, 10);
+    qtest_set_irq_in(qts, gpio, "pin-in", pd3, 1);
+    qtest_clock_step(qts, 25);
+    qtest_set_irq_in(qts, gpio, "pin-in", pd3, 0);
+    qtest_clock_step(qts, 40);
+    g_assert_cmphex(qtest_readl(qts, CAP + 0x24), ==, 0);
+
+    qtest_set_irq_in(qts, gpio, "pin-in", pd3, 1);
+    qtest_clock_step(qts, 59);
+    g_assert_cmphex(qtest_readl(qts, CAP + 0x24), ==, 0);
+    qtest_clock_step(qts, 1);
+    g_assert_cmpuint(qtest_readl(qts, CAP + 0x08), ==, 22);
+    g_assert_cmphex(qtest_readl(qts, CAP + 0x24), ==, BIT(1));
+    g_assert_cmphex(qtest_readl(qts, cap1 + 0x24), ==, 0);
+    qtest_set_irq_in(qts, gpio, "pin-in", pd3, 0);
+    qtest_clock_step(qts, 60);
+    g_assert_cmpuint(qtest_readl(qts, CAP + 0x0c), ==, 6);
+
+    qtest_set_irq_in(qts, gpio, "pin-in", pe5, 1);
+    qtest_clock_step(qts, 19);
+    qtest_set_irq_in(qts, gpio, "pin-in", pe5, 0);
+    qtest_clock_step(qts, 21);
+    g_assert_cmphex(qtest_readl(qts, cap1 + 0x24), ==, 0);
+    qtest_set_irq_in(qts, gpio, "pin-in", pe5, 1);
+    qtest_clock_step(qts, 30);
+    g_assert_cmpuint(qtest_readl(qts, cap1 + 0x08), ==, 35);
+
+    qtest_writel(qts, CAP + 0x34, 1);
+    qtest_set_irq_in(qts, gpio, "pin-in", pd3, 1);
+    qtest_clock_step(qts, 60);
+    g_assert_cmphex(qtest_readl(qts, CAP + 0x24), ==, BIT(1) | BIT(2));
+    qtest_writel(qts, EPWM_GLOBAL + 0x34, 5);
+    qtest_writel(qts, EPWM_GLOBAL + 0x34, 7);
+    g_assert_cmphex(qtest_readl(qts, cap1 + 0x30), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, cap1 + 0x24), ==, 0);
+
+    qtest_writel(qts, pf27_config, 7);
+    qtest_writel(qts, cap2 + 0x18, BIT(8));
+    qtest_writel(qts, cap2 + 0x30, 0x0122);
+    qtest_writel(qts, cap2 + 0x1c, BIT(4));
+    qtest_writel(qts, EPWM_GLOBAL + 0x24, BIT(2));
+    qtest_set_irq_in(qts, gpio, "pin-in", pf27, 1);
+    qtest_clock_step(qts, 29);
+    g_assert_cmphex(qtest_readl(qts, cap2 + 0x24), ==, 0);
+    qtest_writel(qts, EPWM_GLOBAL + 0x24, 0);
+    qtest_clock_step(qts, 80);
+    qtest_writel(qts, EPWM_GLOBAL + 0x24, BIT(2));
+    qtest_clock_step(qts, 40);
+    g_assert_cmphex(qtest_readl(qts, cap2 + 0x24), ==, 0);
+    qtest_set_irq_in(qts, gpio, "pin-in", pf27, 0);
+    qtest_clock_step(qts, 40);
+    qtest_set_irq_in(qts, gpio, "pin-in", pf27, 1);
+    qtest_clock_step(qts, 40);
+    g_assert_cmphex(qtest_readl(qts, cap2 + 0x24), ==, BIT(1));
+    g_assert_cmpuint(qtest_readl(qts, cap2 + 0x08), ==, 14);
+    qtest_quit(qts);
+}
+
 static void test_dma_concurrent_errors(void)
 {
     const struct {
@@ -2320,11 +2409,19 @@ static void test_peripheral_migration(void)
     qtest_writel(source, AP_UART0, 0x6d);
     qtest_writel(source, CMU + 0x110, BIT(12) | 5);
     qtest_writel(source, CMU + 0x814, BIT(24) | BIT(21));
-    qtest_writel(source, EPWM_GLOBAL + 0x24, BIT(0));
+    qtest_writel(source, EPWM_GLOBAL + 0x24, BIT(0) | BIT(1));
     qtest_writel(source, CAP + 0x18, BIT(8) | BIT(2) | BIT(1));
     qtest_writel(source, CAP + 0x1c, BIT(4));
-    qtest_set_irq_in(source, "/machine/soc/cap", "capture-in", 0, 1);
+    qtest_writel(source, GPIO + 0x38c, 10);
+    qtest_set_irq_in(source, "/machine/soc/gpio", "pin-in", 3 * 32 + 3, 1);
     g_assert_cmphex(qtest_readl(source, CAP + 0x34), ==, BIT(16));
+    qtest_writel(source, GPIO + 0x494, 7);
+    qtest_writel(source, CAP + 0x118, BIT(8));
+    qtest_writel(source, CAP + 0x130, (200 << 8) | 6);
+    qtest_writel(source, CAP + 0x11c, BIT(4));
+    qtest_set_irq_in(source, "/machine/soc/gpio", "pin-in", 4 * 32 + 5, 1);
+    qtest_clock_step(source, 4500);
+    g_assert_cmphex(qtest_readl(source, CAP + 0x124), ==, 0);
 
     qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
                              "'arguments':{'uri':%s}}", uri);
@@ -2347,15 +2444,19 @@ static void test_peripheral_migration(void)
     g_assert_true(complete);
 
     qtest_clock_set(target, source_time + 5000);
-    qtest_set_irq_in(target, "/machine/soc/cap", "capture-in", 0, 1);
+    qtest_set_irq_in(target, "/machine/soc/gpio", "pin-in", 3 * 32 + 3, 1);
     g_assert_cmphex(qtest_readl(target, CAP + 0x34), ==, BIT(16));
-    qtest_set_irq_in(target, "/machine/soc/cap", "capture-in", 0, 0);
+    qtest_set_irq_in(target, "/machine/soc/gpio", "pin-in", 3 * 32 + 3, 0);
     g_assert_cmphex(qtest_readl(target, CAP + 0x34), ==, BIT(17));
     g_assert_cmpuint(qtest_readl(target, CAP + 0x0c), ==, 1000);
     g_assert_cmphex(qtest_readl(target, AP_UART0 + 0x08) & 0xf, ==, 1);
     qtest_clock_step(target, 1000);
     g_assert_cmphex(qtest_readl(target, AP_UART0 + 0x08) & 0xf, ==, 0xc);
     g_assert_cmphex(qtest_readl(target, AP_UART0), ==, 0x6d);
+    g_assert_cmphex(qtest_readl(target, CAP + 0x124), ==, 0);
+    qtest_clock_set(target, source_time + 12000);
+    g_assert_cmphex(qtest_readl(target, CAP + 0x124), ==, BIT(1));
+    g_assert_cmpuint(qtest_readl(target, CAP + 0x108), ==, 2400);
     qtest_writel(target, AP_UART0, 0x72);
     qtest_clock_step(target, 5000);
     g_assert_cmphex(qtest_readl(target, AP_UART0 + 0x08) & 0xf, ==, 1);
@@ -3261,6 +3362,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/epwm", test_epwm);
     qtest_add_func("/artinchip-d33x/epwm-interrupt", test_epwm_interrupt);
     qtest_add_func("/artinchip-d33x/pwm-capture", test_pwm_capture);
+    qtest_add_func("/artinchip-d33x/pwm-capture-pins", test_pwm_capture_pins);
     qtest_add_data_func("/artinchip-d33x/dma0", GUINT_TO_POINTER(0), test_dma);
     qtest_add_func("/artinchip-d33x/dma-concurrent-errors",
                    test_dma_concurrent_errors);

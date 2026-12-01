@@ -20,6 +20,7 @@
 #define CAP_FLAGS         0x24
 #define CAP_CLEAR         0x28
 #define CAP_FORCE         0x2c
+#define CAP_IN_FLT        0x30
 #define CAP_SOURCE        0x34
 #define CAP_VERSION       0xfc
 
@@ -54,6 +55,21 @@ typedef struct ArtInChipCAPChannel {
     bool stopped;
 } ArtInChipCAPChannel;
 
+typedef struct ArtInChipCAPFilter {
+    ArtInChipCAPState *owner;
+    unsigned index;
+    QEMUTimer timer;
+    uint32_t fraction;
+    uint16_t config;
+    uint16_t phase;
+    uint8_t pre_samples;
+    uint8_t samples;
+    bool pre_level;
+    bool first_level;
+    bool mixed;
+    bool level;
+} ArtInChipCAPFilter;
+
 struct ArtInChipCAPState {
     SysBusDevice parent_obj;
     MemoryRegion mmio;
@@ -67,6 +83,7 @@ struct ArtInChipCAPState {
     uint8_t enabled;
     uint8_t released;
     ArtInChipCAPChannel channels[ARTINCHIP_CAP_CHANNELS];
+    ArtInChipCAPFilter filters[ARTINCHIP_CAP_CHANNELS];
 };
 
 static bool cap_running(ArtInChipCAPState *s, unsigned index)
@@ -74,6 +91,37 @@ static bool cap_running(ArtInChipCAPState *s, unsigned index)
     return clock_is_enabled(s->clock) &&
            (s->enabled & s->released & BIT(index)) &&
            (s->channels[index].conf2 & CAP_COUNT_ENABLE);
+}
+
+static bool cap_raw_level(ArtInChipCAPState *s, unsigned index)
+{
+    unsigned source = s->channels[index].source;
+
+    if (!source) {
+        return s->pin_levels & BIT(index);
+    }
+    if (source >= 0x11 && source <= 0x16) {
+        return s->epwm_levels & BIT(2 * (source - 0x11) + 1);
+    }
+    if (source <= 6) {
+        return s->epwm_levels & BIT(2 * (source - 1));
+    }
+    return false;
+}
+
+static void cap_filter_reset(ArtInChipCAPState *s, unsigned index)
+{
+    ArtInChipCAPFilter *filter = &s->filters[index];
+
+    timer_del(&filter->timer);
+    filter->fraction = 0;
+    filter->phase = 0;
+    filter->pre_samples = 0;
+    filter->samples = 0;
+    filter->mixed = false;
+    filter->first_level = false;
+    filter->level = cap_raw_level(s, index);
+    filter->pre_level = filter->level;
 }
 
 static uint32_t cap_count(ArtInChipCAPState *s, unsigned index, int64_t now)
@@ -124,6 +172,9 @@ static void cap_clock_change(void *opaque, ClockEvent event)
     if (event == ClockPreUpdate) {
         cap_snapshot(s);
     } else {
+        for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+            cap_filter_reset(s, index);
+        }
         cap_update_irq(s);
     }
 }
@@ -165,6 +216,89 @@ static void cap_input(ArtInChipCAPState *s, unsigned index, bool level)
     cap_update_irq(s);
 }
 
+static void cap_filter_schedule(ArtInChipCAPFilter *filter, unsigned ticks)
+{
+    ArtInChipCAPState *s = filter->owner;
+    uint64_t delay = clock_ticks_to_ns(s->clock, ticks);
+    uint32_t fraction = clock_get(s->clock) * ticks;
+
+    filter->fraction += fraction;
+    delay += filter->fraction < fraction;
+    timer_mod(&filter->timer,
+              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + MAX(1, delay));
+}
+
+static unsigned cap_filter_period(uint16_t config)
+{
+    return MAX(1, extract32(config, 8, 8) * 2);
+}
+
+static void cap_filter_tick(void *opaque)
+{
+    ArtInChipCAPFilter *filter = opaque;
+    ArtInChipCAPState *s = filter->owner;
+    unsigned index = filter->index;
+    uint16_t config = filter->config;
+    unsigned pre = extract32(config, 4, 4);
+    unsigned main = extract32(config, 0, 4);
+    unsigned period = cap_filter_period(config);
+    bool raw = cap_raw_level(s, index);
+    bool level = filter->level;
+
+    if (!pre || (raw != filter->pre_level && ++filter->pre_samples == pre)) {
+        filter->pre_level = raw;
+    }
+    if (raw == filter->pre_level) {
+        filter->pre_samples = 0;
+    }
+
+    if (!main) {
+        level = filter->pre_level;
+    } else if (!pre || ++filter->phase == period) {
+        filter->phase = 0;
+        if (!filter->samples) {
+            filter->first_level = filter->pre_level;
+        }
+        filter->mixed |= filter->first_level != filter->pre_level;
+        if (++filter->samples == main) {
+            if (!filter->mixed) {
+                level = filter->first_level;
+            }
+            filter->samples = 0;
+            filter->mixed = false;
+        }
+    }
+
+    if (level != filter->level) {
+        filter->level = level;
+        cap_input(s, index, level);
+    }
+    if (raw != filter->pre_level || filter->pre_level != filter->level ||
+        filter->samples) {
+        cap_filter_schedule(filter, pre ? 1 : period);
+    } else {
+        filter->phase = 0;
+        filter->fraction = 0;
+    }
+}
+
+static void cap_signal_changed(ArtInChipCAPState *s, unsigned index, bool level)
+{
+    ArtInChipCAPChannel *channel = &s->channels[index];
+    ArtInChipCAPFilter *filter = &s->filters[index];
+    uint16_t config = filter->config;
+
+    if (!cap_running(s, index) || (channel->conf2 & CAP_PWM_MODE)) {
+        return;
+    }
+    if (!(config & 0xff)) {
+        cap_input(s, index, level);
+    } else if (!timer_pending(&filter->timer)) {
+        cap_filter_schedule(filter, (config & 0xf0) ? 1 :
+                           cap_filter_period(config));
+    }
+}
+
 static void cap_pin_input(void *opaque, int index, int level)
 {
     ArtInChipCAPState *s = opaque;
@@ -172,7 +306,7 @@ static void cap_pin_input(void *opaque, int index, int level)
 
     s->pin_levels = deposit32(s->pin_levels, index, 1, !!level);
     if (changed && !s->channels[index].source) {
-        cap_input(s, index, level);
+        cap_signal_changed(s, index, level);
     }
 }
 
@@ -188,7 +322,7 @@ static void cap_epwm_input(void *opaque, int input, int level)
     }
     for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
         if (s->channels[index].source == source) {
-            cap_input(s, index, level);
+            cap_signal_changed(s, index, level);
         }
     }
 }
@@ -219,6 +353,8 @@ static uint64_t cap_read(void *opaque, hwaddr offset, unsigned size)
         return channel->enable;
     case CAP_FLAGS:
         return channel->flags | !!(cap_irq_status(s) & BIT(index));
+    case CAP_IN_FLT:
+        return s->filters[index].config;
     case CAP_SOURCE:
         return channel->source | (channel->next_event << 16);
     case CAP_VERSION:
@@ -256,6 +392,9 @@ static void cap_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case CAP_CONF2:
         cap_snapshot(s);
+        if ((channel->conf2 ^ value) & (CAP_COUNT_ENABLE | CAP_PWM_MODE)) {
+            cap_filter_reset(s, index);
+        }
         channel->conf2 = value & (0xfff & ~(CAP_SW_SYNC | CAP_EVENT_RESET));
         if (value & CAP_EVENT_RESET) {
             channel->stopped = false;
@@ -275,9 +414,16 @@ static void cap_write(void *opaque, hwaddr offset, uint64_t value,
     case CAP_FORCE:
         channel->flags |= value & CAP_EVENT_FLAGS;
         break;
+    case CAP_IN_FLT:
+        if (s->filters[index].config != (uint16_t)value) {
+            s->filters[index].config = value;
+            cap_filter_reset(s, index);
+        }
+        break;
     case CAP_SOURCE:
         channel->source = value;
         channel->edges = 0;
+        cap_filter_reset(s, index);
         break;
     }
     cap_update_irq(s);
@@ -312,6 +458,11 @@ static void cap_global_write(void *opaque, hwaddr offset, uint64_t value,
     }
     if (offset == CAP_GLOBAL_CLOCK) {
         cap_snapshot(s);
+        for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+            if ((s->enabled ^ value) & BIT(index)) {
+                cap_filter_reset(s, index);
+            }
+        }
         s->enabled = value & CAP_CHANNEL_MASK;
     } else if (offset == CAP_GLOBAL_RESET) {
         cap_snapshot(s);
@@ -319,6 +470,8 @@ static void cap_global_write(void *opaque, hwaddr offset, uint64_t value,
         for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
             if (!(s->released & BIT(index))) {
                 memset(&s->channels[index], 0, sizeof(s->channels[index]));
+                s->filters[index].config = 0;
+                cap_filter_reset(s, index);
             }
         }
     }
@@ -344,6 +497,10 @@ static void cap_reset(Object *obj, ResetType type)
     ArtInChipCAPState *s = ARTINCHIP_CAP(obj);
 
     memset(s->channels, 0, sizeof(s->channels));
+    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+        s->filters[index].config = 0;
+        cap_filter_reset(s, index);
+    }
     s->enabled = 0;
     s->released = CAP_CHANNEL_MASK;
     cap_update_irq(s);
@@ -367,6 +524,14 @@ static void cap_init(Object *obj)
 
     s->clock = qdev_init_clock_in(dev, "clock", cap_clock_change, s,
                                  ClockPreUpdate | ClockUpdate);
+    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+        ArtInChipCAPFilter *filter = &s->filters[index];
+
+        filter->owner = s;
+        filter->index = index;
+        timer_init_ns(&filter->timer, QEMU_CLOCK_VIRTUAL, cap_filter_tick,
+                      filter);
+    }
     qdev_init_gpio_in_named(dev, cap_reset_in, "reset", 1);
     qdev_init_gpio_in_named(dev, cap_pin_input, "capture-in",
                            ARTINCHIP_CAP_CHANNELS);
@@ -390,13 +555,28 @@ static void cap_init(Object *obj)
     sysbus_init_irq(busdev, &s->irq);
 }
 
+static void cap_finalize(Object *obj)
+{
+    ArtInChipCAPState *s = ARTINCHIP_CAP(obj);
+
+    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+        timer_deinit(&s->filters[index].timer);
+    }
+}
+
 static int cap_post_load(void *opaque, int version_id)
 {
     ArtInChipCAPState *s = opaque;
 
     for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
-        if (s->channels[index].next_event >= 4) {
+        ArtInChipCAPFilter *filter = &s->filters[index];
+
+        if (s->channels[index].next_event >= 4 || filter->phase >= 510 ||
+            filter->samples >= 15 || filter->pre_samples >= 15) {
             return -EINVAL;
+        }
+        if (version_id == 1) {
+            cap_filter_reset(s, index);
         }
     }
     cap_update_irq(s);
@@ -425,9 +605,28 @@ static const VMStateDescription vmstate_cap_channel = {
     },
 };
 
+static const VMStateDescription vmstate_cap_filter = {
+    .name = TYPE_ARTINCHIP_CAP "/filter",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_TIMER(timer, ArtInChipCAPFilter),
+        VMSTATE_UINT32(fraction, ArtInChipCAPFilter),
+        VMSTATE_UINT16(config, ArtInChipCAPFilter),
+        VMSTATE_UINT16(phase, ArtInChipCAPFilter),
+        VMSTATE_UINT8(pre_samples, ArtInChipCAPFilter),
+        VMSTATE_UINT8(samples, ArtInChipCAPFilter),
+        VMSTATE_BOOL(pre_level, ArtInChipCAPFilter),
+        VMSTATE_BOOL(first_level, ArtInChipCAPFilter),
+        VMSTATE_BOOL(mixed, ArtInChipCAPFilter),
+        VMSTATE_BOOL(level, ArtInChipCAPFilter),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_cap = {
     .name = TYPE_ARTINCHIP_CAP,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = cap_post_load,
     .fields = (const VMStateField[]) {
@@ -438,6 +637,9 @@ static const VMStateDescription vmstate_cap = {
         VMSTATE_STRUCT_ARRAY(channels, ArtInChipCAPState,
                              ARTINCHIP_CAP_CHANNELS, 1,
                              vmstate_cap_channel, ArtInChipCAPChannel),
+        VMSTATE_STRUCT_ARRAY(filters, ArtInChipCAPState,
+                             ARTINCHIP_CAP_CHANNELS, 2,
+                             vmstate_cap_filter, ArtInChipCAPFilter),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -457,6 +659,7 @@ static const TypeInfo cap_types[] = {
         .parent = TYPE_SYS_BUS_DEVICE,
         .instance_size = sizeof(ArtInChipCAPState),
         .instance_init = cap_init,
+        .instance_finalize = cap_finalize,
         .class_init = cap_class_init,
     },
 };

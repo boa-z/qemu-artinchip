@@ -28,6 +28,7 @@
 #define GPIO_GPIO_FUNC   1
 #define GPIO_PULL_SHIFT  8
 #define GPIO_PULL_UP     3
+#define GPIO_MUX_SINKS   3
 
 enum {
     GPIO_FALLING,
@@ -46,6 +47,12 @@ typedef struct ArtInChipGPIOBank {
     uint32_t driven;
 } ArtInChipGPIOBank;
 
+typedef struct ArtInChipGPIOMuxRoute {
+    const ArtInChipGPIOInputMux *pins;
+    size_t count;
+    qemu_irq sink;
+} ArtInChipGPIOMuxRoute;
+
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipGPIOState, ARTINCHIP_GPIO)
 
 struct ArtInChipGPIOState {
@@ -55,6 +62,8 @@ struct ArtInChipGPIOState {
     qemu_irq irqs[GPIO_BANKS];
     qemu_irq pins[GPIO_BANKS * GPIO_PINS];
     qemu_irq pin_drive[GPIO_BANKS * GPIO_PINS];
+    ArtInChipGPIOMuxRoute routes[GPIO_MUX_SINKS];
+    unsigned num_routes;
     bool contiguous_banks;
 };
 
@@ -70,6 +79,33 @@ static bool gpio_input_level(const ArtInChipGPIOBank *bank, unsigned int pin)
         return bank->inputs & BIT(pin);
     }
     return extract32(bank->config[pin], GPIO_PULL_SHIFT, 2) == GPIO_PULL_UP;
+}
+
+static void gpio_update_mux_inputs(ArtInChipGPIOState *s)
+{
+    for (unsigned index = 0; index < s->num_routes; index++) {
+        const ArtInChipGPIOMuxRoute *route = &s->routes[index];
+        bool level = false;
+
+        for (size_t input = 0; input < route->count; input++) {
+            const ArtInChipGPIOInputMux *pin = &route->pins[input];
+            const ArtInChipGPIOBank *bank = &s->banks[pin->bank];
+
+            level |= extract32(bank->config[pin->pin], 0, 4) == pin->function &&
+                     gpio_input_level(bank, pin->pin);
+        }
+        qemu_set_irq(route->sink, level);
+    }
+}
+
+void artinchip_gpio_connect_mux_input(DeviceState *dev, qemu_irq sink,
+                                    const ArtInChipGPIOInputMux *pins,
+                                    size_t count)
+{
+    ArtInChipGPIOState *s = ARTINCHIP_GPIO(dev);
+
+    assert(s->num_routes < ARRAY_SIZE(s->routes));
+    s->routes[s->num_routes++] = (ArtInChipGPIOMuxRoute) { pins, count, sink };
 }
 
 static uint32_t gpio_irq_status(const ArtInChipGPIOBank *bank)
@@ -122,6 +158,9 @@ static void gpio_set_input(void *opaque, int line, int level)
     bank->driven = deposit32(bank->driven, pin, 1, level >= 0);
     bank->inputs = deposit32(bank->inputs, pin, 1, level > 0);
     current = gpio_input_level(bank, pin);
+    if (old != current) {
+        gpio_update_mux_inputs(s);
+    }
     if (old != current && gpio_is_input(config) && (bank->irq_enable & bit) &&
         (mode == GPIO_BOTH || mode == (current ? GPIO_RISING : GPIO_FALLING))) {
         bank->irq_edges |= bit;
@@ -211,6 +250,7 @@ static void artinchip_gpio_write(void *opaque, hwaddr addr, uint64_t value,
         break;
     case GPIO_PIN_BASE ... GPIO_BANK_STRIDE - 4:
         bank->config[(offset - GPIO_PIN_BASE) / 4] = value & GPIO_PIN_MASK;
+        gpio_update_mux_inputs(s);
         break;
     default:
         qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
@@ -271,6 +311,7 @@ static void artinchip_gpio_reset(Object *obj, ResetType type)
         gpio_update_outputs(s, index);
         qemu_irq_lower(s->irqs[index]);
     }
+    gpio_update_mux_inputs(s);
 }
 
 static int artinchip_gpio_post_load(void *opaque, int version_id)
