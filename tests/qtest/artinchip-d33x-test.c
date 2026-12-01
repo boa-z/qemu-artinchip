@@ -3163,6 +3163,8 @@ static void test_ve_png(void)
 {
     QTestState *qts = qtest_init(MACHINE);
     const hwaddr output = DDR + 0x1000;
+    const uint32_t output_extent = 20;
+    const uint32_t invalid_limits[] = { output + output_extent - 1, 24 };
     const uint32_t gate = BIT(24) | BIT(22) | BIT(20) | BIT(17) | BIT(16);
     const uint8_t deflate[] = {
         1, 14, 0, 0xf1, 0xff,
@@ -3189,7 +3191,7 @@ static void test_ve_png(void)
     qtest_writel(qts, VE_PNG + 0x24, DDR + sizeof(deflate) - 1);
     qtest_writel(qts, VE_PNG + 0x2c, sizeof(deflate) * 8);
     qtest_writel(qts, VE_PNG + 0x30, output);
-    qtest_writel(qts, VE_PNG + 0x34, output + 24);
+    qtest_writel(qts, VE_PNG + 0x34, output + output_extent);
     qtest_writel(qts, VE_PNG + 0x08, 7);
     qtest_writel(qts, VE_PNG + 0x48, BIT(31) | 3);
 
@@ -3210,6 +3212,26 @@ static void test_ve_png(void)
     qtest_writel(qts, VE_PNG + 0x04, 1);
     qtest_writel(qts, PLIC + 0x200004, VE_IRQ);
     g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, 0);
+
+    for (unsigned index = 0; index < G_N_ELEMENTS(invalid_limits); index++) {
+        uint8_t expected[24], actual[24];
+
+        memset(expected, 0xa5, sizeof(expected));
+        qtest_memwrite(qts, output, expected, sizeof(expected));
+        qtest_writel(qts, VE_PNG + 0x34, invalid_limits[index]);
+        qtest_writel(qts, VE_PNG + 0x08, 7);
+        qtest_writel(qts, VE_PNG + 0x48, BIT(31) | 3);
+        qtest_clock_step(qts, 10000);
+
+        g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x04), ==, BIT(1));
+        g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x38), ==, 0);
+        qtest_memread(qts, output, actual, sizeof(actual));
+        g_assert_cmpmem(actual, sizeof(actual), expected, sizeof(expected));
+        g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, VE_IRQ);
+        qtest_writel(qts, VE_PNG + 0x04, BIT(1));
+        qtest_writel(qts, PLIC + 0x200004, VE_IRQ);
+        g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, 0);
+    }
 
     qtest_writel(qts, CMU + 0x8c8, (gate & ~BIT(24)) | 1);
     qtest_writel(qts, CMU + 0x8c8, gate | 1);
