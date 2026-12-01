@@ -2,7 +2,7 @@ ArtInChip D33x boards
 ======================
 
 Demo NAND and external DDR (``artinchip-d33x-demo``)
----------------------------------------------------
+----------------------------------------------------
 
 The Demo machine uses the same D33x SoC and two C907FD application harts as
 Demo132. The stock ``d33x_demo_nand_defconfig`` board has 256 MiB DDR3,
@@ -47,6 +47,8 @@ and MMC reset boot remain open. Falcon Mode is selected by the firmware.
 
 The Demo machine accepts ``-m`` from 64 MiB through 2048 MiB in whole MiB.
 This controls the mapped external DDR capacity beginning at ``0x40000000``.
+The upper limit follows the `D33x DRAM controller specification
+<https://aicdoc.artinchip.com/topics/ic/dramc/dramc-module-d33x.html>`__.
 For a ROM with space at the end of the 48 KiB Boot ROM region, QEMU writes
 a little-endian board signature and capacity to the last eight bytes.
 The common NAND ROM bounds the SPL header by this capacity, and then
@@ -97,11 +99,21 @@ checks that U-Boot completes the DE register update without a CMDQ timeout,
 then checks two online CPUs, DRM framebuffer registration, UBIFS root mount
 and the start of the SDK's 1024×600 touch calibration. With the stock
 GT911 driver the first contact reaches ``ts_calibrate``, which waits at the
-second point. The SDK uses a single-touch tslib reader over MT slot events.
-An unchanged contact pressure can be filtered by Linux after resuming a slot,
-while tslib clears its cached pressure on release. Capturing the guest's
-evdev sequence would confirm whether that explains the stall. A QMP capture
-at calibration was black, and the U-Boot PNG decoder reported an error.
+second point. A read-only guest debugger trace at ``evdev_events`` captured
+two contacts on the same slot. The first reported tracking ID 0 and
+``ABS_MT_PRESSURE=1``. Both releases reported tracking ID −1. The second
+contact reported tracking ID 1 and ``BTN_TOUCH=1`` without a pressure event.
+Linux filters unchanged per-slot absolute values, while the SDK's single-touch
+tslib reader clears its cached pressure at tracking ID −1. The second contact
+therefore has zero pressure at calibration. A QMP capture at calibration was
+black. In U-Boot, a read-only debugger capture at VE
+completion showed output address ``0x4f7d9450``, output limit ``0x258000``,
+and stride ``0x1000``. The limit matches the 1024×600 framebuffer size in
+bytes. The SDK's framebuffer path writes a byte count there, while its
+temporary-buffer path writes an end address on this VE revision. The model
+validates the register as an end address and the PNG job failed with zero
+bytes written. Confirm the hardware register interpretation before extending
+the model to accept the framebuffer path's byte count.
 Shell completion with touchscreen attached, LVGL pixels, and UBIFS
 persistence across reboot on this board remain unverified.
 
