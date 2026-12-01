@@ -4,6 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef ARTINCHIP_D33X_ROM
+#include "../../include/hw/riscv/artinchip_d33x_boot.h"
+#endif
+
 #define CMU_QSPI0 0x18020460
 #define UART0 0x18710000
 #define QSPI_CFG 0x10400004
@@ -27,9 +31,8 @@
 #define PAGE_TABLE_ENTRIES 101
 #define PAGE_TABLE_ADDR 0x30040000
 #define IMAGE_BUFFER_ADDR 0x30040800
-#define PSRAM_BASE 0x40000000
 #if defined(ARTINCHIP_D33X_ROM)
-#define PSRAM_END 0x48000000
+#define PSRAM_BASE D33X_DRAM_BASE
 #define PBP_ENTRY 0x30044000
 #define PRIVATE_ADDR 0x3004e000
 #define PBP_MAGIC 0x32504250
@@ -41,6 +44,7 @@
 #define WRI_DDR_SIZE 0x0900f10c
 #define DDR_MB_BYTES (1024 * 1024)
 #elif defined(ARTINCHIP_D126_ROM)
+#define PSRAM_BASE 0x40000000
 #define PSRAM_END 0x41000000
 #define PBP_ENTRY 0x30043000
 #define PRIVATE_ADDR 0x30040000
@@ -52,6 +56,7 @@
 #define XSPI_CONTROL 0x10300000
 #define XSPI_XIP_ENABLED 5
 #else
+#define PSRAM_BASE 0x40000000
 #define PSRAM_END 0x40800000
 #define D13X_PBP_BUFFER 0x30055000
 #define D13X_PBP_ENTRY 0x30044000
@@ -256,11 +261,11 @@ static bool image_valid(const ImageHeader *image, size_t available)
            checksum(image, image->image_len) == UINT32_MAX;
 }
 
-static bool spl_valid(const ImageHeader *spl, size_t length)
+static bool spl_valid(const ImageHeader *spl, size_t length, uintptr_t memory_end)
 {
     return image_valid(spl, length) &&
-           spl->load_address >= PSRAM_BASE && spl->load_address < PSRAM_END &&
-           spl->image_len <= PSRAM_END - spl->load_address &&
+           spl->load_address >= PSRAM_BASE && spl->load_address < memory_end &&
+           spl->image_len <= memory_end - spl->load_address &&
            spl->firmware_len &&
            spl->firmware_len <= spl->image_len - BOOT_HEADER_BYTES &&
            spl->entry_point >= spl->load_address + BOOT_HEADER_BYTES &&
@@ -359,8 +364,17 @@ static void d33x_nand_boot(void)
     uint32_t *private = (uint32_t *)PRIVATE_ADDR;
     void (*init_ddr)(uint32_t, void *) = (void *)PBP_ENTRY;
     ImageHeader *image;
+    uint32_t board_mb = MMIO32(D33X_ROM_BOARD_ADDR) == D33X_ROM_BOARD_MAGIC ?
+                        MMIO32(D33X_ROM_BOARD_ADDR + 4) : D33X_DEMO132_DDR_MIB;
     uint32_t ddr_mb;
+    uintptr_t board_end;
     uintptr_t ddr_end;
+
+    if (!board_mb || board_mb > D33X_DDR_MAX_MIB) {
+        boot_print("D33x boot ROM: invalid board DDR configuration\r\n");
+        return;
+    }
+    board_end = PSRAM_BASE + board_mb * DDR_MB_BYTES;
 
     MMIO32(CMU_PLL_FRA0) |= 1U << 16;
     MMIO32(CMU_PLL_FRA0_STATUS) = 0x0c;
@@ -386,8 +400,8 @@ static void d33x_nand_boot(void)
     if (header.magic != BOOT_MAGIC || header.version != BOOT_HEADER_VERSION ||
         header.signature || header.encryption || header.loader_offset ||
         header.image_len < BOOT_HEADER_BYTES || (header.image_len & 3) ||
-        header.load_address < PSRAM_BASE || header.load_address >= PSRAM_END ||
-        header.image_len > PSRAM_END - header.load_address ||
+        header.load_address < PSRAM_BASE || header.load_address >= board_end ||
+        header.image_len > board_end - header.load_address ||
         header.pbp_offset < BOOT_HEADER_BYTES ||
         header.pbp_offset > header.image_len ||
         header.pbp_len > header.image_len - header.pbp_offset ||
@@ -407,7 +421,7 @@ static void d33x_nand_boot(void)
     init_ddr(BOOT_SPI0_NAND, private);
 
     ddr_mb = MMIO32(WRI_DDR_SIZE);
-    if (!ddr_mb || ddr_mb > (PSRAM_END - PSRAM_BASE) / DDR_MB_BYTES) {
+    if (!ddr_mb || ddr_mb > board_mb) {
         boot_print("D33x boot ROM: PBP2 did not report a usable DDR size\r\n");
         return;
     }
@@ -416,7 +430,7 @@ static void d33x_nand_boot(void)
     if (header.load_address >= ddr_end ||
         header.image_len > ddr_end - header.load_address ||
         !d33x_read_image(table, header.image_len, 0, image, header.image_len) ||
-        !spl_valid(image, header.image_len) ||
+        !spl_valid(image, header.image_len, ddr_end) ||
         image->load_address != (uintptr_t)image) {
         boot_print("D33x boot ROM: invalid NAND SPL\r\n");
         return;
@@ -661,7 +675,7 @@ static void nand_load_spl(const uint8_t *buffer, size_t length,
     }
 
     spl = (const ImageHeader *)(buffer + pbp->loader_offset);
-    if (!spl_valid(spl, length - pbp->loader_offset)) {
+    if (!spl_valid(spl, length - pbp->loader_offset, PSRAM_END)) {
         boot_print("Demo88 boot ROM: invalid SPL image\r\n");
         return;
     }
@@ -790,7 +804,7 @@ static void nor_boot(uint8_t *buffer, bool run_pbp)
 #endif
     offset = image->loader_offset;
     if (!nor_read_image(offset, buffer) ||
-        !spl_valid(image, NOR_SPL_PART_BYTES - offset)) {
+        !spl_valid(image, NOR_SPL_PART_BYTES - offset, PSRAM_END)) {
         boot_print("Demo88 boot ROM: invalid SPL image\r\n");
         return;
     }
@@ -860,7 +874,7 @@ void demo88_boot(void)
     }
     spl = (ImageHeader *)header->load_address;
     if (!nor_read(0, spl, header->image_len) ||
-        !spl_valid(spl, header->image_len) ||
+        !spl_valid(spl, header->image_len, PSRAM_END) ||
         spl->load_address != (uintptr_t)spl) {
         boot_print("D126 boot ROM: invalid SPL image\r\n");
         return;
