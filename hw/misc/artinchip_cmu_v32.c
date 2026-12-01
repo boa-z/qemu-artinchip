@@ -56,6 +56,7 @@ static const CMUClock clocks[] = {
     { "sdmc0", 0x480, CMU_PRE | CMU_MODULE | CMU_AHB, 0x20, 4 },
     { "sdmc1", 0x484, CMU_PRE | CMU_MODULE | CMU_AHB, 0x20, 4 },
     { "syscfg", 0x800, CMU_APB },
+    { "pwmcs", 0x814, CMU_AHB | CMU_RESET_N, .ahb1 = true },
     { "i2s0-bus", 0x820, CMU_APB },
     { "i2s0-module", 0x820, CMU_PRE | CMU_MODULE, CMU_PLL_FRA1, 6 },
     { "gpio", 0x83c, CMU_AHB },

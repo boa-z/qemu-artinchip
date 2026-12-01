@@ -64,6 +64,7 @@ config ARTINCHIP_D13X_DEMO88
     depends on RISCV32 && TCG
     select ARTINCHIP_ADCIM
     select ARTINCHIP_CAN
+    select ARTINCHIP_CAP
     select ARTINCHIP_CE
     select ARTINCHIP_CMU
     select ARTINCHIP_CODEC
@@ -104,6 +105,7 @@ config ARTINCHIP_D126
     default y
     depends on RISCV32 && TCG
     select ARTINCHIP_ADCIM
+    select ARTINCHIP_CAP
     select ARTINCHIP_CMU_V32
     select ARTINCHIP_DE
     select ARTINCHIP_DMA

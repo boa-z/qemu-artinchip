@@ -22,6 +22,7 @@
 #define CMU_PLL_FRA2_SDM 0x088
 #define CMU_DDR         0x210
 #define CMU_AUDIO_SCLK  0x230
+#define CMU_PWMCS_SDFM  0x240
 #define CMU_DISP        0x220
 #define CMU_DMA         0x410
 #define CMU_CE          0x418
@@ -201,6 +202,8 @@ struct ArtInChipCMUState {
     uint32_t tsen;
     uint32_t psadc;
     uint32_t pwmcs;
+    uint32_t pwmcs_sdfm;
+    bool pwmcs_v11;
     uint32_t usb_host[2];
     uint32_t usb_phy[2];
     uint32_t gmac[2];
@@ -298,8 +301,9 @@ static uint64_t artinchip_cmu_pll_int1_rate(ArtInChipCMUState *s)
 
 static void artinchip_cmu_update_pwmcs(ArtInChipCMUState *s)
 {
+    uint32_t divider = s->pwmcs_v11 ? s->pwmcs_sdfm : s->pwmcs;
     uint64_t rate = artinchip_cmu_pll_int1_rate(s) /
-                    (extract32(s->pwmcs, 0, 5) + 1);
+                    (extract32(divider, 0, 5) + 1);
 
     clock_update_hz(s->pwmcs_bus_clock,
                     (s->pwmcs & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
@@ -460,6 +464,8 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
         return s->syscfg;
     case CMU_PWMCS:
         return s->pwmcs;
+    case CMU_PWMCS_SDFM:
+        return s->pwmcs_sdfm;
     case CMU_I2S0:
     case CMU_I2S1:
         return s->i2s[(offset - CMU_I2S0) / 4];
@@ -727,10 +733,17 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case CMU_PWMCS:
         old = s->pwmcs;
-        s->pwmcs = value & (CMU_BUS_MASK | CMU_MOD_ENABLE | 0x1f);
+        s->pwmcs = value & (CMU_BUS_MASK | CMU_MOD_ENABLE |
+                            (s->pwmcs_v11 ? 0 : 0x1f));
         artinchip_cmu_update_pwmcs(s);
         if ((old & CMU_RESET_N) && !(s->pwmcs & CMU_RESET_N)) {
             qemu_irq_pulse(s->pwmcs_reset);
+        }
+        break;
+    case CMU_PWMCS_SDFM:
+        if (s->pwmcs_v11) {
+            s->pwmcs_sdfm = value & 0x1f;
+            artinchip_cmu_update_pwmcs(s);
         }
         break;
     case CMU_GPIO:
@@ -999,6 +1012,7 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     s->xspi = 0;
     artinchip_cmu_update_xspi(s);
     s->pwmcs = 0;
+    s->pwmcs_sdfm = 0;
     artinchip_cmu_update_pwmcs(s);
     memset(s->i2s, 0, sizeof(s->i2s));
     s->audio_sclk = 0;
@@ -1127,6 +1141,24 @@ static const VMStateDescription vmstate_artinchip_cmu_pwmcs = {
     },
 };
 
+static bool artinchip_cmu_pwmcs_sdfm_needed(void *opaque)
+{
+    ArtInChipCMUState *s = opaque;
+
+    return s->pwmcs_v11 && s->pwmcs_sdfm;
+}
+
+static const VMStateDescription vmstate_artinchip_cmu_pwmcs_sdfm = {
+    .name = TYPE_ARTINCHIP_CMU "/sdfm-divider",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_cmu_pwmcs_sdfm_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(pwmcs_sdfm, ArtInChipCMUState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static bool artinchip_cmu_xspi_needed(void *opaque)
 {
     ArtInChipCMUState *s = opaque;
@@ -1246,6 +1278,7 @@ static const VMStateDescription vmstate_artinchip_cmu = {
         &vmstate_artinchip_cmu_gpai,
         &vmstate_artinchip_cmu_rtp,
         &vmstate_artinchip_cmu_pwmcs,
+        &vmstate_artinchip_cmu_pwmcs_sdfm,
         &vmstate_artinchip_cmu_xspi,
         &vmstate_artinchip_cmu_audio_sclk,
         NULL
@@ -1255,6 +1288,7 @@ static const VMStateDescription vmstate_artinchip_cmu = {
 static const Property artinchip_cmu_properties[] = {
     DEFINE_PROP_BOOL("d13x-audio-clock", ArtInChipCMUState, d13x_audio_clock,
                      false),
+    DEFINE_PROP_BOOL("pwmcs-v1-1", ArtInChipCMUState, pwmcs_v11, false),
 };
 
 static void artinchip_cmu_class_init(ObjectClass *klass, const void *data)
