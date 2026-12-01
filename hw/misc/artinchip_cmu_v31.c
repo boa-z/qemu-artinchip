@@ -47,6 +47,9 @@
 #define CMU_SYSCFG 0x800
 #define CMU_PWMCS 0x814
 #define CMU_MTOP 0x81c
+#define CMU_I2S0 0x820
+#define CMU_I2S2 0x828
+#define CMU_I2S_COUNT 3
 #define CMU_AUDIO 0x830
 #define CMU_UART0 0x840
 #define CMU_UART_COUNT 8
@@ -143,6 +146,8 @@ struct ArtInChipCMUV31State {
     Clock *gpai;
     Clock *ths;
     Clock *audio_bus;
+    Clock *i2s_bus[CMU_I2S_COUNT];
+    Clock *i2s_module[CMU_I2S_COUNT];
     Clock *audio;
     Clock *ve;
     Clock *artvg;
@@ -175,6 +180,7 @@ struct ArtInChipCMUV31State {
     qemu_irq gpai_reset;
     qemu_irq ths_reset;
     qemu_irq audio_reset;
+    qemu_irq i2s_reset[CMU_I2S_COUNT];
     qemu_irq ve_reset;
     qemu_irq artvg_reset;
     qemu_irq de_reset;
@@ -455,6 +461,16 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
                     ahb_rate / 2 : 0);
     clock_update_hz(s->audio, (audio & audio_gates) == audio_gates ?
                     audio_rate / (extract32(audio, 0, 6) + 1) : 0);
+    for (unsigned index = 0; index < CMU_I2S_COUNT; index++) {
+        uint32_t gate = s->regs[CMU_I2S0 / 4 + index];
+
+        qemu_set_irq(s->i2s_reset[index], !(gate & CMU_RESET_N));
+        clock_update_hz(s->i2s_bus[index], (gate & apb_gates) == apb_gates ?
+                        ahb_rate / 2 : 0);
+        clock_update_hz(s->i2s_module[index],
+                        (gate & audio_gates) == audio_gates ?
+                        audio_rate / (extract32(gate, 0, 6) + 1) : 0);
+    }
     qemu_set_irq(s->ve_reset, !(ve & CMU_RESET_N));
     clock_update_hz(s->ve, (ve & CMU_ENGINE_GATES) == CMU_ENGINE_GATES ?
                     pll_int1 / (extract32(ve, 0, 3) + 1) : 0);
@@ -636,6 +652,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
             value &= BIT(12);
         }
         break;
+    case CMU_I2S0 ... CMU_I2S2:
     case CMU_AUDIO:
         if (!s->rt_domain) {
             value &= CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N | 0x3f;
@@ -729,6 +746,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
                          offset == PRCM_GTC)) ||
         xpwm_low || xpwm_high || gpt ||
         (offset >= CMU_QSPI0 && offset < CMU_QSPI0 + 4 * CMU_QSPI_COUNT) ||
+        (!s->rt_domain && offset >= CMU_I2S0 && offset <= CMU_I2S2) ||
         offset == CMU_SYSCFG ||
         (!s->rt_domain && (offset == CMU_SID || offset == CMU_CE ||
                            offset == CMU_PWMCS || offset == CMU_AHB_CLOCK ||
@@ -791,6 +809,14 @@ static void cmu_v31_init(Object *obj)
     s->gpai = qdev_init_clock_out(dev, "gpai");
     s->ths = qdev_init_clock_out(dev, "ths");
     s->audio_bus = qdev_init_clock_out(dev, "audio-bus");
+    for (unsigned index = 0; index < CMU_I2S_COUNT; index++) {
+        g_autofree char *bus = g_strdup_printf("i2s%u-bus", index);
+        g_autofree char *module = g_strdup_printf("i2s%u-module", index);
+
+        s->i2s_bus[index] = qdev_init_clock_out(dev, bus);
+        s->i2s_module[index] = qdev_init_clock_out(dev, module);
+    }
+    qdev_init_gpio_out_named(dev, s->i2s_reset, "i2s-reset", CMU_I2S_COUNT);
     s->audio = qdev_init_clock_out(dev, "audio");
     s->ve = qdev_init_clock_out(dev, "ve");
     s->artvg = qdev_init_clock_out(dev, "artvg");

@@ -20,6 +20,15 @@ on a W25Q64 attached to this bus and checks gating, reset and controller
 completion status. CPU interrupt routing and stock RT firmware use of
 the bus remain unverified.
 
+I2S0–2 at ``0x18600000`` (stride ``0x1000``) reuse the I2S v1.0 model.
+The CMU exposes independent APB and audio clocks and resets at offsets
+``0x820`` through ``0x828``. DMA0 uses requests 113 through 115 and the
+PLIC uses sources 112 through 114. QTest transfers PCM samples through
+the TX and RX FIFOs with DMA, checks sample values and the RX interrupt,
+and exercises module clock gating and reset. The stock Demo132 device
+tree disables these I2S nodes. External audio, SAI and other I2S modes
+beyond the shared model's loopback remain unverified.
+
 Hart 1 starts held in reset. The CMU implements the protected CPU1 reset
 control and the reset entry address used by the SDK OpenSBI HSM driver.
 The stock Demo132 kernel has SMP disabled. In direct boot, an SDK kernel
