@@ -3466,13 +3466,24 @@ static void test_demo_rgb_scanout(void)
     qtest_writel(qts, DE + 0x1028, 8);
     qtest_writel(qts, DE + 0x1060, frame);
     qtest_writel(qts, DE + 0x10110, 1);
+    qtest_writel(qts, DE + 0x10130, BIT(0));
+    qtest_writel(qts, DE + 0x28, BIT(31));
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x28), ==, BIT(31));
     qtest_writel(qts, DE + 0x10100, 1);
     qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(4) | 1);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x28), ==, 0);
 #ifdef CONFIG_PIXMAN
     static const uint8_t pixels[] = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 };
     static const uint8_t dark[] = { 0, 0, 0, 0, 0, 0 };
     de_check_image(qts, pixels);
 #endif
+    qtest_writel(qts, DE + 0x10108, BIT(4) | 1);
+    qtest_writel(qts, DE + 0x10130, 0);
+    qtest_writel(qts, DE + 0x28, BIT(31));
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(5) | 1);
     qtest_writel(qts, CMU + 0x880, lcd_gate & ~BIT(17));
 #ifdef CONFIG_PIXMAN
     de_check_image(qts, dark);

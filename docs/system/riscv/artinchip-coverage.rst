@@ -171,13 +171,15 @@ Validation snapshot
 -------------------
 
 * **PASS** RV32 and RV64 system builds and the four board QTest suites.
-  D126, D133CBV, D213 and D33x ran 35, 47, 72 and 72 cases respectively.
+  D126, D133CBV, D213 and D33x ran 35, 47, 72 and 76 cases respectively.
   The tests include functional data transfers, CMU reset and interrupt
   paths. The D33x peripheral migration test covers in-flight GPT and
   other existing device state.
-* **PASS** The four board functional suites ran 36 cases, including stock
+* **PASS** The four board functional suites ran 37 cases, including stock
   D126 NOR, D133CBV NOR and NAND with repeat PBP boot, D213 stock Linux
-  and RT-Thread NAND, and D33x stock NAND with experimental DDR training.
+  and RT-Thread NAND, and stock D33x Demo132 and Demo NAND with
+  experimental DDR training. The Demo case runs through the SDK's touch
+  calibration prompt. Demo Shell and visible LVGL output remain pending.
   The two independent C907FD and E907FD suites ran three additional cases.
 * **PASS** ASan and UBSan ran 224 board QTest cases and two I2S migration
   cases.

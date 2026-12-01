@@ -93,8 +93,9 @@ QEMU Boot ROM diagnostics from the first serial backend::
 Select a graphical display backend to view the panel. The explicit DDR
 training replay allows the stock Demo PBP2 to initialize and load SPL.
 The functional test with ``QEMU_TEST_D33X_DEMO_NAND`` set to this raw image
-checks the progression through two online CPUs, DRM framebuffer registration,
-UBIFS root mount and the SDK's 1024×600 touch calibration. With the stock
+checks that U-Boot completes the DE register update without a CMDQ timeout,
+then checks two online CPUs, DRM framebuffer registration, UBIFS root mount
+and the start of the SDK's 1024×600 touch calibration. With the stock
 GT911 driver the first contact reaches ``ts_calibrate``, which waits at the
 second point. The SDK uses a single-touch tslib reader over MT slot events.
 An unchanged contact pressure can be filtered by Linux after resuming a slot,
