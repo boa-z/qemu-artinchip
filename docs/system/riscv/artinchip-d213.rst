@@ -998,9 +998,13 @@ the software test coverage. Every row is pending physical board comparison.
        The same counter events drive independently prescaled ePWM
        interrupts on PLIC source 25. QTest covers compare A and B,
        the shared level interrupt, per-channel flag clearing, and reset.
+       Software-forced synchronization loads the v1.0 phase register
+       and selects the post-sync direction in up/down mode. QTest checks
+       the resulting output edges and phase register migration.
        Global interrupt status is readable. Global status writes,
        pulse-count events, quadrature decoding, fault protection,
-       pinmux routing, and CPM trigger sources remain open.
+       external sync routing, pinmux routing, and CPM trigger sources
+       remain open.
        The separate PWM controller also remains unimplemented. See the
        `D21x ePWM register guide
        <https://aicdoc.artinchip.com/topics/ic/pwmcs/d21x/pwmcs-epwm-register-d21x.html>`__.

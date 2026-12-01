@@ -52,7 +52,8 @@ was used. Real-board comparison for these paths remains unverified.
        and mapped data path.
    * - PWM and timers
      - Partial EPWM and three CAP v1.0 channels. QTest checks pad and
-       EPWM capture, clock gating, PLIC, reset and migration.
+       EPWM capture, software phase synchronization, clock gating, PLIC,
+       reset and migration.
        PWM, QEP and FAULT missing.
      - Six EPWM and three CAP channels. SDK internal EPWM capture. QTest
        EPWM up, down and up/down waveforms, CAP pad mux and filter,
@@ -168,7 +169,7 @@ Validation snapshot
 -------------------
 
 * **PASS** RV32 and RV64 system builds and the four board QTest suites.
-  D126, D133CBV, D213 and D33x ran 35, 47, 71 and 72 cases respectively.
+  D126, D133CBV, D213 and D33x ran 35, 47, 72 and 72 cases respectively.
   The tests include functional data transfers, CMU reset and interrupt
   paths. The D33x peripheral migration test covers in-flight GPT and
   other existing device state.
@@ -176,7 +177,7 @@ Validation snapshot
   D126 NOR, D133CBV NOR and NAND with repeat PBP boot, D213 stock Linux
   and RT-Thread NAND, and D33x stock NAND with experimental DDR training.
   The two independent C907FD and E907FD suites ran three additional cases.
-* **PASS** ASan and UBSan ran 223 board QTest cases and two I2S migration
+* **PASS** ASan and UBSan ran 224 board QTest cases and two I2S migration
   cases.
   **SKIP** The two AVC cases requiring libavcodec and libavutil were
   excluded from that build and exercised by the ordinary build.
