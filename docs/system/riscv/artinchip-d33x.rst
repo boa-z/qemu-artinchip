@@ -39,14 +39,15 @@ DDR size and the SPL fits within that extent.
 The SoC shares the ArtInChip SDMC and watchdog models. SDMC0 through SDMC2
 expose the ``sdmc0`` through ``sdmc2`` card buses. The CMU provides their
 clock and reset signals. Watchdog expiry raises the board reset and records
-the cause in WRI. The watchdog model uses a fixed 32 kHz tick. The two mapped
-RT XPWM instances support continuous PWM with PRCM clock and reset, a PWM
-output, polarity control and period-boundary updates. Four application
-XPWM v1.0 instances at ``0x11240000`` reuse the same model with independent
-CMU AHB gates and resets and PLIC interrupts 144 through 147. QTest checks
-the waveform, clock pause and resume, compare interrupt and reset. The
-stock Demo132 device tree disables these four nodes. Pulse and FIFO modes
-and the analog voltage regulator are outside the implemented model.
+the cause in WRI. The watchdog model uses a fixed 32 kHz tick. Four RT XPWM
+instances at ``0x01240000`` and eight AP XPWM v1.0 instances at ``0x11240000``
+share the continuous PWM model. Each instance has its own AHB gate and
+reset. The model supports polarity control and period-boundary updates.
+AP XPWM0–3 connect to PLIC interrupts 144–147, as specified by the SDK DT.
+QTest checks waveforms, clock pause and resume, compare status and reset.
+The stock Demo132 DT disables the four AP nodes it declares. AP XPWM4–7
+and RT XPWM interrupt routes, DMA, pulse and FIFO modes, and the analog
+voltage regulator remain unmodeled.
 The main-domain EPWM supports continuous up-counting on six channels,
 with A/B output actions, clock division, zero-count shadow updates,
 and CMU clock gating and reset. The model exposes the A/B signals as
