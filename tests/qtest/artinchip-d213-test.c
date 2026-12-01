@@ -3180,7 +3180,7 @@ static void assert_display_pixels(QTestState *qts, const uint8_t *rgb,
                             "'arguments': {'filename': %s}}", filename);
     g_assert_true(g_file_get_contents(filename, &image, &size, NULL));
     g_assert_cmpint(g_unlink(filename), ==, 0);
-    g_assert_cmpuint(size, ==, sizeof(header) - 1 + 8);
+    g_assert_cmpuint(size, ==, sizeof(header) - 1 + 6);
     g_assert_cmpmem(image, sizeof(header) - 1, header, sizeof(header) - 1);
     g_assert_cmpmem(image + sizeof(header) - 1, len, rgb, len);
 #endif
