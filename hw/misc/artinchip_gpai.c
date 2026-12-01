@@ -66,6 +66,7 @@
 #define GPAI_ALARM_CTRL_MASK (GPAI_ALARM_ENABLE | GPAI_HIGH_DISCARD | \
                               GPAI_LOW_DISCARD | GPAI_NORMAL_DISCARD)
 #define GPAI_THRESH_MASK (GPAI_SAMPLE_MASK | (GPAI_SAMPLE_MASK << 16))
+#define GPAI_V22_THRESH_MASK 0x3fff3fff
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipGPAI, ARTINCHIP_GPAI)
 
@@ -179,6 +180,8 @@ static void gpai_schedule(GPAIChannel *channel)
 static bool gpai_filter_sample(GPAIChannel *channel, uint16_t sample)
 {
     uint32_t control = channel->alarm_control;
+    uint32_t threshold_mask = channel->controller->v22 ? 0x3fff :
+                              GPAI_SAMPLE_MASK;
 
     if (!(channel->control & GPAI_PERIODIC) || !(control & GPAI_ALARM_ENABLE)) {
         return false;
@@ -189,7 +192,7 @@ static bool gpai_filter_sample(GPAIChannel *channel, uint16_t sample)
                 channel->alarm_state &= ~GPAI_HIGH_ENABLE;
                 channel->irq |= GPAI_HIGH_REMOVED;
             }
-        } else if (sample > (channel->high_threshold & GPAI_SAMPLE_MASK)) {
+        } else if (sample > (channel->high_threshold & threshold_mask)) {
             channel->alarm_state |= GPAI_HIGH_ENABLE;
             channel->irq |= GPAI_HIGH_VALID;
         }
@@ -200,7 +203,7 @@ static bool gpai_filter_sample(GPAIChannel *channel, uint16_t sample)
                 channel->alarm_state &= ~GPAI_LOW_ENABLE;
                 channel->irq |= GPAI_LOW_REMOVED;
             }
-        } else if (sample < (channel->low_threshold & GPAI_SAMPLE_MASK)) {
+        } else if (sample < (channel->low_threshold & threshold_mask)) {
             channel->alarm_state |= GPAI_LOW_ENABLE;
             channel->irq |= GPAI_LOW_VALID;
         }
@@ -214,17 +217,14 @@ static bool gpai_filter_sample(GPAIChannel *channel, uint16_t sample)
 static void gpai_fifo_push(GPAIChannel *channel)
 {
     unsigned threshold = extract32(channel->fifo, 8, 8);
+    unsigned tail = (channel->head + channel->count) % GPAI_FIFO_DEPTH;
 
     if (channel->count == gpai_fifo_depth(channel)) {
         channel->fifo |= GPAI_OVERFLOW;
         channel->irq |= GPAI_FIFO_ERROR;
         return;
     }
-    if (!channel->controller->v22) {
-        unsigned tail = (channel->head + channel->count) % GPAI_FIFO_DEPTH;
-
-        channel->samples[tail] = channel->input_code;
-    }
+    channel->samples[tail] = channel->input_code;
     if (++channel->count >= threshold && threshold) {
         channel->irq |= GPAI_READY;
     }
@@ -234,8 +234,7 @@ static void gpai_sample(void *opaque)
 {
     GPAIChannel *channel = opaque;
 
-    if (channel->controller->v22 ||
-        !gpai_filter_sample(channel, channel->input_code)) {
+    if (!gpai_filter_sample(channel, channel->input_code)) {
         gpai_fifo_push(channel);
     }
     channel->control &= ~GPAI_SINGLE;
@@ -310,33 +309,20 @@ static uint64_t gpai_read(void *opaque, hwaddr offset, unsigned size)
         case GPAI_INTERVAL:
             return channel->interval;
         case GPAI_HIGH_THRESH:
-            if (!s->v22) {
-                return channel->high_threshold;
-            }
-            break;
+            return channel->high_threshold;
         case GPAI_LOW_THRESH:
-            if (!s->v22) {
-                return channel->low_threshold;
-            }
-            break;
+            return channel->low_threshold;
         case GPAI_ALARM_CTRL:
-            if (!s->v22) {
-                return channel->alarm_control;
-            }
-            break;
+            return channel->alarm_control;
         case GPAI_FIFO:
             return channel->fifo | (uint32_t)channel->count << 24;
         case GPAI_DATA:
             if (channel->count) {
-                uint16_t sample;
+                uint16_t sample = channel->samples[channel->head];
 
                 channel->count--;
-                if (s->v22) {
-                    gpai_update_drq(channel);
-                    return s->input_code & GPAI_SAMPLE_MASK;
-                }
-                sample = channel->samples[channel->head];
                 channel->head = (channel->head + 1) % GPAI_FIFO_DEPTH;
+                gpai_update_drq(channel);
                 return sample;
             }
             channel->fifo |= GPAI_UNDERFLOW;
@@ -356,7 +342,8 @@ static void gpai_write(void *opaque, hwaddr offset, uint64_t value,
 {
     ArtInChipGPAI *s = opaque;
     GPAIChannel *channel;
-    uint32_t flags = GPAI_CH_FLAGS | (s->v22 ? 0 : GPAI_ALARM_FLAGS);
+    uint32_t flags = GPAI_CH_FLAGS | GPAI_ALARM_FLAGS;
+    uint32_t thresholds = s->v22 ? GPAI_V22_THRESH_MASK : GPAI_THRESH_MASK;
 
     if (!clock_is_enabled(s->clock)) {
         return;
@@ -427,24 +414,15 @@ static void gpai_write(void *opaque, hwaddr offset, uint64_t value,
             channel->interval = value & 0x0fffffff;
             return;
         case GPAI_HIGH_THRESH:
-            if (!s->v22) {
-                channel->high_threshold = value & GPAI_THRESH_MASK;
-                return;
-            }
-            break;
+            channel->high_threshold = value & thresholds;
+            return;
         case GPAI_LOW_THRESH:
-            if (!s->v22) {
-                channel->low_threshold = value & GPAI_THRESH_MASK;
-                return;
-            }
-            break;
+            channel->low_threshold = value & thresholds;
+            return;
         case GPAI_ALARM_CTRL:
-            if (!s->v22) {
-                channel->alarm_control = value & GPAI_ALARM_CTRL_MASK;
-                channel->alarm_state &= channel->alarm_control;
-                return;
-            }
-            break;
+            channel->alarm_control = value & GPAI_ALARM_CTRL_MASK;
+            channel->alarm_state &= channel->alarm_control;
+            return;
         case GPAI_FIFO:
             channel->fifo = (channel->fifo & GPAI_FIFO_ERRORS & ~value) |
                             (value & 0xff00);
@@ -557,15 +535,16 @@ static void gpai_realize(DeviceState *dev, Error **errp)
 {
     ArtInChipGPAI *s = ARTINCHIP_GPAI(dev);
 
-    if (!s->v22) {
-        for (unsigned index = 0; index < GPAI_CHANNELS; index++) {
-            g_autofree char *name = g_strdup_printf("channel%u-sample-code",
-                                                  index);
+    for (unsigned index = 0; index < gpai_channel_count(s); index++) {
+        GPAIChannel *channel = &s->channels[index];
+        g_autofree char *name = g_strdup_printf("channel%u-sample-code", index);
 
-            object_property_add(OBJECT(dev), name, "uint16", &uint16_type_info,
-                                gpai_input_get, gpai_input_set, NULL,
-                                &s->channels[index].input_code);
+        if (s->v22) {
+            channel->input_code = s->input_code & GPAI_SAMPLE_MASK;
         }
+        object_property_add(OBJECT(dev), name, "uint16", &uint16_type_info,
+                            gpai_input_get, gpai_input_set, NULL,
+                            &channel->input_code);
     }
 }
 
@@ -617,10 +596,7 @@ static int gpai_pre_load(void *opaque)
 {
     ArtInChipGPAI *s = opaque;
 
-    if (s->v22) {
-        return 0;
-    }
-    for (unsigned index = 0; index < GPAI_CHANNELS; index++) {
+    for (unsigned index = 0; index < gpai_channel_count(s); index++) {
         GPAIChannel *channel = &s->channels[index];
 
         channel->head = 0;
@@ -628,15 +604,16 @@ static int gpai_pre_load(void *opaque)
         channel->high_threshold = 0;
         channel->low_threshold = 0;
         channel->alarm_control = 0;
-        channel->input_code = GPAI_SAMPLE;
+        channel->input_code = s->v22 ? s->input_code & GPAI_SAMPLE_MASK :
+                              GPAI_SAMPLE;
         for (unsigned pos = 0; pos < GPAI_FIFO_DEPTH; pos++) {
-            channel->samples[pos] = GPAI_SAMPLE;
+            channel->samples[pos] = channel->input_code;
         }
     }
     return 0;
 }
 
-static const VMStateDescription vmstate_gpai_channel_v10 = {
+static const VMStateDescription vmstate_gpai_channel_samples = {
     .name = "artinchip-gpai/channel-v10",
     .version_id = 1,
     .minimum_version_id = 1,
@@ -664,7 +641,7 @@ static const VMStateDescription vmstate_gpai_v10 = {
     .needed = gpai_v10_needed,
     .fields = (const VMStateField[]) {
         VMSTATE_STRUCT_SUB_ARRAY(channels, ArtInChipGPAI, 0, GPAI_CHANNELS, 1,
-                                 vmstate_gpai_channel_v10, GPAIChannel),
+                                 vmstate_gpai_channel_samples, GPAIChannel),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -676,7 +653,7 @@ static bool gpai_v22_needed(void *opaque)
 
 static const VMStateDescription vmstate_gpai_v22 = {
     .name = TYPE_ARTINCHIP_GPAI "/v22",
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .needed = gpai_v22_needed,
     .fields = (const VMStateField[]) {
@@ -685,6 +662,8 @@ static const VMStateDescription vmstate_gpai_v22 = {
         VMSTATE_STRUCT_SUB_ARRAY(channels, ArtInChipGPAI, GPAI_CHANNELS,
                                  GPAI_V22_CHANNELS - GPAI_CHANNELS, 1,
                                  vmstate_gpai_channel, GPAIChannel),
+        VMSTATE_STRUCT_ARRAY(channels, ArtInChipGPAI, GPAI_V22_CHANNELS, 2,
+                             vmstate_gpai_channel_samples, GPAIChannel),
         VMSTATE_END_OF_LIST()
     },
 };

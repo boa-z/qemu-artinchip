@@ -6,12 +6,15 @@
 #include "qemu/timer.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/misc/artinchip_tsen.h"
 #include "migration/vmstate.h"
 
 #define TSEN_CONTROL         0x000
 #define TSEN_IRQ             0x004
+#define TSEN_NUM             0x008
+#define TSEN_ACQ             0x010
 #define TSEN_CHANNEL_BASE    0x100
 #define TSEN_CHANNEL_STRIDE  0x020
 #define TSEN_VERSION         0xffc
@@ -30,6 +33,7 @@
 #define TSEN_IRQ_FLAGS       (TSEN_READY | TSEN_OVERRUN)
 #define TSEN_IRQ_ENABLE      0x0f03
 #define TSEN_IRQ_CHANNELS    0x3
+#define TSEN_V121_ACQ_MASK   0x70fff
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipTSENState, ARTINCHIP_TSEN)
 
@@ -47,6 +51,8 @@ struct ArtInChipTSENState {
     qemu_irq irq;
     uint32_t control;
     uint32_t irq_enable;
+    uint32_t acquisition;
+    bool v121;
     TSENChannel channels[TSEN_CHANNELS];
 };
 
@@ -83,10 +89,18 @@ static void tsen_schedule(TSENChannel *channel)
         return;
     }
 
-    ticks = extract32(s->control, 8, 8) + extract32(cfg, 8, 8) + 2;
+    ticks = (s->v121 ? extract32(s->acquisition, 0, 12) :
+             extract32(s->control, 8, 8)) + extract32(cfg, 8, 8) + 2;
     ticks <<= channel->regs[TSEN_FILTER / 4];
     if (cfg & TSEN_PERIODIC) {
-        ticks = MAX(ticks, channel->regs[TSEN_INTERVAL / 4]);
+        uint32_t interval = channel->regs[TSEN_INTERVAL / 4];
+
+        if (s->v121) {
+            ticks = MAX(ticks, MAX(interval >> 16, 1) *
+                        (uint64_t)((interval & 0xffff) + 1));
+        } else {
+            ticks = MAX(ticks, interval);
+        }
     }
     timer_mod(&channel->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
                MAX(1, clock_ticks_to_ns(s->clock, ticks)));
@@ -142,13 +156,21 @@ static uint64_t tsen_read(void *opaque, hwaddr offset, unsigned size)
     }
     switch (offset) {
     case TSEN_CONTROL:
-        return s->control;
+        return s->control | (s->v121 ? 0x2f30 : 0);
     case TSEN_IRQ:
         return s->irq_enable | (tsen_pending(s) << 16);
+    case TSEN_NUM:
+        return s->v121 ? 4 : 0;
+    case TSEN_ACQ:
+        return s->v121 ? s->acquisition : 0;
     case TSEN_VERSION:
-        return 0x100;
+        return s->v121 ? 0x121 : 0x100;
     default:
         channel = tsen_channel(s, &offset);
+        if (channel && s->v121 && offset == TSEN_CFG) {
+            return channel->regs[TSEN_CFG / 4] | ((channel->index + 8) << 16) |
+                   (timer_pending(&channel->timer) ? BIT(2) : 0);
+        }
         return channel ? channel->regs[offset / 4] : 0;
     }
 }
@@ -164,13 +186,18 @@ static void tsen_write(void *opaque, hwaddr offset, uint64_t value,
         return;
     }
     if (offset == TSEN_CONTROL) {
-        s->control = value & 0x0033ff01;
+        s->control = value & (s->v121 ? 0x00030001 : 0x0033ff01);
         tsen_clock_update(s, ClockUpdate);
         return;
     }
     if (offset == TSEN_IRQ) {
         s->irq_enable = value & TSEN_IRQ_CHANNELS;
         tsen_update_irq(s);
+        return;
+    }
+    if (s->v121 && offset == TSEN_ACQ) {
+        s->acquisition = value & TSEN_V121_ACQ_MASK;
+        tsen_clock_update(s, ClockUpdate);
         return;
     }
 
@@ -181,7 +208,7 @@ static void tsen_write(void *opaque, hwaddr offset, uint64_t value,
     reg = &channel->regs[offset / 4];
     switch (offset) {
     case TSEN_CFG:
-        *reg = value & 0x8800ff13;
+        *reg = value & (s->v121 ? 0x0800ff13 : 0x8800ff13);
         tsen_schedule(channel);
         break;
     case TSEN_INTERVAL:
@@ -220,11 +247,16 @@ static void tsen_reset(Object *obj, ResetType type)
 
     s->control = 0;
     s->irq_enable = 0;
+    s->acquisition = 0x100;
     for (unsigned index = 0; index < TSEN_CHANNELS; index++) {
         TSENChannel *channel = &s->channels[index];
 
         timer_del(&channel->timer);
         memset(channel->regs, 0, sizeof(channel->regs));
+        if (s->v121) {
+            channel->regs[TSEN_CFG / 4] = 0x2f00;
+            channel->regs[TSEN_INTERVAL / 4] = 0x016effff;
+        }
     }
     tsen_update_irq(s);
 }
@@ -281,6 +313,22 @@ static const VMStateDescription vmstate_tsen_channel = {
     },
 };
 
+static bool tsen_v121_needed(void *opaque)
+{
+    return ARTINCHIP_TSEN(opaque)->v121;
+}
+
+static const VMStateDescription vmstate_tsen_v121 = {
+    .name = TYPE_ARTINCHIP_TSEN "/v121",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = tsen_v121_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(acquisition, ArtInChipTSENState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_tsen = {
     .name = TYPE_ARTINCHIP_TSEN,
     .version_id = 1,
@@ -294,14 +342,22 @@ static const VMStateDescription vmstate_tsen = {
                              vmstate_tsen_channel, TSENChannel),
         VMSTATE_END_OF_LIST()
     },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_tsen_v121, NULL,
+    },
+};
+
+static const Property tsen_properties[] = {
+    DEFINE_PROP_BOOL("v121", ArtInChipTSENState, v121, false),
 };
 
 static void tsen_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
 
-    dc->desc = "ArtInChip temperature sensor controller v1.0";
+    dc->desc = "ArtInChip temperature sensor controller";
     dc->vmsd = &vmstate_tsen;
+    device_class_set_props(dc, tsen_properties);
     RESETTABLE_CLASS(klass)->phases.hold = tsen_reset;
 }
 

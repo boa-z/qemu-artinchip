@@ -36,6 +36,7 @@
 #define GMAC0_IRQ 73
 #define ADCIM 0x19250000
 #define GPAI 0x19251000
+#define TSEN 0x19253000
 #define CODEC 0x18610000
 #define VE 0x18c00000
 #define VE_PNG (VE + 0x100)
@@ -921,6 +922,134 @@ static void test_gpai_dma(void)
     qtest_writel(qts, CMU + 0x9a4, BIT(20));
     qtest_writel(qts, CMU + 0x9a4, gate);
     g_assert_cmphex(qtest_readl(qts, GPAI + 0x14), ==, 0);
+    qtest_quit(qts);
+}
+
+static void gpai_set_sample(QTestState *qts, unsigned value)
+{
+    qtest_qmp_assert_success(qts, "{'execute':'qom-set','arguments':{"
+                             "'path':'/machine/soc/gpai',"
+                             "'property':'channel15-sample-code',"
+                             "'value':%u}}", value);
+}
+
+static void test_gpai_alarms(void)
+{
+    const uint32_t channel = GPAI + 0x4c0;
+    const uint32_t claim = PLIC + 0x200004;
+    const uint32_t irq_enable = BIT(4) | BIT(5) | BIT(6) | BIT(7);
+    const uint32_t channel_mask = BIT(15);
+    const uint32_t gate = BIT(24) | BIT(20);
+    const struct {
+        uint16_t sample;
+        uint32_t event;
+        unsigned queued;
+    } conversions[] = {
+        { 0x800, 0,       1 },
+        { 0xa00, 0,       2 },
+        { 0xa01, BIT(20), 2 },
+        { 0x900, 0,       2 },
+        { 0x8ff, BIT(21), 3 },
+        { 0x2ff, BIT(22), 3 },
+        { 0x400, 0,       3 },
+        { 0x401, BIT(23), 4 },
+    };
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU + 0x9a4, gate);
+    qtest_writel(qts, PLIC + 148 * 4, 1);
+    qtest_writel(qts, PLIC + 0x2010, BIT(20));
+    qtest_writel(qts, GPAI, BIT(23) | BIT(0));
+    qtest_writel(qts, GPAI + 8, channel_mask);
+    qtest_writel(qts, channel + 4, irq_enable);
+    qtest_writel(qts, channel + 8, 1200);
+    qtest_writel(qts, channel + 0x10, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, channel + 0x10), ==, 0x3fff3fff);
+    qtest_writel(qts, channel + 0x10, 0x09000a00);
+    qtest_writel(qts, channel + 0x14, 0x04000300);
+    qtest_writel(qts, channel + 0x18, BIT(5) | BIT(4) | BIT(1) | BIT(0));
+    qtest_writel(qts, channel, 0x2f02);
+
+    for (unsigned index = 0; index < ARRAY_SIZE(conversions); index++) {
+        uint32_t event = conversions[index].event;
+
+        gpai_set_sample(qts, conversions[index].sample);
+        qtest_clock_step(qts, 100000);
+        g_assert_cmphex(qtest_readl(qts, channel + 4), ==, irq_enable | event);
+        g_assert_cmphex(qtest_readl(qts, GPAI + 0x10), ==,
+                        event ? channel_mask : 0);
+        g_assert_cmpuint(qtest_readl(qts, claim), ==, event ? 148 : 0);
+        g_assert_cmpuint(qtest_readl(qts, channel + 0x20) >> 24, ==,
+                         conversions[index].queued);
+        if (event) {
+            qtest_writel(qts, channel + 4, irq_enable | event);
+            qtest_writel(qts, claim, 148);
+        }
+    }
+
+    qtest_writel(qts, channel, 0x2f00);
+    g_assert_cmphex(qtest_readl(qts, channel + 0x24), ==, 0x800);
+    g_assert_cmphex(qtest_readl(qts, channel + 0x24), ==, 0xa00);
+    g_assert_cmphex(qtest_readl(qts, channel + 0x24), ==, 0x8ff);
+    g_assert_cmphex(qtest_readl(qts, channel + 0x24), ==, 0x401);
+    qtest_writel(qts, CMU + 0x9a4, BIT(20));
+    qtest_writel(qts, CMU + 0x9a4, gate);
+    g_assert_cmphex(qtest_readl(qts, channel + 0x10), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, channel + 0x14), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, channel + 0x18), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_tsen(void)
+{
+    const unsigned irq = 150;
+    const uint32_t claim = PLIC + 0x200004;
+    const uint32_t gate = BIT(24) | BIT(20);
+    QTestState *qts = qtest_init(MACHINE);
+
+    g_assert_cmphex(qtest_readl(qts, TSEN + 0xffc), ==, 0);
+    qtest_writel(qts, CMU + 0x9ac, gate);
+    g_assert_cmphex(qtest_readl(qts, TSEN + 0xffc), ==, 0x121);
+    g_assert_cmphex(qtest_readl(qts, TSEN), ==, 0x2f30);
+    g_assert_cmphex(qtest_readl(qts, TSEN + 0x10), ==, 0x100);
+    g_assert_cmphex(qtest_readl(qts, TSEN + 0x100), ==, 0x82f00);
+    g_assert_cmphex(qtest_readl(qts, TSEN + 0x124), ==, 0x016effff);
+    qtest_writel(qts, PLIC + irq * 4, 1);
+    qtest_writel(qts, PLIC + 0x2010, BIT(22));
+    qtest_writel(qts, TSEN, BIT(16) | BIT(17) | BIT(0));
+    qtest_writel(qts, TSEN + 4, 3);
+    qtest_writel(qts, TSEN + 0x10, 0x30199);
+    qtest_writel(qts, TSEN + 0x110, BIT(0));
+    qtest_writel(qts, TSEN + 0x100, 0x2f01);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, TSEN + 0x100), ==, 0x82f05);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+    qtest_clock_step(qts, 50000);
+    g_assert_cmphex(qtest_readl(qts, TSEN + 0x100), ==, 0x82f00);
+    g_assert_cmpuint(qtest_readl(qts, TSEN + 0x10c), ==, 1930);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, irq);
+    qtest_writel(qts, TSEN + 0x110, BIT(16) | BIT(0));
+    qtest_writel(qts, claim, irq);
+
+    qtest_writel(qts, TSEN + 0x124, (2 << 16) | 599);
+    qtest_writel(qts, TSEN + 0x130, BIT(0));
+    qtest_writel(qts, TSEN + 0x120, 0x2f02);
+    qtest_clock_step(qts, 90000);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+    qtest_clock_step(qts, 20000);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, irq);
+    g_assert_cmpuint(qtest_readl(qts, TSEN + 0x12c), ==, 1932);
+    qtest_writel(qts, TSEN + 0x130, BIT(16) | BIT(0));
+    qtest_writel(qts, claim, irq);
+
+    qtest_writel(qts, CMU + 0x9ac, BIT(24));
+    qtest_clock_step(qts, 200000);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+    qtest_writel(qts, CMU + 0x9ac, BIT(20));
+    qtest_writel(qts, CMU + 0x9ac, gate);
+    g_assert_cmphex(qtest_readl(qts, TSEN + 0x10), ==, 0x100);
+    g_assert_cmphex(qtest_readl(qts, TSEN + 0x120), ==, 0x92f00);
+    g_assert_cmpuint(qtest_readl(qts, TSEN + 0x12c), ==, 0);
     qtest_quit(qts);
 }
 
@@ -1905,6 +2034,8 @@ static void test_peripheral_migration(void)
     const hwaddr ram = 0x102c8000;
     const hwaddr dma_channel = DMA0 + 0x100 + 11 * 0x80;
     const hwaddr error_channel = DMA0 + 0x100 + 10 * 0x80;
+    const hwaddr gpai_channel = GPAI + 0x4c0;
+    const uint32_t gpai_irq = BIT(4) | BIT(5);
     const uint32_t fill = 0x193a5b7c;
     const uint32_t fill_task[] = {
         cpu_to_le32(0xa1c86688), cpu_to_le32(0x47814781), cpu_to_le32(128),
@@ -1913,6 +2044,7 @@ static void test_peripheral_migration(void)
     };
     QTestState *source = qtest_init(machine);
     QTestState *target = qtest_initf("%s -incoming defer", machine);
+    int64_t source_time;
     bool complete = false;
 
     g_assert_nonnull(directory);
@@ -1951,6 +2083,19 @@ static void test_peripheral_migration(void)
     g_assert_cmphex(qtest_readl(source, DDR + 4092), ==, fill);
     g_assert_cmphex(qtest_readl(source, DDR + 4096), ==, 0);
     qtest_writel(source, dma_channel + 4, BIT(1));
+    qtest_writel(source, CMU + 0x9a4, BIT(24) | BIT(20));
+    qtest_writel(source, GPAI, BIT(23) | BIT(0));
+    qtest_writel(source, GPAI + 8, BIT(15));
+    qtest_writel(source, gpai_channel + 4, gpai_irq);
+    qtest_writel(source, gpai_channel + 8, 1200);
+    qtest_writel(source, gpai_channel + 0x10, 0x05000600);
+    qtest_writel(source, gpai_channel + 0x18, BIT(0));
+    gpai_set_sample(source, 0x123);
+    qtest_writel(source, gpai_channel, 0x2f02);
+    qtest_clock_step(source, 100000);
+    gpai_set_sample(source, 0x700);
+    source_time = qtest_clock_step(source, 100000);
+    g_assert_cmphex(qtest_readl(source, GPAI + 0x10), ==, BIT(15));
 
     qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
                              "'arguments':{'uri':%s}}", uri);
@@ -1971,6 +2116,19 @@ static void test_peripheral_migration(void)
         g_usleep(50000);
     }
     g_assert_true(complete);
+
+    g_assert_cmphex(qtest_readl(target, gpai_channel + 0x10), ==, 0x05000600);
+    g_assert_cmphex(qtest_readl(target, GPAI + 0x10), ==, BIT(15));
+    g_assert_cmphex(qtest_readl(target, gpai_channel + 0x24), ==, 0x123);
+    g_assert_cmphex(qtest_readl(target, gpai_channel + 0x24), ==, 0x700);
+    qtest_writel(target, gpai_channel + 4, gpai_irq | BIT(20));
+    qtest_clock_set(target, source_time + 100000);
+    g_assert_cmphex(qtest_readl(target, gpai_channel + 4), ==, gpai_irq);
+    g_assert_cmphex(qtest_readl(target, gpai_channel + 0x24), ==, 0x700);
+    gpai_set_sample(target, 0x400);
+    qtest_clock_step(target, 100000);
+    g_assert_cmphex(qtest_readl(target, gpai_channel + 4), ==,
+                    gpai_irq | BIT(21));
 
     g_assert_cmphex(qtest_readl(target, CE + 8), ==, DDR + 4);
     g_assert_cmphex(qtest_readl(target, CE + 4), ==, 1);
@@ -2831,6 +2989,8 @@ int main(int argc, char **argv)
     }
     qtest_add_func("/artinchip-d33x/gpai", test_gpai);
     qtest_add_func("/artinchip-d33x/gpai-dma", test_gpai_dma);
+    qtest_add_func("/artinchip-d33x/gpai-alarms", test_gpai_alarms);
+    qtest_add_func("/artinchip-d33x/tsen", test_tsen);
     qtest_add_func("/artinchip-d33x/codec", test_codec);
     qtest_add_func("/artinchip-d33x/codec-dma-playback",
                    test_codec_dma_playback);

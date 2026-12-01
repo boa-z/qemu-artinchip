@@ -134,8 +134,22 @@ DDR, and raises a DMA completion interrupt. It also checks clock gating,
 FIFO flush and reset. With periodic DMA enabled in a diagnostic DTB and
 the Linux IIO sysfs trigger module loaded, the SDK driver configures a
 256-byte transfer from channel 15. All 64 words in the DMA destination
-match the configured sample code. Analog input and threshold alarms are
-pending.
+match the configured sample code. Periodic sampling supports high and low
+threshold alarms with separate release thresholds, interrupt flags and
+optional FIFO filtering. The ``channelN-sample-code`` QOM property sets
+the next sample for one channel. Queued samples and alarm state survive
+migration. With thresholds enabled in a diagnostic DTB, the SDK driver
+reports both alarm transitions and both release transitions on channel 15.
+Analog input remains outside the model.
+THS v1.21 at ``0x19253000`` reuses the shared temperature sensor model
+with the D33x acquisition and interval registers, CMU gate and reset, and
+PLIC interrupt 150. QTest checks timed single and periodic conversions on
+the two channels. Both channels are disabled in the stock Demo132 device
+tree. Once enabled in a diagnostic DTB, the SDK thermal driver reads
+20,680 and 20,562 millidegrees Celsius via sysfs, using the model's fixed
+raw codes and the SDK's conversion formula. The model uses the APB clock
+for acquisition timing. Analog calibration, alarms and overtemperature
+protection remain pending.
 The three application GMAC instances share the ArtInChip descriptor DMA
 model. Each has an independent CMU gate and reset and a separate PLIC
 interrupt (73 through 75). QTest transfers and compares Ethernet frames
