@@ -5,6 +5,7 @@
 #include "hw/core/clock.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/misc/artinchip_cmu.h"
 #include "hw/ssi/artinchip_qspi.h"
@@ -20,6 +21,7 @@
 #define CMU_PLL_FRA1_SDM 0x084
 #define CMU_PLL_FRA2_SDM 0x088
 #define CMU_DDR         0x210
+#define CMU_AUDIO_SCLK  0x230
 #define CMU_DISP        0x220
 #define CMU_DMA         0x410
 #define CMU_CE          0x418
@@ -204,6 +206,8 @@ struct ArtInChipCMUState {
     uint32_t ge;
     uint32_t ve;
     uint32_t i2s[2];
+    uint32_t audio_sclk;
+    bool d13x_audio_clock;
     uint32_t codec;
     uint32_t can[2];
     uint32_t sdmc[3];
@@ -271,7 +275,7 @@ static void artinchip_cmu_update_sid(ArtInChipCMUState *s)
                     s->sid & CMU_MOD_ENABLE ? 24000000 : 0);
 }
 
-static void artinchip_cmu_update_pwmcs(ArtInChipCMUState *s)
+static uint64_t artinchip_cmu_pll_int1_rate(ArtInChipCMUState *s)
 {
     uint32_t pll = s->boot_registers[CMU_PLL_INT1_INDEX];
     uint64_t rate = 24000000;
@@ -285,7 +289,14 @@ static void artinchip_cmu_update_pwmcs(ArtInChipCMUState *s)
         rate = (pll & pll_enable) == pll_enable ?
                rate * multiplier / divisor : 0;
     }
-    rate /= extract32(s->pwmcs, 0, 5) + 1;
+    return rate;
+}
+
+static void artinchip_cmu_update_pwmcs(ArtInChipCMUState *s)
+{
+    uint64_t rate = artinchip_cmu_pll_int1_rate(s) /
+                    (extract32(s->pwmcs, 0, 5) + 1);
+
     clock_update_hz(s->pwmcs_bus_clock,
                     (s->pwmcs & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
     clock_update_hz(s->pwmcs_module_clock,
@@ -347,7 +358,10 @@ static void artinchip_cmu_update_i2s(ArtInChipCMUState *s)
     uint32_t pll = s->pll_fra1;
     uint64_t rate = 24000000;
 
-    if (pll & CMU_PLL_OUT) {
+    if (s->d13x_audio_clock) {
+        rate = artinchip_cmu_pll_int1_rate(s) /
+               (49 + 4 * s->audio_sclk);
+    } else if (pll & CMU_PLL_OUT) {
         unsigned multiplier = extract32(pll, 8, 8) + 1;
         unsigned postdiv = extract32(pll, 4, 2);
         unsigned divisor = (extract32(pll, 0, 1) + 1) * (postdiv + 1);
@@ -366,7 +380,8 @@ static void artinchip_cmu_update_i2s(ArtInChipCMUState *s)
 
     for (unsigned index = 0; index < ARRAY_SIZE(s->i2s); index++) {
         uint32_t value = s->i2s[index];
-        unsigned divisor = extract32(value, 0, 5) + 1;
+        unsigned divisor = s->d13x_audio_clock ? 1 :
+                           extract32(value, 0, 5) + 1;
 
         clock_update_hz(s->i2s_bus_clock[index],
                         (value & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
@@ -444,6 +459,8 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
     case CMU_I2S0:
     case CMU_I2S1:
         return s->i2s[(offset - CMU_I2S0) / 4];
+    case CMU_AUDIO_SCLK:
+        return s->audio_sclk;
     case CMU_CODEC:
         return s->codec;
     case CMU_GPIO:
@@ -675,12 +692,19 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
             qemu_irq_pulse(s->syscfg_reset);
         }
         break;
+    case CMU_AUDIO_SCLK:
+        if (s->d13x_audio_clock) {
+            s->audio_sclk = value & 1;
+            artinchip_cmu_update_i2s(s);
+        }
+        break;
     case CMU_I2S0:
     case CMU_I2S1: {
         unsigned index = (offset - CMU_I2S0) / 4;
 
         old = s->i2s[index];
-        s->i2s[index] = value & CMU_UART_MASK;
+        s->i2s[index] = value & (s->d13x_audio_clock ?
+                        CMU_ADCIM_MASK : CMU_UART_MASK);
         artinchip_cmu_update_i2s(s);
         if ((old & CMU_RESET_N) && !(s->i2s[index] & CMU_RESET_N)) {
             qemu_irq_pulse(s->i2s_reset[index]);
@@ -788,6 +812,9 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
                     value & cmu_boot_registers[index].mask;
                 if (offset == CMU_PLL_INT1) {
                     artinchip_cmu_update_pwmcs(s);
+                    if (s->d13x_audio_clock) {
+                        artinchip_cmu_update_i2s(s);
+                    }
                 }
                 if (offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0_CFG ||
                     index == CMU_PLL_COMMON_INDEX) {
@@ -957,6 +984,7 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     s->pwmcs = 0;
     artinchip_cmu_update_pwmcs(s);
     memset(s->i2s, 0, sizeof(s->i2s));
+    s->audio_sclk = 0;
     s->pll_fra1 = 0x88002801;
     s->pll_fra1_cfg = 0;
     s->pll_fra1_sdm = 0;
@@ -1080,6 +1108,24 @@ static const VMStateDescription vmstate_artinchip_cmu_xspi = {
     },
 };
 
+static bool artinchip_cmu_needs_audio_sclk(void *opaque)
+{
+    ArtInChipCMUState *s = opaque;
+
+    return s->d13x_audio_clock && s->audio_sclk;
+}
+
+static const VMStateDescription vmstate_artinchip_cmu_audio_sclk = {
+    .name = TYPE_ARTINCHIP_CMU "/audio-sclk",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_cmu_needs_audio_sclk,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(audio_sclk, ArtInChipCMUState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_artinchip_cmu = {
     .name = TYPE_ARTINCHIP_CMU,
     .version_id = 21,
@@ -1163,8 +1209,14 @@ static const VMStateDescription vmstate_artinchip_cmu = {
         &vmstate_artinchip_cmu_gpai,
         &vmstate_artinchip_cmu_pwmcs,
         &vmstate_artinchip_cmu_xspi,
+        &vmstate_artinchip_cmu_audio_sclk,
         NULL
     },
+};
+
+static const Property artinchip_cmu_properties[] = {
+    DEFINE_PROP_BOOL("d13x-audio-clock", ArtInChipCMUState, d13x_audio_clock,
+                     false),
 };
 
 static void artinchip_cmu_class_init(ObjectClass *klass, const void *data)
@@ -1173,6 +1225,7 @@ static void artinchip_cmu_class_init(ObjectClass *klass, const void *data)
     ResettableClass *rc = RESETTABLE_CLASS(klass);
 
     dc->vmsd = &vmstate_artinchip_cmu;
+    device_class_set_props(dc, artinchip_cmu_properties);
     dc->user_creatable = false;
     rc->phases.hold = artinchip_cmu_reset;
 }

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "qemu/osdep.h"
+#include "hw/audio/artinchip_i2s.h"
 #include "qemu/units.h"
 #include "qapi/error.h"
 #include "hw/audio/artinchip_codec.h"
@@ -143,7 +144,9 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *clic, *coret;
     DeviceState *cmu, *gtc, *gpio, *sid;
-    DeviceState *dma, *udc, *usb_role;
+    DeviceState *dma, *i2s, *udc, *usb_role;
+    const hwaddr i2s_base = 0x18600000;
+    const unsigned i2s_port = 12;
     DeviceState *gmac;
     DeviceState *display, *lvds, *ge, *ve, *dvp;
     DeviceState *codec;
@@ -181,6 +184,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     qdev_connect_gpio_out(coret, 0, qdev_get_gpio_in(clic, IRQ_M_TIMER));
 
     cmu = qdev_new(TYPE_ARTINCHIP_CMU);
+    qdev_prop_set_bit(cmu, "d13x-audio-clock", true);
     object_property_add_child(OBJECT(soc), "cmu", OBJECT(cmu));
     if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(cmu), errp)) {
         return;
@@ -364,6 +368,26 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(dma), 0, D13X_DMA_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(dma), 0,
                        qdev_get_gpio_in(clic, D13X_DMA_IRQ));
+
+    i2s = qdev_new(TYPE_ARTINCHIP_I2S);
+    object_property_add_child(OBJECT(soc), "i2s0", OBJECT(i2s));
+    qdev_connect_clock_in(i2s, "bus-clock",
+                          qdev_get_clock_out(cmu, "i2s0-bus-clock"));
+    qdev_connect_clock_in(i2s, "module-clock",
+                          qdev_get_clock_out(cmu, "i2s0-module-clock"));
+    qdev_connect_gpio_out_named(cmu, "i2s-reset", 0,
+                               qdev_get_gpio_in_named(i2s, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(i2s), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(i2s), 0, i2s_base);
+    sysbus_connect_irq(SYS_BUS_DEVICE(i2s), 0, qdev_get_gpio_in(clic, 52));
+    artinchip_dma_set_port(dma, i2s_port, i2s_base + ARTINCHIP_I2S_RX_DATA,
+                          i2s_base + ARTINCHIP_I2S_TX_DATA);
+    qdev_connect_gpio_out_named(i2s, "rx-request", 0,
+        qdev_get_gpio_in_named(dma, "rx-request", i2s_port));
+    qdev_connect_gpio_out_named(i2s, "tx-request", 0,
+        qdev_get_gpio_in_named(dma, "tx-request", i2s_port));
 
     psadc = qdev_new(TYPE_ARTINCHIP_PSADC);
     object_property_add_child(OBJECT(soc), "psadc", OBJECT(psadc));
