@@ -22,6 +22,7 @@
 #include "hw/intc/sifive_plic.h"
 #include "hw/misc/artinchip_adcim.h"
 #include "hw/misc/artinchip_gpai.h"
+#include "hw/misc/artinchip_tsen.h"
 #include "hw/misc/artinchip_axicfg.h"
 #include "hw/misc/artinchip_ce.h"
 #include "hw/misc/artinchip_cmu_v31.h"
@@ -104,6 +105,8 @@
 #define D33X_ADCIM_BASE 0x19250000
 #define D33X_GPAI_BASE 0x19251000
 #define D33X_GPAI_IRQ 148
+#define D33X_THS_BASE 0x19253000
+#define D33X_THS_IRQ 150
 #define D33X_GPAI_DMA_FIRST 80
 #define D33X_GPAI_CHANNELS 16
 #define D33X_GPAI_DATA0 0x124
@@ -375,6 +378,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *ddr = qdev_new(TYPE_ARTINCHIP_D33X_DDR);
     DeviceState *adcim = qdev_new(TYPE_ARTINCHIP_ADCIM);
     DeviceState *gpai = qdev_new(TYPE_ARTINCHIP_GPAI);
+    DeviceState *tsen = qdev_new(TYPE_ARTINCHIP_TSEN);
     DeviceState *codec = qdev_new(TYPE_ARTINCHIP_CODEC);
     DeviceState *ve = qdev_new(TYPE_ARTINCHIP_VE);
     DeviceState *artvg = qdev_new(TYPE_ARTINCHIP_ARTVG);
@@ -530,6 +534,16 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(gpai), 0, D33X_GPAI_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(gpai), 0,
                        qdev_get_gpio_in(plic, D33X_GPAI_IRQ));
+
+    object_property_add_child(OBJECT(soc), "tsen", OBJECT(tsen));
+    qdev_prop_set_bit(tsen, "v121", true);
+    qdev_connect_clock_in(tsen, "clock", qdev_get_clock_out(cmu, "ths"));
+    qdev_connect_gpio_out_named(cmu, "ths-reset", 0,
+                               qdev_get_gpio_in_named(tsen, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(tsen), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(tsen), 0, D33X_THS_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(tsen), 0,
+                       qdev_get_gpio_in(plic, D33X_THS_IRQ));
 
     object_property_add_child(OBJECT(soc), "codec", OBJECT(codec));
     qdev_connect_clock_in(codec, "bus-clock",

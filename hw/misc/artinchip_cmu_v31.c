@@ -65,6 +65,7 @@
 #define CMU_I2C_LAST (CMU_I2C0 + 4 * (CMU_I2C_COUNT - 1))
 #define CMU_ADCIM 0x9a0
 #define CMU_GPAI 0x9a4
+#define CMU_THS 0x9ac
 #define CMU_AHB_CLOCK 0x110
 #define PRCM_AHB 0x110
 #define PRCM_RTC 0x908
@@ -127,6 +128,7 @@ struct ArtInChipCMUV31State {
     Clock *adcim_bus;
     Clock *adcim;
     Clock *gpai;
+    Clock *ths;
     Clock *audio_bus;
     Clock *audio;
     Clock *ve;
@@ -156,6 +158,7 @@ struct ArtInChipCMUV31State {
     qemu_irq gtc_reset;
     qemu_irq adcim_reset;
     qemu_irq gpai_reset;
+    qemu_irq ths_reset;
     qemu_irq audio_reset;
     qemu_irq ve_reset;
     qemu_irq artvg_reset;
@@ -309,6 +312,7 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     uint32_t adcim = s->regs[CMU_ADCIM / 4];
     uint32_t adcim_gates = CMU_PRE | CMU_MODULE | CMU_RESET_N;
     uint32_t gpai = s->regs[CMU_GPAI / 4];
+    uint32_t ths = s->regs[CMU_THS / 4];
     uint32_t apb_gates = CMU_APB | CMU_RESET_N;
     uint32_t audio = s->regs[CMU_AUDIO / 4];
     uint32_t ve = s->regs[CMU_VE / 4];
@@ -403,6 +407,9 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
                     pll_int1 / (extract32(adcim, 0, 6) + 1) : 0);
     qemu_set_irq(s->gpai_reset, !(gpai & CMU_RESET_N));
     clock_update_hz(s->gpai, (gpai & apb_gates) == apb_gates ?
+                    ahb_rate / 2 : 0);
+    qemu_set_irq(s->ths_reset, !(ths & CMU_RESET_N));
+    clock_update_hz(s->ths, (ths & apb_gates) == apb_gates ?
                     ahb_rate / 2 : 0);
     qemu_set_irq(s->audio_reset, !(audio & CMU_RESET_N));
     clock_update_hz(s->audio_bus, (audio & apb_gates) == apb_gates ?
@@ -554,6 +561,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         value &= CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N | 0x3f;
         break;
     case CMU_GPAI:
+    case CMU_THS:
         if (!s->rt_domain) {
             value &= CMU_APB | CMU_RESET_N;
         }
@@ -656,6 +664,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         (!s->rt_domain && (offset == CMU_SID || offset == CMU_CE ||
                            offset == CMU_PWMCS || offset == CMU_AHB_CLOCK ||
                            offset == CMU_MTOP || offset == CMU_GPAI ||
+                           offset == CMU_THS ||
                            offset == CMU_AUDIO || offset == CMU_AUD_SCLK ||
                            offset == CMU_VE || offset == CMU_ARTVG ||
                            offset == CMU_DE || offset == CMU_DSI0 ||
@@ -710,6 +719,7 @@ static void cmu_v31_init(Object *obj)
     s->adcim_bus = qdev_init_clock_out(dev, "adcim-bus");
     s->adcim = qdev_init_clock_out(dev, "adcim");
     s->gpai = qdev_init_clock_out(dev, "gpai");
+    s->ths = qdev_init_clock_out(dev, "ths");
     s->audio_bus = qdev_init_clock_out(dev, "audio-bus");
     s->audio = qdev_init_clock_out(dev, "audio");
     s->ve = qdev_init_clock_out(dev, "ve");
@@ -780,6 +790,7 @@ static void cmu_v31_init(Object *obj)
     qdev_init_gpio_out_named(dev, &s->gtc_reset, "gtc-reset", 1);
     qdev_init_gpio_out_named(dev, &s->adcim_reset, "adcim-reset", 1);
     qdev_init_gpio_out_named(dev, &s->gpai_reset, "gpai-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->ths_reset, "ths-reset", 1);
     qdev_init_gpio_out_named(dev, &s->audio_reset, "audio-reset", 1);
     qdev_init_gpio_out_named(dev, &s->ve_reset, "ve-reset", 1);
     qdev_init_gpio_out_named(dev, &s->artvg_reset, "artvg-reset", 1);

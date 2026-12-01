@@ -152,6 +152,7 @@ config ARTINCHIP_D33X_DEMO132
     select ARTINCHIP_RTC
     select ARTINCHIP_SDMC
     select ARTINCHIP_SYSCFG
+    select ARTINCHIP_TSEN
     select ARTINCHIP_USB_HOST
     select ARTINCHIP_WDT
     select ARTINCHIP_WRI
