@@ -75,8 +75,10 @@ Model coverage
      - Exercised behavior
      - Remaining limitations
    * - UART, CLIC, CORET
-     - Bidirectional Shell, timer interrupt assertion and clear
-     - E907F fast-interrupt edge cases need hardware comparison
+     - UART0 Shell, UART0–4 DMA loopback, receive IRQ and independent
+       CMU reset in QTest, timer interrupt assertion and clear
+     - UART1–4 board pin routing and SDK transfers are unverified.
+       E907F fast-interrupt edge cases need hardware comparison
    * - CMU, Reset, WRI, WDT
      - PLL write authorization and lock, clock gating, watchdog expiry
        and stock firmware reboot

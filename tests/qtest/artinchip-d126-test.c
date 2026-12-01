@@ -372,6 +372,62 @@ static void test_dma_nor_fifo(void)
     qtest_quit(qts);
 }
 
+static void test_uart_dma(gconstpointer opaque)
+{
+    unsigned index = GPOINTER_TO_UINT(opaque);
+    const uint32_t uart = 0x18710000 + index * 0x1000;
+    const uint32_t clock = CMU_BASE + 0x840 + index * 4;
+    const uint32_t gates = BIT(24) | BIT(20) | BIT(17) | BIT(16);
+    const unsigned port = 8 + index;
+    const uint32_t tx_desc = 0x30041000;
+    const uint32_t rx_desc = 0x30041020;
+    const uint32_t data = 0x30042000;
+    const uint32_t payload = 0xd1267d20 + index;
+    const uint32_t tx[] = {
+        0xa1c86688, (port << 16) | BIT(10), 128, data, uart, 4,
+        0, 0xfffffffc,
+    };
+    const uint32_t rx[] = {
+        0xa1c86688, BIT(26) | port, 128, uart, data + 4, 4,
+        0, 0xfffffffc,
+    };
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, clock, gates | 5);
+    qtest_writel(qts, CMU_BASE + 0x400, BIT(24) | BIT(22) | BIT(21));
+    qtest_writel(qts, uart + 0x08, 1);
+    qtest_writel(qts, uart + 0x10, BIT(4));
+    qtest_writel(qts, data, payload);
+    for (unsigned field = 0; field < ARRAY_SIZE(tx); field++) {
+        qtest_writel(qts, tx_desc + field * 4, tx[field]);
+        qtest_writel(qts, rx_desc + field * 4, rx[field]);
+    }
+    qtest_writel(qts, DMA, BIT(2) | BIT(10));
+    qtest_writel(qts, DMA + 0x108, tx_desc);
+    qtest_writel(qts, DMA + 0x188, rx_desc);
+    qtest_writel(qts, DMA + 0x100, 1);
+    qtest_writel(qts, DMA + 0x180, 1);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, DMA + 0xa0), ==, 3);
+    g_assert_cmphex(qtest_readl(qts, data + 4), ==, 0);
+    qtest_writel(qts, uart + 0x88, 0xe5);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, data + 4), ==, payload);
+    g_assert_cmphex(qtest_readl(qts, DMA + 0x40), ==, 0x707);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(32)), ==, 1);
+
+    qtest_writel(qts, uart + 0x04, BIT(0));
+    qtest_writel(qts, uart, 0x7e);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(78 + index)), ==, 1);
+    qtest_writel(qts, clock, gates & ~BIT(24));
+    qtest_writel(qts, clock, gates | 5);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(78 + index)), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x04), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x84), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x88), ==, 0xa5);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -385,5 +441,11 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d126/touch-route", test_touch_route);
     qtest_add_func("/artinchip-d126/dma", test_dma);
     qtest_add_func("/artinchip-d126/dma-nor-fifo", test_dma_nor_fifo);
+    for (unsigned index = 0; index < 5; index++) {
+        g_autofree char *name = g_strdup_printf("/artinchip-d126/uart%u-dma",
+                                               index);
+
+        qtest_add_data_func(name, GUINT_TO_POINTER(index), test_uart_dma);
+    }
     return g_test_run();
 }
