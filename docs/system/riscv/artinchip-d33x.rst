@@ -364,30 +364,38 @@ stores region boundaries and attributes without simulating cache policy.
 The PRCM reset entry defaults to ``0x30040000``. The mailbox functional test
 loads its RV32 program there and releases the core through PRCM. It checks
 the CLIC interrupt stack and restoration of registers through ``th.ipush``
-and ``th.ipop`` before sending the mailbox reply. The test repeats the
-exchange with a distinct payload on each of three PRCM start cycles.
+and ``th.ipop`` before sending the mailbox reply. The test checks that
+``mscratch`` resets to zero and exchanges a distinct payload on each of
+three PRCM start cycles. The diagnostic program initializes its interrupt
+stack before enabling interrupts on each cycle.
 This configuration assigns the E907F hart ID 2. The application harts and
 the real-time hart appear as separate GDB processes with RV64 and RV32
 register descriptions. Use ``target extended-remote`` to connect, then
 ``add-inferior``, ``inferior 2`` and ``attach 2`` to inspect the E907F.
-The SDK real-time image programs SYSMAP and reaches its first software
-interrupt, CLIC source 7. GDB observes a zero ``mscratch`` before entry.
-The interrupt entry exchanges it with the current stack pointer, producing
-a store fault in ``th.ipush`` before the handler completes. Disabling the
-hardware exchange in a debugger allows the first handler to run, but the
-later CLIC source 3 handler exchanges the stack in software and faults on
-its first store. Initializing ``mscratch`` in a debugger before enabling
-interrupts allowed the stock Linux ``rsh help`` command and the RT-Thread
-response to traverse RPMsg. The real board's initial interrupt stack setup
-still needs to be verified.
-With this debugger intervention, ten consecutive ``rsh help`` commands
-completed in each Mailbox mode. Linux reported FIFO backlogs beyond the
-driver's four-word ISR limit in both runs. The experiment covers end-to-end
-command delivery and response. In a separate run, Linux reported successful
-remoteproc detach and attach, but its first mailbox kick timed out after
-reattachment and ``/dev/rsh`` did not reappear. GDB found the E907 inside
-an RT-Thread assertion loop in the active Mailbox interrupt. The caller
-was ``ulog_formater`` asserting that its log buffer was non-null. The
-firmware's logging code supplies a null buffer in interrupt context when
-``ULOG_USING_ISR_LOG`` is disabled. Recovery of the original RPMsg session
-after an RT-core reset remains unverified.
+In the Demo132 NAND boot trace, the SDK FIT loader places the PM companion
+in memory and releases the E907F at the RT main image entry (``0x40100000``).
+The loaded image matched the SDK binary byte for byte. At ``0x401000f8``,
+before the firmware enables machine interrupts, ``sp`` is ``0x4012b758``,
+``mscratch`` is zero and ``mexstatus.SPSWAP`` is enabled. The official
+T-Head QEMU implementation and public E906 RTL exchange ``sp`` and
+``mscratch`` on entry to this first interrupt from CLIC level zero. At
+``0x40100380`` the model takes CLIC source 7 with ``sp=0``. The first
+``th.ipush`` store faults with ``mtval=0xfffffffc``. This trace uses GDB
+hardware breakpoints and register reads. The RT main image has no
+``mscratch`` initialization on the traced boot path. A board trace at
+PRCM release, immediately before enabling MIE, and at the first interrupt
+entry should capture PC, SP, ``mscratch``, ``mexstatus``, ``mintstatus``
+and ``mcause`` to identify any additional board startup behavior.
+
+The SDK Linux remoteproc driver registers the RT core as already booted
+and detached. Its start, stop and attach callbacks return without
+touching PRCM. Detach sends the ``stop`` Mailbox word. Prior diagnostic
+runs with an initialized interrupt stack carried ten consecutive
+``rsh help`` requests and responses. In the reconnect experiment the
+Mailbox delivered and acknowledged the ``stop`` word, and the RT firmware
+then reached an assertion in ``ulog_formater`` from the Mailbox ISR. The
+firmware logging code supplies a null buffer in ISR context when
+``ULOG_USING_ISR_LOG`` is disabled. The first kick after reattachment
+timed out. Stock unattended RPMsg and ``rsh`` recovery remain blocked by
+the RT startup and detach paths. PRCM reset cycling is covered separately
+by the diagnostic ROM test.

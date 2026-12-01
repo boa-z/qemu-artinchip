@@ -77,6 +77,8 @@ wait_reply:
     j report
     .balign 64
 rt_entry:
+    csrr t0, mscratch
+    bnez t0, failed_rv32
     csrr t0, misa
     srli t0, t0, 30
     li t1, 1
