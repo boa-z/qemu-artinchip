@@ -43,7 +43,9 @@ static void d126_init(MachineState *machine)
     }
     object_initialize_child(OBJECT(board), "soc", &board->soc,
                             TYPE_ARTINCHIP_D12P_SOC);
-    board->soc.uart0 = serial_hd(0);
+    for (unsigned index = 0; index < D12P_UART_COUNT; index++) {
+        board->soc.uart[index] = serial_hd(index);
+    }
     board->soc.psram = machine->ram;
     board->soc.psram_id = 0xdd8ddd8d;
     sysbus_realize(SYS_BUS_DEVICE(&board->soc), &error_fatal);

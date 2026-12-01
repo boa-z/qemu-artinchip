@@ -10,6 +10,7 @@
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD12PState, ARTINCHIP_D12P_SOC)
 
 #define D12P_PSRAM_BASE 0x40000000
+#define D12P_UART_COUNT 5
 
 struct ArtInChipD12PState {
     SysBusDevice parent_obj;
@@ -20,7 +21,7 @@ struct ArtInChipD12PState {
     MemoryRegion *psram;
     uint32_t psram_id;
     uint32_t axi_config[7][4];
-    Chardev *uart0;
+    Chardev *uart[D12P_UART_COUNT];
     DeviceState *gpio;
     DeviceState *dsi;
     I2CBus *i2c0;

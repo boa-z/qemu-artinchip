@@ -39,6 +39,8 @@
 #define D12P_BROM_BASE 0x30000000
 #define D12P_SRAM_BASE 0x30040000
 #define D12P_UART0_BASE 0x18710000
+#define D12P_UART_STRIDE 0x1000
+#define D12P_UART0_IRQ 78
 #define D12P_QSPI0_BASE 0x10400000
 #define D12P_UART0_DMA 8
 #define D12P_QSPI0_DMA 16
@@ -65,7 +67,6 @@ static const D12PPeripheral peripherals[] = {
     { "adcim", TYPE_ARTINCHIP_ADCIM, 0x18400000, 0, 0, "adc-clock" },
     { "gpai", TYPE_ARTINCHIP_GPAI, 0x18401000, 92, 1, "clock" },
     { "tsen", TYPE_ARTINCHIP_TSEN, 0x18402000, 94, 1, "clock" },
-    { "uart0", TYPE_ARTINCHIP_UART, D12P_UART0_BASE, 78, 1 },
     { "i2c0", TYPE_ARTINCHIP_I2C, 0x18720000, 126, 1, "clock" },
     { "i2c1", TYPE_ARTINCHIP_I2C, 0x18721000, 127, 1, "clock" },
     { "dsi", TYPE_ARTINCHIP_DSI, 0x18820000, 56, 1, "clock" },
@@ -229,10 +230,6 @@ static void d12p_realize(DeviceState *dev, Error **errp)
                                      OBJECT(soc->psram), &error_abort);
             qdev_prop_set_uint32(device, "device-id", soc->psram_id);
             break;
-        case D12P_UART0_BASE:
-            qdev_prop_set_chr(device, "chardev", soc->uart0);
-            qdev_prop_set_uint32(device, "baudbase", 24000000 / 16);
-            break;
         case D12P_QSPI0_BASE:
             qdev_prop_set_bit(device, "v34", true);
             soc_connect(cmu, "qspi0-enable", device, "bus-enable", 0);
@@ -288,8 +285,25 @@ static void d12p_realize(DeviceState *dev, Error **errp)
     soc_connect(soc->dsi, "video", soc_child(soc, "de"), "output-enable", 0);
     soc->i2c0 = I2C_BUS(qdev_get_child_bus(soc_child(soc, "i2c0"), "i2c0"));
     dma = soc_child(soc, "dma");
-    soc_dma_port(soc_child(soc, "uart0"), dma, D12P_UART0_DMA,
-                 D12P_UART0_BASE, D12P_UART0_BASE);
+    for (unsigned index = 0; index < D12P_UART_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("uart%u", index);
+        g_autofree char *reset = g_strdup_printf("%s-reset", name);
+        DeviceState *uart = soc_device(soc, name, TYPE_ARTINCHIP_UART);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(uart);
+        hwaddr base = D12P_UART0_BASE + index * D12P_UART_STRIDE;
+
+        qdev_prop_set_chr(uart, "chardev", soc->uart[index]);
+        qdev_prop_set_uint32(uart, "baudbase", 24000000 / 16);
+        soc_clock(cmu, name, uart, "clock");
+        if (!sysbus_realize_and_unref(busdev, errp)) {
+            return;
+        }
+        soc_connect(cmu, reset, uart, "reset", 0);
+        sysbus_mmio_map(busdev, 0, base);
+        sysbus_connect_irq(busdev, 0,
+                           qdev_get_gpio_in(clic, D12P_UART0_IRQ + index));
+        soc_dma_port(uart, dma, D12P_UART0_DMA + index, base, base);
+    }
     soc_dma_port(soc_child(soc, "qspi0"), dma, D12P_QSPI0_DMA,
                  D12P_QSPI0_BASE + ARTINCHIP_QSPI_RXD,
                  D12P_QSPI0_BASE + ARTINCHIP_QSPI_TXD);
