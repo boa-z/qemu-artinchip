@@ -317,6 +317,9 @@ qtests_s390x = \
    'migration-test']
 
 qtests_riscv32 = \
+  (config_all_devices.has_key('CONFIG_ARTINCHIP_D126') or
+   config_all_devices.has_key('CONFIG_ARTINCHIP_D13X_DEMO88') ?
+   ['artinchip-i2s-migration-test'] : []) + \
   (config_all_devices.has_key('CONFIG_ARTINCHIP_D126') ?
    ['artinchip-d126-test'] : []) + \
   (config_all_devices.has_key('CONFIG_ARTINCHIP_D13X_DEMO88') ?

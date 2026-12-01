@@ -603,6 +603,8 @@ Support status
      - The shared controller at ``0x18600000`` uses the PLL_INT1 audio
        divider, CLIC source 52 and DMA request 12. QTest checks PCM
        loopback, module gating, interrupt delivery and reset.
+       The I2S migration QTest also checks the restored divider and
+       ordered reception of two queued words after migration.
        I2S1 routing and external audio remain unverified.
    * - Other peripherals
      - Unimplemented.
