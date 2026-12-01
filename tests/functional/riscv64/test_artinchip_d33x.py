@@ -307,13 +307,16 @@ park:
                               'artinchip-d33x-ddr.'
                               'experimental-demo132-training=on',
                               machine='artinchip-d33x-demo', console_index=1)
-        for marker in ('DRAM SIZE: 256 MB', 'DDR3 initialized', 'U-Boot SPL',
-                       'Starting kernel', 'Brought up 1 node, 2 CPUs',
+        for marker in ('DRAM SIZE: 256 MB', 'DDR3 initialized', 'U-Boot SPL'):
+            wait_for_console_pattern(self, marker,
+                                     failure_message='DDR init failed')
+        wait_for_console_pattern(self, 'Starting kernel',
+                                 failure_message='cmdq finish timeout')
+        for marker in ('Brought up 1 node, 2 CPUs',
                        'fb0: artinchipdrmfb frame buffer device',
                        'VFS: Mounted root (ubifs filesystem)',
                        'Starting test_lvgl: xres = 1024, yres = 600'):
-            wait_for_console_pattern(self, marker,
-                                     failure_message='DDR init failed')
+            wait_for_console_pattern(self, marker)
 
     def test_vendor_nand_pbp2(self):
         image = os.getenv('QEMU_TEST_D33X_NAND')

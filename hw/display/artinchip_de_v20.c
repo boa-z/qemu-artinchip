@@ -34,6 +34,7 @@
 #define DE_H_PORCH 0x10114
 #define DE_V_PORCH 0x10118
 #define DE_SYNC 0x1011c
+#define DE_CONFIG_UPDATE 0x10130
 #define DE_ENABLE BIT(0)
 #define DE_DISPLAY_MODE_MASK (3U << 8)
 #define DE_VBLANK BIT(0)
@@ -42,6 +43,8 @@
 #define DE_CMD_ERROR BIT(5)
 #define DE_INIT_DONE BIT(31)
 #define DE_CMD_READY BIT(31)
+#define DE_CMD_LENGTH_MASK 0xffff
+#define DE_UPDATE_ENABLE BIT(0)
 #define DE_CMD_NODE_SIZE 16
 #define DE_MAX_CMD_NODES 64
 #define DE_MAX_PAYLOAD 1008
@@ -91,11 +94,11 @@ static bool de_v20_cmdq(ArtInChipDEV20State *s)
     uint8_t payload[DE_MAX_PAYLOAD];
     hwaddr base = s->regs[DE_CMD_BASE / 4] |
                   (uint64_t)(s->regs[DE_CMD_HIGH / 4] & 0xff) << 32;
-    unsigned length = extract32(s->regs[DE_CMD_CONFIG / 4], 0, 16);
+    unsigned length = s->regs[DE_CMD_CONFIG / 4] & DE_CMD_LENGTH_MASK;
     hwaddr mmio_base = SYS_BUS_DEVICE(s)->mmio[0].addr;
     g_autofree uint32_t *next = NULL;
 
-    if (!length || length > sizeof(list) || (length % DE_CMD_NODE_SIZE) ||
+    if (length > sizeof(list) || (length % DE_CMD_NODE_SIZE) ||
         (base & 3) || !artinchip_graphics_ram(base, length, false) ||
         dma_memory_read(&address_space_memory, base, list, length,
                         attrs) != MEMTX_OK) {
@@ -413,10 +416,11 @@ static bool de_v20_scanout(ArtInChipDEV20State *s)
 static void de_v20_schedule(ArtInChipDEV20State *s)
 {
     uint64_t delay = de_v20_period(s);
+    uint32_t cmd = s->regs[DE_CMD_CONFIG / 4];
 
     if (!delay && clock_is_enabled(s->clock) &&
         (s->regs[DE_CTRL / 4] & DE_ENABLE) &&
-        (s->regs[DE_CMD_CONFIG / 4] & DE_CMD_READY)) {
+        (cmd & DE_CMD_READY) && (cmd & DE_CMD_LENGTH_MASK)) {
         delay = 1;
     }
     if (delay) {
@@ -434,7 +438,10 @@ static void de_v20_frame(void *opaque)
     bool vblank = de_v20_period(s);
 
     if (s->regs[DE_CMD_CONFIG / 4] & DE_CMD_READY) {
-        bool success = de_v20_cmdq(s);
+        bool success = s->regs[DE_CMD_CONFIG / 4] & DE_CMD_LENGTH_MASK ?
+                       de_v20_cmdq(s) :
+                       vblank && (s->regs[DE_CONFIG_UPDATE / 4] &
+                                  DE_UPDATE_ENABLE);
 
         s->regs[DE_CMD_CONFIG / 4] &= ~DE_CMD_READY;
         s->regs[DE_TIMING_STATUS / 4] |= success ? DE_CMD_DONE : DE_CMD_ERROR;
