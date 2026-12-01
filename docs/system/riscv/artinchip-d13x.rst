@@ -163,11 +163,10 @@ AICP page table from the first good block and follows its physical page
 addresses through QSPI0. It checks page and image checksums, loads the
 SDK SPL to PSRAM and passes the SPI NAND boot source and private data.
 A corrupt table in the selected block terminates boot. This path expects
-unsigned and unencrypted boot images and the W25N01GV geometry. PSRAM
-is ready at reset in this model, so the ROM bypasses the hardware PSRAM
-training procedure. The official SPL prints ``tinySPL (full)`` and reports a
-power-on reset. It initializes EHCI and OHCI, reads the default FIT image
-from NAND, verifies its FDT CRC32 and starts the stock RT-Thread firmware.
+unsigned and unencrypted boot images and the W25N01GV geometry. The default
+boot path provides PSRAM at reset. The official SPL prints ``tinySPL (full)``
+and reports a power-on reset. It initializes EHCI and OHCI, reads the default
+FIT image from NAND, verifies its FDT CRC32 and starts the stock RT-Thread firmware.
 The firmware reaches the ``aic />`` prompt without any guest driver
 changes. The first cold boot may spend time converting the raw ``data``
 partition to NFTL format.
@@ -236,9 +235,8 @@ image loads SPL at ``0x406c0000`` and enters it at ``0x406c0100`` with
 the SPI0 NOR boot parameter ``0x44`` and the private-data pointer. SPL
 reads the FIT at flash offset ``0xc0000`` and enters RT-Thread at
 ``0x40000000``. The test image mounts FAT at ``/rodata`` and LittleFS at
-``/data``. The NOR path supplies ready PSRAM and skips the vendor PBP
-training sequence, as the NAND path does. The W25Q128 model supports the
-SDK's JEDEC-ID fallback and 4 KiB erase operations.
+``/data``. The W25Q128 model supports the SDK's JEDEC-ID fallback and 4 KiB
+erase operations.
 
 The unmodified image remounts LittleFS after QMP reset and preserves a
 file across separate QEMU processes. The SDK reports 0 MiB from the
@@ -253,6 +251,48 @@ QEMU opens the image with a temporary snapshot::
 
   QEMU_TEST_D133CBV_NOR=/path/to/demo88-nor.raw \
     meson test -C build --print-errorlogs func-riscv32-artinchip_d13x
+
+Original PBP cold boot
+----------------------
+
+Add ``run-pbp=on`` to either flash boot command to exercise the PBP in the
+SDK image. For example, use these machine options with the corresponding
+flash backend shown above::
+
+  -M artinchip-d133cbv-nor,boot-nor=on,run-pbp=on
+  -M artinchip-demo88-nand,boot-nand=on,run-pbp=on
+
+The replacement ROM verifies the outer AIC image, its embedded PBP and
+the Private Data records. It stages the AIC image in SRAM and calls the
+original PBP at ``0x30044000`` with the boot-source word and a pointer to
+Private Data. The PBP uses the XSPI controller to reset and identify the
+emulated APS3208K dies, check PSRAM contents and enable the memory window.
+It then loads tinySPL over QSPI. The NOR path uses DMA descriptors written
+by the PBP. The NAND path uses the PBP's page-table traversal and the ROM's
+QSPI NAND page service. TinySPL loads the SDK FIT and passes control to
+RT-Thread.
+
+This experimental path implements the observed callback addresses for the
+SDK PBP. It supports unsigned, unencrypted images using the SDK's additive
+integrity check for tinySPL. The SPI encryption, secure-boot and MD5 ROM
+services are outside its scope. The PSRAM controller models transactions,
+readback and window enablement. Silicon timing margins and the D133CBV
+package's physical SID fuse values require hardware measurements.
+The shared CE at ``0x10020000`` uses CMU register ``0x418`` and CLIC
+source 33. QTest verifies actual AES output, interrupt acknowledgement,
+clock gating and reset. The tested PBP images use the ROM's additive
+integrity service for tinySPL.
+
+To exercise the original PBP, FIT and MSH on both media across consecutive
+resets, provide both imported SDK images to the functional tests::
+
+  QEMU_TEST_D133CBV_NOR=/path/to/demo88-nor.raw \
+  QEMU_TEST_D133CBV_NAND=/path/to/demo88-oob.raw \
+    meson test -C build --print-errorlogs func-riscv32-artinchip_d13x
+
+QMP resets currently clear CORET ``MTIME`` while retaining ``MTIMECMP``.
+The stock SDK adds a tick period to a nonzero compare value, so MSH can
+be delayed on a warm boot until the counter reaches the retained value.
 
 The D13x SoC shares the existing CAN, ADCIM, TSEN and PSADC models.
 The stock NOR functional test runs ``test_psadc -n 1`` from RT-Thread
@@ -409,7 +449,8 @@ Support status
    * - SRAM, PSRAM and reset ROM window
      - One MiB of SRAM at ``0x30040000`` and 8 MiB of PSRAM at
        ``0x40000000``, based on the SDK linker map. The reset ROM
-       window accepts a raw image via ``-bios``. PSRAM is ready at reset.
+       window accepts a raw image via ``-bios``. The optional PBP path
+       enables PSRAM through XSPI after controller setup.
    * - UART0–7
      - ArtInChip DW8250 instances from ``0x18710000`` at 4 KiB intervals,
        with CLIC sources 76–83 and DMA ports 16–23. The stock firmware uses
@@ -451,7 +492,8 @@ Support status
      - The functional ROM and official SPL cold-boot RT-Thread from the
        SDK FIT. The shell, FAT remap and persistence across QEMU processes
        are tested. The first-good-block lookup covers marked bad blocks
-       and relocated SPL pages. The vendor ROM and PBP are not modeled.
+       and relocated SPL pages. The optional PBP path boots the vendor
+       PBP using a limited replacement ROM ABI.
    * - USB0 and USB1
      - EHCI/OHCI host 0 at ``0x10210000``, wired to CLIC sources 35 and 36,
        and host 1 at ``0x10220000``, wired to sources 37 and 38.
