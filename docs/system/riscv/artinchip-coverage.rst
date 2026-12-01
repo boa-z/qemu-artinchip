@@ -189,10 +189,11 @@ Validation snapshot
   The tests include functional data transfers, CMU reset and interrupt
   paths. The D33x peripheral migration test covers in-flight GPT and
   other existing device state.
-* **PASS** The four board functional suites ran 39 cases, including stock
+* **PASS** The four board functional suites ran 47 cases, including stock
   D126 NOR, D133CBV NOR and NAND with repeat PBP boot, D213 stock Linux
-  and RT-Thread NAND, and stock D33x Demo132 and Demo NAND with
-  experimental DDR training. The Demo case verifies visible touch calibration,
+  and RT-Thread NAND, and stock D33x Demo132 NAND, Demo NAND, Demo NOR,
+  Falcon NOR and MMC with experimental DDR training. The Demo NAND
+  case verifies visible touch calibration,
   Linux shell, stock LVGL process startup and UBIFS persistence across a QMP
   reset. It also verifies stock Linux reads and writes over SDMC1 and reads
   the written pattern back after reset. Visible stock LVGL output remains
@@ -203,8 +204,9 @@ Validation snapshot
   cases.
   **SKIP** The two AVC cases requiring libavcodec and libavutil were
   excluded from that build and exercised by the ordinary build.
-  **TIMEOUT** The instrumented firmware runs on all four boards exceeded
-  their functional test time limits.
+  **TIMEOUT** In the previous run, instrumented firmware tests on all four
+  boards exceeded their time limits. These tests were not rerun in this
+  validation snapshot.
 * **PASS** D126 and D133CBV I2S0 migration QTests restored two pending
   PCM words and a frame timer. Both words reached the target receive FIFO
   in order. D133CBV also retained its audio divider.
