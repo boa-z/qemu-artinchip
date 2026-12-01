@@ -471,6 +471,10 @@ hardware breakpoints and register reads. The RT main image has no
 PRCM release, immediately before enabling MIE, and at the first interrupt
 entry should capture PC, SP, ``mscratch``, ``mexstatus``, ``mintstatus``
 and ``mcause`` to identify any additional board startup behavior.
+The SDK's separate PM image writes ``mscratch`` at offset ``0x28``.
+The observed FIT boot loads that image and releases the E907F at the
+RT main image. Include the reset entry from PRCM and the first executed
+PC in the board trace to check whether the PM entry runs on hardware.
 
 The SDK Linux remoteproc driver registers the RT core as already booted
 and detached. Its start, stop and attach callbacks return without
@@ -484,3 +488,10 @@ firmware logging code supplies a null buffer in ISR context when
 timed out. Stock unattended RPMsg and ``rsh`` recovery remain blocked by
 the RT startup and detach paths. PRCM reset cycling is covered separately
 by the diagnostic ROM test.
+
+The D33x `watchdog address table
+<https://aicdoc.artinchip.com/topics/ic/base_addr/d33x/WDOG_base_addr-d33x.html>`__
+places R_WDOG at ``0x09000000``. The protected PRCM register at offset
+``0x20c`` selects a 32 kHz source and controls the module clock, APB
+clock and reset. The RT CLIC source and watchdog expiry reset scope
+remain unverified. The AP watchdog is the only instance modeled.
