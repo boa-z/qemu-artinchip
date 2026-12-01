@@ -84,6 +84,15 @@ U-Boot read command and six timing registers. The CMU controls its bus
 and module clocks. The virtual fuses default to blank and can be seeded
 with the SID model's properties for testing. Fuse programming and
 board-specific fuse contents are outside the model.
+The CE v3.0 node uses the shared ArtInChip CE model with CMU gating,
+reset and PLIC interrupt 67. The model executes AES ECB, CBC and CTR
+with user-provided keys through DDR descriptors. QTest checks ciphertext,
+CTR counter writeback, interrupt acknowledgement, reset, and pending error
+state across migration. The SDK Linux driver passes AES-128 encryption
+and decryption known-answer tests via AF_ALG for all three modes. The model uses
+synchronous descriptor execution and the shared model's version value.
+Secure SRAM, eFuse-backed keys, the hardware task queue and other CE v3.0
+algorithms remain unverified or unimplemented.
 USB Host0 and Host1 share the ArtInChip EHCI/OHCI wrapper and use the CMU
 gates and the SYSCFG USB PLL. SYSCFG selects the DRD role for port 0.
 The Demo132 SDK device tree disables both hosts. In a diagnostic copy

@@ -23,6 +23,7 @@
 #include "hw/misc/artinchip_adcim.h"
 #include "hw/misc/artinchip_gpai.h"
 #include "hw/misc/artinchip_axicfg.h"
+#include "hw/misc/artinchip_ce.h"
 #include "hw/misc/artinchip_cmu_v31.h"
 #include "hw/misc/artinchip_d33x_ddr.h"
 #include "hw/misc/artinchip_mbox.h"
@@ -83,6 +84,8 @@
 #define D33X_DMA0_IRQ 64
 #define D33X_RT_DMA_BASE 0x01000000
 #define D33X_RT_DMA_IRQ 16
+#define D33X_CE_BASE 0x10020000
+#define D33X_CE_IRQ 67
 #define D33X_SID_BASE 0x19010000
 #define D33X_SDMC0_BASE 0x10440000
 #define D33X_SDMC_STRIDE 0x10000
@@ -342,6 +345,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *plic;
     DeviceState *cmu = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *sid = qdev_new(TYPE_ARTINCHIP_SID);
+    DeviceState *ce = qdev_new(TYPE_ARTINCHIP_CE);
     DeviceState *epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
     DeviceState *axicfg = qdev_new(TYPE_ARTINCHIP_AXICFG);
     DeviceState *mtop = qdev_new(TYPE_ARTINCHIP_MTOP);
@@ -613,6 +617,15 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                           qdev_get_clock_out(cmu, "sid-module"));
     sysbus_realize_and_unref(SYS_BUS_DEVICE(sid), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(sid), 0, D33X_SID_BASE);
+
+    object_property_add_child(OBJECT(soc), "ce", OBJECT(ce));
+    qdev_connect_clock_in(ce, "clock", qdev_get_clock_out(cmu, "ce"));
+    qdev_connect_gpio_out_named(cmu, "ce-reset", 0,
+                               qdev_get_gpio_in_named(ce, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(ce), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(ce), 0, D33X_CE_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(ce), 0,
+                       qdev_get_gpio_in(plic, D33X_CE_IRQ));
 
     for (unsigned index = 0; index < 3; index++) {
         DeviceState *dma = qdev_new(TYPE_ARTINCHIP_DMA);
