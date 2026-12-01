@@ -25,9 +25,12 @@ The CMU exposes independent APB and audio clocks and resets at offsets
 ``0x820`` through ``0x828``. DMA0 uses requests 113 through 115 and the
 PLIC uses sources 112 through 114. QTest transfers PCM samples through
 the TX and RX FIFOs with DMA, checks sample values and the RX interrupt,
-and exercises module clock gating and reset. The stock Demo132 device
-tree disables these I2S nodes. External audio, SAI and other I2S modes
-beyond the shared model's loopback remain unverified.
+and exercises module clock gating and reset. The stock Demo132 kernel
+enables ``CONFIG_SND_SOC_AIC_I2S``, while the device tree disables the
+I2S nodes and both external-codec cards. ``CONFIG_SND_SOC_AIC_SAI`` is
+disabled. The four DTSI SAI ports share ``0x18608000`` and PLIC 115.
+External audio, SAI and other I2S modes beyond the shared model's
+loopback remain unverified.
 
 Hart 1 starts held in reset. The CMU implements the protected CPU1 reset
 control and the reset entry address used by the SDK OpenSBI HSM driver.

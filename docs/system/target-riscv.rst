@@ -70,6 +70,7 @@ undocumented; you can get a complete list by running
    riscv/artinchip-d13x
    riscv/artinchip-d213
    riscv/artinchip-d33x
+   riscv/artinchip-coverage
    riscv/k230
    riscv/microblaze-v-generic
    riscv/microchip-icicle-kit

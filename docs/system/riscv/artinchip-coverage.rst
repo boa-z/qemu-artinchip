@@ -1,0 +1,166 @@
+ArtInChip peripheral coverage
+=============================
+
+This inventory describes the downstream D213ECV, D33x Demo132, D133CBV,
+and D126FxR machines. The D21x and D33x reference inventories are the Luban
+``target/d211/common/module.csv`` and ``target/d33x/common/module.csv`` tables
+and their DTSI files. The D13x and D12P references are the Luban-Lite
+``bsp/artinchip/sys/<soc>/include/aic_*.h`` headers, clock and reset tables,
+and board pinmux sources. SoC instances and signals are checked independently
+of SDK board defaults and package pin availability.
+
+The SDK snapshots used for the audit were Luban D21x ``42fe3bc9e26f``,
+Luban D33x ``c7d8dde7c800`` and Luban-Lite ``90a740fe9c1b``.
+
+**Missing** means no device mapping for the indicated IP or instance.
+**Register** means register state is available without the complete data path.
+**QTest** means that the described modeled path has device-level coverage.
+**SDK** means a vendor driver exercised the indicated path in QEMU. The
+machine chapters specify what the tests measured and where a diagnostic DTB
+was used. Real-board comparison for these paths remains unverified.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 15 21 24 20 20
+
+   * - Subsystem
+     - D21x
+     - D33x
+     - D13x
+     - D12P
+   * - Serial
+     - QTest UART0–7 DMA. SDK UART0 console and UART4 transfers.
+     - QTest AP UART0–7 and RT UART0–1 DMA, clock and reset.
+     - QTest UART0–7. SDK UART0 console.
+     - QTest UART0–4 DMA and reset. SDK UART0 console.
+   * - Flash and SD
+     - QSPI0–3 and SDMC0–2. SDK QSPI0 NAND and SDMC1 FS I/O.
+     - QSPI0–3, RT SPI and SDMC0–2. QTest flash FIFO DMA on both
+       domains. RT SPI CPU interrupt routing is unverified.
+     - SDK QSPI0 NAND/NOR. QTest QSPI0–3 FIFO DMA and SDMC0/1.
+       SDMC2 wiring is unverified.
+     - SDK QSPI0 NOR and SDMC1 file I/O. QTest QSPI0–5 FIFO DMA,
+       interrupts and SDK reset groups.
+   * - External RAM
+     - DDRC and PHY register state and configuration handshakes. Vendor
+       PBP DDR initialization remains incomplete.
+     - DDRC DFI handshake. Diagnostic DDR PHY training replay. Original
+       cold boot still requires the experimental model.
+     - SDK NAND and NOR PBP boot to MSH. Shared XSPI APS3208K model.
+       QTest ID, mode-register transfers, mapped PSRAM, errors and reset.
+     - SDK PBP2, XSPI and PSRAM on D126FxR NOR boot. QTest LUT
+       and mapped data path.
+   * - PWM and timers
+     - Partial EPWM. PWM, CAP, QEP and FAULT missing.
+     - Six EPWM and three CAP channels. SDK internal EPWM capture. QTest
+       CAP pad mux and filter, AP XPWM0–7 and RT PWM0–3 waveforms, and
+       GPT0–3 automatic counting. QEP and additional IRQ/DMA routes missing.
+     - Ordinary PWM and PWMCS missing.
+     - QTest XPWM0–7 waveform, clock gate, CLIC and reset. XPWM DMA
+       and PWMCS missing.
+   * - ADC and sensors
+     - ADCIM, TSEN, PSADC and GPAI. SDK PSADC and GPAI samples. GPAI
+       uses a diagnostic DTB. QTest GPAI conversion and IRQ. RTP missing.
+     - ADCIM, GPAI FIFO DMA and THS thresholds. SDK GPAI and THS reads.
+       RTP and additional hardware triggers missing.
+     - ADCIM, GPAI, PSADC and TSEN. SDK ADC reads. RTP missing.
+     - ADCIM, GPAI and TSEN. RTP and additional DMA routes missing.
+   * - Audio
+     - I2S0/1 partial. Codec data path and DMA.
+     - SDK codec playback. QTest ADC and DMIC DMA and I2S0–2 PCM
+       loopback over DMA. SAI missing.
+     - Codec model. I2S0/1 missing.
+     - I2S0 and audio codec missing.
+   * - Display and input
+     - QTest DE/LVDS, GE and DVP. SDK LVDS framebuffer. LCD RGB/DBI
+       and MIPI DSI/CSI missing.
+     - SDK ARTVG, DE Port 0, DSI0/D-PHY0 and EK79007AD. Port 1,
+       DSI1/D-PHY1, LCD0/1, LVDS TX/RX, CSI, DSI RX, DVP, DIT and TVE
+       missing.
+     - QTest DE/LVDS, GE and DVP v1.1 pixel DMA. LCD RGB/DBI and MIPI
+       DSI/CSI missing.
+     - DE/GE and MIPI DSI. LCD RGB/DBI and DVP missing.
+   * - Video engine
+     - Partial VE JPEG and AVC. General H.264 coverage is incomplete.
+     - VE v5.1 SDK JPEG and selected AVC streams through MPP, with a
+       QTest for I_PCM multislice and an SDK DMA-BUF-to-DRM test.
+     - QTest VE JPEG. General AVC coverage is incomplete.
+     - VE v3.0 model. General AVC coverage is incomplete.
+   * - Communication
+     - GMAC0/1, two classic CAN controllers, USB host and UDC. SDK GMAC0
+       networking. CIR and PBUS missing.
+     - Three GMACs, four M_CAN instances, USB host and UDC. QTest CAN FD.
+       RT M_CAN CLIC and DMA routes incomplete. PBUS and RT CIR missing.
+     - GMAC0, two classic CAN controllers, USB host and UDC. GMAC1, CIR
+       and PBUS missing.
+     - USB host and UDC. CAN FD and CIR missing.
+   * - System and security
+     - DMA and CE data paths, SID, CMU. MTOP and SPI ENC missing.
+     - DMA0/1 and RT DMA, AXICFG register state, MTOP DMA accounting,
+       CE and SID. RT AXICFG, RT WDT and SPI ENC missing.
+     - DMA, SID and CMU. QTest CE AES. MTOP, AXICFG, AHBCFG and SPI ENC
+       missing.
+     - DMA, SID and CMU. AXICFG register state. DCE, MTOP, AHBCFG
+       and SPI ENC missing.
+   * - Processor domains
+     - C906, PLIC and CLINT.
+     - Dual C907 and experimental E907. Mailbox QTest. Original E907
+       interrupt-stack initialization and stock RPMsg recovery remain open.
+     - E907FD, CLIC and CORET.
+     - E907F, CLIC and CORET.
+
+Instance differences to resolve
+-------------------------------
+
+The D12P SDK assigns QSPI2/4 resets to the QSPI0 CMU register and QSPI3/5
+resets to QSPI1. Its clock driver uses distinct CMU offsets for each
+instance. QEMU models these two reset groups from the SDK table. Real
+hardware reset wiring requires confirmation. For D33x GPT,
+the SDK declares GPT0 (PLIC 56) as clockevent and GPT1 as clocksource.
+The stock Demo132 kernel uses the RISC-V timer and has the SDK GPT
+driver disabled. For D13x, the SDK SoC header lists GMAC1 at
+``0x10290000`` (CLIC 40) and SDMC2 at ``0x10460000`` (CLIC 48).
+Its clock IDs only describe GMAC0 and SDMC0/1. The missing clock and
+reset assignments and board pin routes prevent validation of those
+extra instances.
+
+The D21x and D13x Luban-Lite Kconfig files select RTP v1.0 and the
+D33x DTSI selects v2.0 (PLIC 149, DMA0 request 79). D12P selects v2.1,
+with MMIO at ``0x18403000`` (CLIC 93, DMA request 49) instead of
+``0x19252000``. Reuse across these versions requires checking the FIFO,
+pressure-detection and sample-period register differences. DVP reuse has
+a separate version boundary. D21x and D13x use v1.0 and v1.1, and D12P
+selects v2.2 with a different capture register layout.
+
+Validation snapshot
+-------------------
+
+* **PASS** RV32 and RV64 system builds and the four board QTest suites.
+  D126, D133CBV, D213 and D33x ran 34, 46, 69 and 71 cases respectively.
+  The tests include functional data transfers, CMU reset and interrupt
+  paths. The D33x peripheral migration test covers in-flight GPT and
+  other existing device state.
+* **PASS** The four board functional suites ran 36 cases, including stock
+  D126 NOR, D133CBV NOR and NAND with repeat PBP boot, D213 stock Linux
+  and RT-Thread NAND, and D33x stock NAND with experimental DDR training.
+  The two independent C907FD and E907FD suites ran three additional cases.
+* **PASS** ASan and UBSan device suites ran 218 cases across four boards.
+  **SKIP** The two AVC cases requiring libavcodec and libavutil were
+  excluded from that build and exercised by the ordinary build.
+* **SKIP** Physical-board comparisons, stock firmware data transfers on
+  the new QSPI buses, I2S nodes and DVP, D126 XPWM pad waveforms and
+  dedicated migration tests for the newly connected instances.
+
+From a build directory configured for both RISC-V system targets, run::
+
+  ninja qemu-system-riscv32 qemu-system-riscv64
+  ./run meson test --print-errorlogs \
+      qtest-riscv32/artinchip-d126-test qtest-riscv32/artinchip-d13x-test \
+      qtest-riscv64/artinchip-d213-test qtest-riscv64/artinchip-d33x-test \
+      func-riscv32-artinchip_d126 func-riscv32-artinchip_d13x \
+      func-riscv64-artinchip_d213 func-riscv64-artinchip_d33x \
+      func-riscv32-thead_e907fd func-riscv64-thead_c907fd
+
+Set the stock firmware and toolchain environment variables documented by
+the machine chapters and ``tests/functional`` before running the functional
+suites. The raw NAND and NOR images remain outside the QEMU checkout.

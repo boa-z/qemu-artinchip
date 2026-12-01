@@ -8,6 +8,23 @@ Maydell's `staging` at `627634031092`. In-flight status is relative to this
 snapshot. A compatible implementation can be selected when a subsequent
 revision covers the register interface and passes the board regressions.
 
+The QEMU upstream HEAD was rechecked at `fae886567b48` and the XuanTie
+`xuantie-qemu-9.0` checkout at `0258f62b9436`. The mainline RISC-V CPU and
+board sources, interrupt controllers, SSI, audio and DMA sources are
+unchanged between the two mainline snapshots. The C908 model in
+`2044a97253b6` shows how to review a CPU type independently of the K230
+board. Its [reviewed patch](https://patchew.org/QEMU/cover.1781246408.git.chao.liu@processmission.com/a3e232ace12afd93adb60aed198cac3284daa56c.1781246408.git.chao.liu@processmission.com/)
+is a reference for scope. E907 CLIC and fast-interrupt entry, independent
+ISA changes, and board wiring each need their own review and tests.
+
+See the [downstream peripheral coverage matrix](docs/system/riscv/artinchip-coverage.rst)
+for instance counts, validation paths and open gaps. The shared ArtInChip
+XSPI controller now also underlies the D13x PSRAM experiments. Keep this
+controller separate from the board-specific legacy PBP interface and from
+the D126 PBP2 Boot ROM protocol. AI-assisted downstream experiments are
+subject to the contribution restrictions in
+[QEMU's code provenance policy](docs/devel/code-provenance.rst).
+
 ## Imported community patches
 
 | Patch | Revision and source | Dependency and status |
