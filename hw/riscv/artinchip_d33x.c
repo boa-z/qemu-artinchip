@@ -39,6 +39,7 @@
 #include "hw/rtc/artinchip_rtc.h"
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
+#include "hw/timer/artinchip_cap.h"
 #include "hw/timer/artinchip_gtc.h"
 #include "hw/timer/artinchip_epwm.h"
 #include "hw/timer/artinchip_xpwm.h"
@@ -133,6 +134,8 @@
 #define D33X_RT_I2C_DMA 6
 #define D33X_EPWM_BASE 0x11200000
 #define D33X_EPWM_GLOBAL_BASE 0x1120f000
+#define D33X_CAP_BASE 0x11201000
+#define D33X_CAP_IRQ 52
 #define D33X_RTC_BASE 0x09030000
 #define D33X_RTC_IRQ 33
 #define D33X_GTC_BASE 0x09050000
@@ -372,6 +375,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *sid = qdev_new(TYPE_ARTINCHIP_SID);
     DeviceState *ce = qdev_new(TYPE_ARTINCHIP_CE);
     DeviceState *epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
+    DeviceState *cap = qdev_new(TYPE_ARTINCHIP_CAP);
+    DeviceState *pwmcs_reset = qdev_new(TYPE_SPLIT_IRQ);
     DeviceState *axicfg = qdev_new(TYPE_ARTINCHIP_AXICFG);
     DeviceState *mtop = qdev_new(TYPE_ARTINCHIP_MTOP);
     DeviceState *mbox = qdev_new(TYPE_ARTINCHIP_MBOX);
@@ -615,11 +620,32 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
 
     object_property_add_child(OBJECT(soc), "epwm", OBJECT(epwm));
     qdev_connect_clock_in(epwm, "clock", qdev_get_clock_out(cmu, "pwmcs"));
-    qdev_connect_gpio_out_named(cmu, "pwmcs-reset", 0,
-                               qdev_get_gpio_in_named(epwm, "reset", 0));
     sysbus_realize_and_unref(SYS_BUS_DEVICE(epwm), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 0, D33X_EPWM_BASE);
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 1, D33X_EPWM_GLOBAL_BASE);
+
+    object_property_add_child(OBJECT(soc), "cap", OBJECT(cap));
+    qdev_connect_clock_in(cap, "clock", qdev_get_clock_out(cmu, "pwmcs"));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(cap), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(cap), 0, D33X_CAP_BASE);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(cap), 1, D33X_EPWM_GLOBAL_BASE, 1);
+    sysbus_connect_irq(SYS_BUS_DEVICE(cap), 0,
+                       qdev_get_gpio_in(plic, D33X_CAP_IRQ));
+    for (unsigned index = 0; index < ARTINCHIP_CAP_EPWM_INPUTS; index++) {
+        qdev_connect_gpio_out_named(epwm, "pwm", index,
+                                   qdev_get_gpio_in_named(cap, "epwm-in",
+                                                          index));
+    }
+
+    object_property_add_child(OBJECT(soc), "pwmcs-reset", OBJECT(pwmcs_reset));
+    qdev_prop_set_uint16(pwmcs_reset, "num-lines", 2);
+    qdev_realize_and_unref(pwmcs_reset, NULL, &error_fatal);
+    qdev_connect_gpio_out_named(cmu, "pwmcs-reset", 0,
+                               qdev_get_gpio_in(pwmcs_reset, 0));
+    qdev_connect_gpio_out(pwmcs_reset, 0,
+                         qdev_get_gpio_in_named(epwm, "reset", 0));
+    qdev_connect_gpio_out(pwmcs_reset, 1,
+                         qdev_get_gpio_in_named(cap, "reset", 0));
 
     object_property_add_child(OBJECT(soc), "mtop", OBJECT(mtop));
     qdev_connect_clock_in(mtop, "clock", qdev_get_clock_out(cmu, "mtop"));

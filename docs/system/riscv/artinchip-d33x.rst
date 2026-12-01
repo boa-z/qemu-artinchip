@@ -70,6 +70,16 @@ interrupt through the PLIC. CPU and other bus masters are outside the
 accounting model.
 AXICFG v2.1 stores the documented read and write QoS selections and values
 for each master port. AXI arbitration and bandwidth limiting are pending.
+PWMCS CAP exposes three capture channels at ``0x11201000``, shared PWMCS
+clock and reset controls, and PLIC interrupt 52. The model captures up to
+four successive edges, with independent polarity and counter reset on
+each event. It supports continuous and one-shot capture, input edge
+division, and the internal routes from EPWM0–5 A/B. The stock Demo132
+kernel's PWM capture driver measures an internally routed EPWM signal
+when the CAP node is enabled in a diagnostic device tree. The external
+input is available to device tests through named GPIO inputs. Board pinmux
+routing, input filtering, DMA and CAP PWM output remain pending.
+
 The eight application UARTs and two RT UARTs use the ArtInChip UART model.
 Serial backends are assigned in
 the order UART0, RT UART0, UART1 through UART7, and RT UART1. DMA0 uses
