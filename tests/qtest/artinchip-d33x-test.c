@@ -1383,6 +1383,8 @@ static void test_sdmc(void)
     int fd = g_file_open_tmp("qemu-d33x-sd-XXXXXX", &path, NULL);
     QTestState *qts;
     const uint32_t gate = BIT(24) | BIT(21) | BIT(17) | BIT(16) | 7;
+    const uint32_t irq = 85;
+    const hwaddr claim = PLIC + 0x200004;
 
     g_assert_cmpint(fd, >=, 0);
     g_assert_cmpint(ftruncate(fd, 4 << 20), ==, 0);
@@ -1396,10 +1398,18 @@ static void test_sdmc(void)
     qtest_writel(qts, SDMC1 + 0x34, 1);
     qtest_writel(qts, SDMC1 + 0x30, BIT(4));
     qtest_writel(qts, SDMC1 + 0x3c, BIT(2));
+    qtest_writel(qts, PLIC + irq * 4, 1);
+    qtest_writel(qts, PLIC + 0x2008, BIT(irq % 32));
     qtest_writel(qts, SDMC1 + 0x08, 0x1aa);
     qtest_writel(qts, SDMC1 + 0x0c, BIT(31) | BIT(6) | 8);
     g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x10), ==, 0x1aa);
     g_assert_cmphex(qtest_readl(qts, PLIC_PENDING_80) & BIT(21), ==, BIT(21));
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, irq);
+    qtest_writel(qts, claim, irq);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, irq);
+    qtest_writel(qts, SDMC1 + 0x44, BIT(2));
+    qtest_writel(qts, claim, irq);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
     qtest_writel(qts, CMU + 0x474, gate & ~BIT(24));
     qtest_writel(qts, CMU + 0x474, gate);
     g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x34), ==, 0);

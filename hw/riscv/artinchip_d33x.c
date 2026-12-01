@@ -502,6 +502,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                                     D33X_HARTS, 0, D33X_PLIC_SOURCES,
                                     7, 0, 0x1000, 0x2000, 0x80, 0x200000,
                                     0x1000, D33X_PLIC_SIZE));
+    sifive_plic_enable_level_sensitive(plic);
     riscv_aclint_swi_create(sysmem, D33X_CLINT_BASE, 0, D33X_HARTS, false);
     riscv_aclint_mtimer_create(sysmem, D33X_CLINT_BASE + RISCV_ACLINT_SWI_SIZE,
                              RISCV_ACLINT_DEFAULT_MTIMER_SIZE, 0, D33X_HARTS,
