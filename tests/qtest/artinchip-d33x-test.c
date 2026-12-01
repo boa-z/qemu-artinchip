@@ -1480,11 +1480,17 @@ static void test_sdmc(void)
     qtest_writel(qts, CMU + 0xf80, 0x00052700);
     g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x50), ==, BIT(7));
     qtest_writel(qts, SDMC1 + 0x34, 1);
+    qtest_writel(qts, SDMC1 + 0x08, 0x1aa);
+    qtest_writel(qts, SDMC1 + 0x0c, BIT(31) | BIT(6) | 8);
+    g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x44), ==, BIT(8) | BIT(2));
+    qtest_writel(qts, SDMC1 + 0x44, BIT(8) | BIT(2));
+    qtest_writel(qts, SDMC1 + 0x0c, BIT(31) | BIT(21));
+    g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x0c), ==, BIT(21));
+    qtest_writel(qts, SDMC1 + 0x34, 0);
     qtest_writel(qts, SDMC1 + 0x30, BIT(4));
     qtest_writel(qts, SDMC1 + 0x3c, BIT(2));
     qtest_writel(qts, PLIC + irq * 4, 1);
     qtest_writel(qts, PLIC + 0x2008, BIT(irq % 32));
-    qtest_writel(qts, SDMC1 + 0x08, 0x1aa);
     qtest_writel(qts, SDMC1 + 0x0c, BIT(31) | BIT(6) | 8);
     g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x10), ==, 0x1aa);
     g_assert_cmphex(qtest_readl(qts, PLIC_PENDING_80) & BIT(21), ==, BIT(21));
@@ -1494,10 +1500,18 @@ static void test_sdmc(void)
     qtest_writel(qts, SDMC1 + 0x44, BIT(2));
     qtest_writel(qts, claim, irq);
     g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+    qtest_writel(qts, SDMC1 + 0x0c, BIT(31) | BIT(21));
+    qtest_writel(qts, SDMC1 + 0x0c, BIT(31) | BIT(6) | 8);
+    g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x44), ==, BIT(8) | BIT(2));
+    qtest_writel(qts, SDMC1 + 0x34, 1);
+    qtest_writel(qts, SDMC1 + 0x0c, BIT(31) | BIT(21));
     qtest_writel(qts, CMU + 0x474, gate & ~BIT(24));
     qtest_writel(qts, CMU + 0x474, gate);
     g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x34), ==, 0);
     g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x44), ==, 0);
+    qtest_writel(qts, SDMC1 + 0x08, 0x1aa);
+    qtest_writel(qts, SDMC1 + 0x0c, BIT(31) | BIT(6) | 8);
+    g_assert_cmphex(qtest_readl(qts, SDMC1 + 0x44), ==, BIT(8) | BIT(2));
     qtest_quit(qts);
     unlink(path);
 }
@@ -2662,7 +2676,9 @@ static void uart_setup_timeout_loopback(QTestState *qts, hwaddr uart)
 static void test_peripheral_migration(void)
 {
     const char *machine = MACHINE " -global driver=artinchip-mbox-v1.1,"
-                          "property=experimental-replay-completions,value=on";
+                          "property=experimental-replay-completions,value=on"
+                          " -blockdev driver=null-co,node-name=sdmc-card"
+                          " -device sd-card,bus=sdmc1,drive=sdmc-card";
     g_autofree char *directory = g_dir_make_tmp("d33x-migrate-XXXXXX", NULL);
     g_autofree char *socket_path = g_build_filename(directory, "stream", NULL);
     g_autofree char *uri = g_strdup_printf("unix:%s", socket_path);
@@ -2786,6 +2802,13 @@ static void test_peripheral_migration(void)
     qtest_writel(source, DE + 0x10100, 1);
     g_assert_cmphex(qtest_readl(source, DE + 0x10108), ==, 0);
 
+    qtest_writel(source, CMU + 0xf80, 0x00052700);
+    qtest_writel(source, CMU + 0x474,
+                BIT(24) | BIT(21) | BIT(17) | BIT(16) | 7);
+    qtest_writel(source, SDMC1 + 0x34, 1);
+    qtest_writel(source, SDMC1 + 0x0c, BIT(31) | BIT(21));
+    qtest_writel(source, SDMC1 + 0x34, 0);
+
     qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
                              "'arguments':{'uri':%s}}", uri);
     qtest_qmp_assert_success(source, "{'execute':'migrate',"
@@ -2805,6 +2828,11 @@ static void test_peripheral_migration(void)
         g_usleep(50000);
     }
     g_assert_true(complete);
+
+    g_assert_cmphex(qtest_readl(target, SDMC1 + 0x34), ==, 0);
+    qtest_writel(target, SDMC1 + 0x08, 0x1aa);
+    qtest_writel(target, SDMC1 + 0x0c, BIT(31) | BIT(6) | 8);
+    g_assert_cmphex(qtest_readl(target, SDMC1 + 0x10), ==, 0x1aa);
 
     qtest_clock_set(target, source_time + 5000);
     g_assert_cmphex(qtest_readl(target, EPWM + 0x60), ==, 0);

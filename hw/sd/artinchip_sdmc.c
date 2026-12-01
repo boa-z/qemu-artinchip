@@ -4,6 +4,7 @@
 #include "qemu/bitops.h"
 #include "qemu/bswap.h"
 #include "qemu/log.h"
+#include "qemu/units.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
@@ -51,6 +52,7 @@
 #define CMD_DATA        BIT(9)
 #define CMD_LONG_RESP   BIT(7)
 #define CMD_RESP        BIT(6)
+#define CLK_ENABLE      BIT(0)
 #define CTRL_IDMA       BIT(25)
 #define CTRL_IRQ        BIT(4)
 #define CTRL_DMA_RESET  BIT(2)
@@ -83,7 +85,8 @@
 #define DMA_RX          BIT(1)
 #define DMA_TX          BIT(0)
 #define FIFO_WORDS      128
-#define MAX_DESCRIPTORS 1024
+#define MAX_DESCRIPTORS 8192
+#define MAX_TRANSFER_BYTES (32 * MiB)
 
 #define TYPE_ARTINCHIP_SDMC_BUS "artinchip-sdmc-bus"
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipSDMCState, ARTINCHIP_SDMC)
@@ -97,6 +100,7 @@ struct ArtInChipSDMCState {
     qemu_irq irq;
     uint32_t regs[SDMC_WORDS];
     uint32_t remaining;
+    bool card_clock_enabled;
     bool irq_level;
 };
 
@@ -240,6 +244,7 @@ static void sdmc_command(ArtInChipSDMCState *s, uint32_t value)
     }
     if (value & CMD_CLOCK) {
         if (!s->remaining) {
+            s->card_clock_enabled = s->regs[SDMC_CLK / 4] & CLK_ENABLE;
             s->regs[SDMC_CMD / 4] = value & ~CMD_START;
         }
         return;
@@ -247,7 +252,7 @@ static void sdmc_command(ArtInChipSDMCState *s, uint32_t value)
     s->regs[SDMC_CMD / 4] = value & ~CMD_START;
     s->remaining = 0;
     memset(&s->regs[SDMC_RESP / 4], 0, sizeof(response));
-    len = (s->regs[SDMC_CLK / 4] & BIT(0)) ?
+    len = s->card_clock_enabled ?
           sdbus_do_command(&s->bus, &request, response, sizeof(response)) : 0;
     s->regs[SDMC_RAW / 4] |= IRQ_CMD;
     if (value & CMD_RESP) {
@@ -266,7 +271,7 @@ static void sdmc_command(ArtInChipSDMCState *s, uint32_t value)
         return;
     }
     bytes = (uint64_t)s->regs[SDMC_BLOCKS / 4] * s->regs[SDMC_BLKSIZE / 4];
-    if (!bytes || bytes > MAX_DESCRIPTORS * 0x1fff || !sdmc_card_ready(s)) {
+    if (!bytes || bytes > MAX_TRANSFER_BYTES || !sdmc_card_ready(s)) {
         s->regs[SDMC_RAW / 4] |= IRQ_DATA_TO;
         return;
     }
@@ -367,6 +372,7 @@ static void sdmc_reset_regs(ArtInChipSDMCState *s)
     memset(s->regs, 0, sizeof(s->regs));
     s->regs[SDMC_FIFO_CFG / 4] = (FIFO_WORDS - 1) << 16;
     s->remaining = 0;
+    s->card_clock_enabled = false;
 }
 
 static void sdmc_write(void *opaque, hwaddr offset, uint64_t value,
@@ -502,8 +508,11 @@ static int sdmc_post_load(void *opaque, int version_id)
 {
     ArtInChipSDMCState *s = opaque;
 
-    if (s->remaining > MAX_DESCRIPTORS * 0x1fff) {
+    if (s->remaining > MAX_TRANSFER_BYTES) {
         return -EINVAL;
+    }
+    if (version_id < 2) {
+        s->card_clock_enabled = s->regs[SDMC_CLK / 4] & CLK_ENABLE;
     }
     sdmc_irq(s);
     return 0;
@@ -511,13 +520,14 @@ static int sdmc_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_sdmc = {
     .name = TYPE_ARTINCHIP_SDMC,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = sdmc_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, ArtInChipSDMCState, SDMC_WORDS),
         VMSTATE_UINT32(remaining, ArtInChipSDMCState),
         VMSTATE_CLOCK(clock, ArtInChipSDMCState),
+        VMSTATE_BOOL_V(card_clock_enabled, ArtInChipSDMCState, 2),
         VMSTATE_END_OF_LIST()
     },
 };
