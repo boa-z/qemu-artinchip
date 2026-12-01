@@ -1698,6 +1698,9 @@ static void test_uart_dma(gconstpointer opaque)
     bool rt = instance >= 8;
     unsigned index = rt ? instance - 8 : instance;
     const uint32_t uart = (rt ? RT_UART0 : AP_UART0) + index * 0x1000;
+    const uint32_t gate = (rt ? PRCM : CMU) + 0x840 + index * 4;
+    const uint32_t peer = rt ? AP_UART0 : RT_UART0;
+    const uint32_t gates = BIT(24) | BIT(20) | BIT(17) | BIT(16);
     const unsigned port = (rt ? 8 : 37) + index;
     const unsigned irq = (rt ? 22 : 120) + index;
     const hwaddr tx_desc = SRAM + 0x200;
@@ -1742,6 +1745,30 @@ static void test_uart_dma(gconstpointer opaque)
     g_assert_true(qtest_readl(qts, PLIC + 0x1000 + irq / 32 * 4) &
                   BIT(irq % 32));
     g_assert_cmphex(qtest_readl(qts, uart), ==, 0x63);
+
+    qtest_writel(qts, gate, gates | 7);
+    qtest_writel(qts, peer + 0x1c, 0x6f);
+    qtest_writel(qts, uart, 0x7d);
+    qtest_writel(qts, uart + 0xa4, BIT(0) | BIT(6) | BIT(7));
+    qtest_writel(qts, uart, 0x8e);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x84), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x80), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x88), ==, 0xe5);
+
+    qtest_writel(qts, gate, gates & ~BIT(24));
+    qtest_writel(qts, gate, gates | 7);
+    g_assert_cmphex(qtest_readl(qts, gate), ==, gates | 7);
+    g_assert_cmphex(qtest_readl(qts, peer + 0x1c), ==, 0x6f);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x04), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x08), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x80), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x84), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x88), ==, 0xa5);
+    g_assert_cmphex(qtest_readl(qts, uart + 0xa4), ==, 0);
+
+    qtest_writel(qts, uart + 0x10, BIT(4));
+    qtest_writel(qts, uart, 0x9f);
+    g_assert_cmphex(qtest_readl(qts, uart), ==, 0x9f);
     qtest_quit(qts);
 }
 

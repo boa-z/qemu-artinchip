@@ -127,6 +127,16 @@ static void artinchip_uart_reset(Object *obj, ResetType type)
     qemu_irq_lower(s->tx_request);
 }
 
+static void artinchip_uart_module_reset(void *opaque, int irq, int level)
+{
+    ArtInChipUARTState *s = opaque;
+
+    if (level) {
+        device_cold_reset(DEVICE(s));
+        serial_reset_state(&s->parent_obj.serial_mm.serial);
+    }
+}
+
 static int artinchip_uart_post_load(void *opaque, int version_id)
 {
     ArtInChipUARTState *s = opaque;
@@ -176,6 +186,7 @@ static void artinchip_uart_realize(DeviceState *dev, Error **errp)
     memory_region_add_subregion_overlap(container, UART_HALT, &s->halt_mmio, 1);
     qdev_init_gpio_out_named(dev, &s->rx_request, "rx-request", 1);
     qdev_init_gpio_out_named(dev, &s->tx_request, "tx-request", 1);
+    qdev_init_gpio_in_named(dev, artinchip_uart_module_reset, "reset", 1);
 }
 
 static void artinchip_uart_class_init(ObjectClass *klass, const void *data)

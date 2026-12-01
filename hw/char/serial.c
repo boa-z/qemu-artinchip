@@ -887,9 +887,8 @@ const VMStateDescription vmstate_serial = {
     }
 };
 
-static void serial_reset(void *opaque)
+void serial_reset_state(SerialState *s)
 {
-    SerialState *s = opaque;
     g_clear_handle_id(&s->watch_tag, g_source_remove);
 
     s->rbr = 0;
@@ -926,6 +925,11 @@ static void serial_reset(void *opaque)
 
     serial_update_msl(s);
     s->msr &= ~UART_MSR_ANY_DELTA;
+}
+
+static void serial_reset(void *opaque)
+{
+    serial_reset_state(opaque);
 }
 
 static int serial_be_change(void *opaque)
