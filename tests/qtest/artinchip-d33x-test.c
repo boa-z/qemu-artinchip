@@ -5,6 +5,7 @@
 #include "qemu/bswap.h"
 #include "hw/audio/artinchip_codec.h"
 #include "hw/block/w25n01gv.h"
+#include "hw/riscv/artinchip_d33x_boot.h"
 #include "hw/ssi/artinchip_qspi.h"
 #include "libqtest.h"
 #include "qobject/qdict.h"
@@ -270,6 +271,89 @@ static void qspi_start(QTestState *qts, hwaddr base, unsigned count,
     qtest_writel(qts, base + 0x30, count);
     qtest_writel(qts, base + 0x34, tx_count);
     qtest_writel(qts, base + 0x08, BIT(31) | 0x144);
+}
+
+static void test_qspi_nor_idma(void)
+{
+    g_autofree char *path = NULL;
+    int fd = g_file_open_tmp("qemu-d33x-nor-XXXXXX", &path, NULL);
+    const unsigned done = BIT(22) | BIT(12);
+    const unsigned error = BIT(20);
+    const hwaddr ddr_end = DDR + (D33X_DEMO132_DDR_MIB << 20);
+    const unsigned ddr_prefix = 4099;
+    uint8_t expected[8192];
+    uint8_t received[sizeof(expected)];
+    QTestState *qts;
+
+    g_assert_cmpint(fd, >=, 0);
+    for (unsigned index = 0; index < sizeof(expected); index++) {
+        expected[index] = index ^ (index >> 8);
+    }
+    g_assert_cmpint(write(fd, expected, sizeof(expected)), ==,
+                    sizeof(expected));
+    g_assert_cmpint(ftruncate(fd, 8 << 20), ==, 0);
+    close(fd);
+    qts = qtest_initf(MACHINE " -drive if=none,format=raw,id=nor,file=%s "
+                      "-device w25q64,bus=qspi0,drive=nor", path);
+    qtest_writel(qts, CMU + 0xf80, 0x00052700);
+    qtest_writel(qts, CMU + 0x460, 0x01230007);
+    qtest_writel(qts, QSPI + 0x04, 0x8b);
+    qtest_writel(qts, QSPI + 0x10, done | error);
+    qtest_writel(qts, QSPI + 0x90, sizeof(expected));
+    qtest_writel(qts, QSPI + 0x98, DDR);
+    qtest_writel(qts, QSPI + 0x30, sizeof(expected) + 4);
+    qtest_writel(qts, QSPI + 0x34, 4);
+    qtest_writel(qts, QSPI + 0x08, 0x80000104);
+    qtest_writel(qts, QSPI + 0x200, 0x03);
+    g_assert_cmphex(qtest_readl(qts, QSPI + 0x14) & (done | error), ==, 0);
+    qtest_clock_step(qts, 4000);
+    g_assert_cmphex(qtest_readl(qts, QSPI + 0x14) & (done | error), ==,
+                    done);
+    g_assert_cmpuint(qtest_readl(qts, QSPI + 0x90), ==, 0);
+    qtest_memread(qts, DDR, received, sizeof(received));
+    g_assert_cmpmem(received, sizeof(received), expected, sizeof(expected));
+
+    qtest_writel(qts, QSPI + 0x14, done);
+    qtest_writel(qts, QSPI + 0x90, sizeof(expected));
+    qtest_writel(qts, QSPI + 0x98, 0);
+    qtest_writel(qts, QSPI + 0x08, 0x80000104);
+    qtest_writel(qts, QSPI + 0x200, 0x03);
+    qtest_clock_step(qts, 4000);
+    g_assert_cmphex(qtest_readl(qts, QSPI + 0x14) & (done | error), ==,
+                    error);
+    g_assert_cmpuint(qtest_readl(qts, QSPI + 0x90), ==, sizeof(expected));
+
+    qtest_writel(qts, QSPI + 0x14, error);
+    qtest_writel(qts, QSPI + 0x90, sizeof(expected));
+    qtest_writel(qts, QSPI + 0x98, ddr_end - ddr_prefix);
+    qtest_writel(qts, QSPI + 0x08, 0x80000104);
+    qtest_writel(qts, QSPI + 0x200, 0x03);
+    qtest_clock_step(qts, 40000);
+    g_assert_cmphex(qtest_readl(qts, QSPI + 0x14) & (done | error), ==,
+                    error);
+    g_assert_cmpuint(qtest_readl(qts, QSPI + 0x90), ==,
+                     sizeof(expected) - ddr_prefix);
+    g_assert_cmphex(qtest_readl(qts, QSPI + 0x98), ==, ddr_end);
+    qtest_memread(qts, ddr_end - ddr_prefix, received, ddr_prefix);
+    g_assert_cmpmem(received, ddr_prefix, expected, ddr_prefix);
+
+    qtest_writel(qts, QSPI + 0x14, error);
+    memset(received, 0xcc, sizeof(received));
+    qtest_memwrite(qts, DDR, received, sizeof(received));
+    qtest_writel(qts, QSPI + 0x90, 4097);
+    qtest_writel(qts, QSPI + 0x98, DDR);
+    qtest_writel(qts, QSPI + 0x08, 0x80000104);
+    qtest_writel(qts, QSPI + 0x200, 0x03);
+    qtest_clock_step(qts, 40000);
+    g_assert_cmphex(qtest_readl(qts, QSPI + 0x14) & (done | error), ==,
+                    BIT(22) | error);
+    g_assert_cmpuint(qtest_readl(qts, QSPI + 0x90), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, QSPI + 0x98), ==, DDR + 4097);
+    qtest_memread(qts, DDR, received, 4098);
+    g_assert_cmpmem(received, 4097, expected, 4097);
+    g_assert_cmphex(received[4097], ==, 0xcc);
+    qtest_quit(qts);
+    unlink(path);
 }
 
 static void test_qspi_dma(gconstpointer opaque)
@@ -3733,6 +3817,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/usb-device", test_usb_device);
     qtest_add_func("/artinchip-d33x/i2c", test_i2c);
     qtest_add_func("/artinchip-d33x/i2c-dma", test_i2c_dma);
+    qtest_add_func("/artinchip-d33x/qspi-nor-idma", test_qspi_nor_idma);
     qtest_add_data_func("/artinchip-d33x/qspi-dma", GUINT_TO_POINTER(0),
                         test_qspi_dma);
     qtest_add_data_func("/artinchip-d33x/rt-spi-dma", GUINT_TO_POINTER(1),

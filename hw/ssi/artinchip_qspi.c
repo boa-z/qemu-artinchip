@@ -12,6 +12,7 @@
 #include "migration/vmstate.h"
 #include "qemu/fifo8.h"
 #include "qemu/log.h"
+#include "qemu/rcu.h"
 #include "qemu/timer.h"
 #include "system/address-spaces.h"
 #include "system/dma.h"
@@ -93,6 +94,7 @@
 #define IRQ_IDMA_MASK  (0xf << 20)
 #define COUNT_MASK     0xffffff
 #define FIFO_DEPTH     64
+#define IDMA_BATCH_BYTES 4096
 #define NUM_CS         4
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipQSPIState, ARTINCHIP_QSPI)
@@ -373,6 +375,47 @@ static bool artinchip_qspi_idma_byte(ArtInChipQSPIState *s, bool receive,
     return true;
 }
 
+static int artinchip_qspi_idma_rx_batch(ArtInChipQSPIState *s)
+{
+    uint8_t data[IDMA_BATCH_BYTES];
+    uint32_t address = s->idma[3];
+    unsigned count = MIN(s->remaining, sizeof(data));
+    MemTxAttrs attrs = { .memory = true };
+    uint8_t dummy = s->tcfg & TCFG_DUMMY_FF ? 0xff : 0;
+    hwaddr length = count;
+    hwaddr offset;
+    MemoryRegion *region;
+
+    if (s->tx_remaining || s->dummy_remaining || count > s->idma[1] ||
+        count - 1 > UINT32_MAX - address) {
+        return 0;
+    }
+    RCU_READ_LOCK_GUARD();
+    region = address_space_translate(&address_space_memory, address, &offset,
+                                     &length, true, attrs);
+    if (length < count || !memory_region_is_ram(region) ||
+        memory_region_is_ram_device(region) || memory_region_is_rom(region)) {
+        return 0;
+    }
+    for (unsigned index = 0; index < count; index++) {
+        uint8_t received = ssi_transfer(s->ssi, dummy);
+
+        data[index] = s->tcfg & TCFG_LSB ?
+                      artinchip_qspi_reverse(received) : received;
+    }
+    if (dma_memory_write(&address_space_memory, address, data, count, attrs) !=
+        MEMTX_OK) {
+        return -1;
+    }
+    s->idma[3] += count;
+    s->idma[1] -= count;
+    s->remaining -= count;
+    if (!s->idma[1]) {
+        s->ists |= IRQ_IDMA_RX_DONE;
+    }
+    return count;
+}
+
 static void artinchip_qspi_run(void *opaque)
 {
     ArtInChipQSPIState *s = opaque;
@@ -384,6 +427,17 @@ static void artinchip_qspi_run(void *opaque)
         artinchip_qspi_update_irq(s);
         artinchip_qspi_update_requests(s);
         return;
+    }
+
+    if (s->v34 && s->tbc > IDMA_BATCH_BYTES && (s->cfg & CFG_RX_IDMA)) {
+        int moved = artinchip_qspi_idma_rx_batch(s);
+
+        if (moved < 0) {
+            goto idma_error;
+        }
+        if (moved > 0) {
+            budget = 0;
+        }
     }
 
     while (budget-- && s->remaining && artinchip_qspi_can_shift(s)) {
