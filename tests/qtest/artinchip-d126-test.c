@@ -308,6 +308,27 @@ static void test_dma(void)
     g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(32)), ==, 1);
     qtest_writel(qts, DMA + 0x44, 7);
     g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(32)), ==, 0);
+
+    qtest_writel(qts, desc + 4, 0x36003600);
+    qtest_writel(qts, desc + 12, dst);
+    qtest_writel(qts, channel + 0x18, 0x193a5b7c);
+    qtest_writel(qts, channel + 8, desc);
+    qtest_writel(qts, channel, 1);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, dst), ==, 0x193a5b7c);
+    g_assert_cmphex(qtest_readb(qts, dst + 4), ==, 0x7c);
+    g_assert_cmphex(qtest_readb(qts, dst + 5), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, DMA + 0x44), ==, 7);
+    g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(32)), ==, 1);
+    qtest_writel(qts, DMA + 0x44, 7);
+
+    qtest_writel(qts, desc + 16, DMA);
+    qtest_writel(qts, channel + 8, desc);
+    qtest_writel(qts, channel, 1);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, DMA + 0x44), ==, BIT(4));
+    g_assert_cmphex(qtest_readl(qts, DMA), ==, 0);
+    qtest_writel(qts, DMA + 0x44, BIT(4));
     qtest_writel(qts, desc, 0);
     qtest_writel(qts, channel + 8, desc);
     qtest_writel(qts, channel, 1);

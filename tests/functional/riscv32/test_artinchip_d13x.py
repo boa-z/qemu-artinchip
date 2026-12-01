@@ -210,6 +210,10 @@ class ArtInChipD13x(QemuSystemTest):
         self._check_vendor_nor_shell()
         exec_command_and_wait_for_pattern(self, 'test_dma_memcpy 4096',
                                           'DMA test succeed!')
+        output = exec_command_and_wait_for_pattern(
+            self, 'test_dma_memset 423254908 4099', 'DMA test succeed!',
+            failure_message='DMA test fail!')
+        self.assertIn(b'val 0x193a5b7c', output)
         exec_command_and_wait_for_pattern(self, 'test_psadc -n 1',
                                           'Ch0_ADC', failure_message='timeout')
         sample = wait_for_console_pattern(self, 'aic />',

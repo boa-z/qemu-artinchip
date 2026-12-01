@@ -253,6 +253,33 @@ static void test_uart_dma(const void *opaque)
     qtest_quit(qts);
 }
 
+static void test_dma_fill(void)
+{
+    const uint32_t desc = PSRAM_BASE + 0x100;
+    const uint32_t destination = PSRAM_BASE + 0x200;
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+
+    qtest_writel(qts, CMU_DMA, 0x3000);
+    qtest_writel(qts, DMA_INT_ENABLE, BIT(2));
+    qtest_writel(qts, desc, 0x04c004c0);
+    qtest_writel(qts, desc + 4, destination);
+    qtest_writel(qts, desc + 8, destination);
+    qtest_writel(qts, desc + 12, 8);
+    qtest_writel(qts, desc + 16, 0);
+    qtest_writel(qts, desc + 20, DMA_END);
+    qtest_writel(qts, DMA_ENABLE + 0x34, 0x193a5b7c);
+    qtest_writel(qts, DMA_ENABLE + 4, BIT(4));
+    qtest_writel(qts, DMA_TASK, desc);
+    qtest_writel(qts, DMA_ENABLE, 1);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, destination), ==, 0x193a5b7c);
+    g_assert_cmphex(qtest_readl(qts, destination + 4), ==, 0x193a5b7c);
+    g_assert_cmphex(qtest_readb(qts, CLIC_DMA_IP), ==, 1);
+    qtest_writel(qts, DMA_INT_STATUS, 7);
+    g_assert_cmphex(qtest_readb(qts, CLIC_DMA_IP), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_psadc_channel_dma(void)
 {
     const uint32_t descriptor = PSRAM_BASE + 0x100;
@@ -1941,6 +1968,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/gtc-gate", test_gtc_gate);
     qtest_add_func("/artinchip-demo88/syscfg-and-sram", test_syscfg_and_sram);
     qtest_add_func("/artinchip-demo88/nand-route", test_nand_route);
+    qtest_add_func("/artinchip-demo88/dma-fill", test_dma_fill);
     qtest_add_func("/artinchip-demo88/nand-idma", test_nand_idma);
     qtest_add_func("/artinchip-demo88/nor-xip", test_nor_xip);
     qtest_add_func("/artinchip-demo88/nand-bit-mode", test_nand_bit_mode);

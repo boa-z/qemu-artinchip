@@ -2012,6 +2012,43 @@ static void test_dma(void)
     qtest_quit(qts);
 }
 
+static void test_dma_fill(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d213-evb");
+    const uint32_t desc = SRAM_BASE + 0x4000;
+    const unsigned length = 4099;
+    const uint8_t pattern[] = { 0x7c, 0x5b, 0x3a, 0x19 };
+    uint8_t dest[4100];
+
+    qtest_writel(qts, CMU_DMA, 0x3000);
+    qtest_memset(qts, DDR_BASE, 0xff, sizeof(dest));
+    dma_descriptor(qts, desc, 0x04c104c1, DDR_BASE, DDR_BASE,
+                   length, DMA_END);
+    qtest_writel(qts, DMA_ENABLE + 0x34, 0x193a5b7c);
+    qtest_writel(qts, DMA_PAUSE, BIT(4));
+    qtest_writel(qts, DMA_TASK, desc);
+    qtest_writel(qts, DMA_ENABLE, 1);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, DMA_LEFT), ==, 3);
+    g_assert_cmphex(qtest_readl(qts, DMA_INT_STATUS), ==, 1);
+    qtest_writel(qts, DMA_PAUSE, BIT(4) | BIT(0));
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, DMA_LEFT), ==, 3);
+    qtest_writel(qts, DMA_PAUSE, BIT(4));
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, DMA_INT_STATUS), ==, 7);
+    qtest_memread(qts, DDR_BASE, dest, sizeof(dest));
+    for (unsigned index = 0; index < length; index++) {
+        g_assert_cmphex(dest[index], ==, pattern[index % sizeof(pattern)]);
+    }
+    g_assert_cmphex(dest[length], ==, 0xff);
+    qtest_system_reset(qts);
+    qtest_writel(qts, CMU_DMA, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, DMA_ENABLE + 0x34), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, DMA_PAUSE), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_dma_fixed(void)
 {
     QTestState *qts = qtest_init("-M artinchip-d213-evb");
@@ -4128,6 +4165,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/ve-jpeg", test_ve_jpeg);
     qtest_add_func("/artinchip-d213/ve-jpeg-encode", test_ve_jpeg_encode);
     qtest_add_func("/artinchip-d213/dma", test_dma);
+    qtest_add_func("/artinchip-d213/dma-fill", test_dma_fill);
     qtest_add_func("/artinchip-d213/dma-fixed", test_dma_fixed);
     qtest_add_data_func("/artinchip-d213/dma-qspi", GINT_TO_POINTER(false),
                         test_dma_qspi);

@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -344,6 +345,14 @@ park:
         output = exec_command_and_wait_for_pattern(self, 'cat /proc/mounts',
                                                    '[aic@] #')
         self.assertIn(b'ubi0:rootfs / ubifs rw,', output)
+        output = exec_command_and_wait_for_pattern(
+            self, '(cd /sys/module/dmatest/parameters && '
+            'echo 1 > dmatest && echo 8 > iterations && '
+            'echo 1 > max_channels && echo 1 > run && cat wait && '
+            "dmesg | grep 'set[0-9]: summary')", '[aic@] #')
+        summary = rb'-set\d+: summary (\d+) tests, (\d+) failures'
+        results = set(re.findall(summary, output))
+        self.assertEqual(results, {(b'8', b'0')})
 
     def test_pbp2_without_ddr_size(self):
         def checksum_word(data):

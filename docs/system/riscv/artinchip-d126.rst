@@ -91,8 +91,9 @@ Model coverage
      - The ROM covers unsigned and unencrypted SPI NOR images
    * - DMA v3.0
      - Linked descriptor memory transfer, QSPI FIFO handshake,
-       completion IRQ and bad link ID
-     - Memset, writeback and 40-bit addresses are unsupported
+       repeating 32-bit RAM fill, completion IRQ, bad link ID and
+       rejection of MMIO destinations on memory ports
+     - Writeback and 40-bit addresses are unsupported
    * - GPIO, PINMUX, I2C
      - PF.0 backlight, GT911 initialization, and host touch coordinates
        read through I2C0 with PA.11 interrupt delivery to CLIC. Separate
