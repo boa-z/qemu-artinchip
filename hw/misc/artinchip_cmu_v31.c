@@ -60,6 +60,7 @@
 #define CMU_ENGINE_GATES \
     (CMU_PRE | CMU_MODULE | CMU_APB | CMU_AXI | CMU_RESET_N)
 #define CMU_CE_GATES (CMU_PRE | CMU_MODULE | CMU_AHB | CMU_AXI | CMU_RESET_N)
+#define CMU_UART_GATES (CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N)
 #define CMU_DSI_GATES (CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N)
 #define CMU_DPHY_GATES (CMU_MODULE | CMU_APB | CMU_RESET_N)
 #define CMU_SID 0x904
@@ -128,6 +129,7 @@ struct ArtInChipCMUV31State {
     Clock *mcan[CMU_MCAN_COUNT];
     Clock *sdmc[CMU_SDMC_COUNT];
     Clock *xpwm[CMU_XPWM_COUNT];
+    Clock *uart[CMU_UART_COUNT];
     Clock *syscfg;
     Clock *adcim_bus;
     Clock *adcim;
@@ -332,6 +334,9 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     uint64_t ahb_rate = ahb & BIT(12) ? pll_int1 / (extract32(ahb, 0, 3) + 1) :
                         CMU_HOSC_HZ;
     uint64_t domain_ahb = s->rt_domain ? cmu_v31_rt_ahb_rate(s) : ahb_rate;
+    uint64_t uart_parent = s->rt_domain ?
+        cmu_v31_pll_rate(s->regs[PRCM_PLL_INT / 4], 0) : pll_int1;
+    unsigned uart_count = s->rt_domain ? PRCM_UART_COUNT : CMU_UART_COUNT;
     uint64_t fra0 = cmu_v31_pll_rate(s->regs[CMU_PLL_FRA0 / 4],
                                     s->regs[(CMU_PLL_FRA0 + 4) / 4]);
     uint64_t audio_rate = s->regs[CMU_AUD_SCLK / 4] & BIT(12) ? pll_int1 :
@@ -340,6 +345,15 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     unsigned i2c_count = s->rt_domain ? PRCM_I2C_COUNT : CMU_I2C_COUNT;
     uint64_t i2c_rate = s->rt_domain ? CMU_HOSC_HZ : ahb_rate / 2;
 
+    for (unsigned index = 0; index < uart_count; index++) {
+        uint32_t gate = s->regs[CMU_UART0 / 4 + index];
+        bool use_hosc = s->rt_domain &&
+                        (s->regs[PRCM_PLL_COM / 4] & BIT(30 + index));
+
+        clock_update_hz(s->uart[index], cmu_v31_gated_rate(
+                            use_hosc ? CMU_HOSC_HZ : uart_parent, gate,
+                            CMU_UART_GATES));
+    }
     for (unsigned index = 0; index < i2c_count; index++) {
         uint32_t i2c_gate = s->regs[CMU_I2C0 / 4 + index];
         uint32_t mask = CMU_APB | CMU_RESET_N;
@@ -552,7 +566,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         if (s->rt_domain && index >= PRCM_UART_COUNT) {
             break;
         }
-        value &= CMU_APB | CMU_PRE | CMU_MODULE | CMU_RESET_N | 0x1f;
+        value &= CMU_UART_GATES | 0x1f;
         if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
             qemu_irq_pulse(s->uart_reset[index]);
         }
@@ -699,6 +713,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         (offset >= CMU_USB_PHY0 && offset <= CMU_USB_PHY1) ||
         offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0 + 4 ||
         (offset >= CMU_I2C0 && offset <= CMU_I2C_LAST) ||
+        (offset >= CMU_UART0 && offset <= CMU_UART_LAST) ||
         (offset >= CMU_MCAN0 && offset <= CMU_MCAN1) ||
         (offset >= CMU_SDMC0 && offset <= CMU_SDMC2) ||
         (!s->rt_domain && offset >= CMU_GMAC0 && offset <= CMU_GMAC2)) {
@@ -798,6 +813,11 @@ static void cmu_v31_init(Object *obj)
         s->xpwm[index] = qdev_init_clock_out(dev, name);
     }
     qdev_init_gpio_out_named(dev, s->xpwm_reset, "xpwm-reset", CMU_XPWM_COUNT);
+    for (unsigned index = 0; index < CMU_UART_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("uart%u", index);
+
+        s->uart[index] = qdev_init_clock_out(dev, name);
+    }
     qdev_init_gpio_out_named(dev, s->uart_reset, "uart-reset", CMU_UART_COUNT);
     qdev_init_gpio_out_named(dev, s->qspi_enable, "qspi-enable",
                             CMU_QSPI_COUNT);

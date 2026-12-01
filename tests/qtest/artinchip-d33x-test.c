@@ -2049,6 +2049,17 @@ static void test_mcan_frames(void)
     qtest_quit(qts);
 }
 
+static void uart_setup_timeout_loopback(QTestState *qts, hwaddr uart)
+{
+    qtest_writel(qts, uart + 0x0c, BIT(7) | 3);
+    qtest_writel(qts, uart, 1);
+    qtest_writel(qts, uart + 0x04, 0);
+    qtest_writel(qts, uart + 0x0c, 3);
+    qtest_writel(qts, uart + 0x08, BIT(6) | 1);
+    qtest_writel(qts, uart + 0x10, BIT(4));
+    qtest_writel(qts, uart + 0x04, 1);
+}
+
 #ifndef _WIN32
 static void test_peripheral_migration(void)
 {
@@ -2123,6 +2134,9 @@ static void test_peripheral_migration(void)
     gpai_set_sample(source, 0x700);
     source_time = qtest_clock_step(source, 100000);
     g_assert_cmphex(qtest_readl(source, GPAI + 0x10), ==, BIT(15));
+    qtest_writel(source, CMU + 0x840, BIT(24) | BIT(20) | BIT(17) | BIT(16) | 9);
+    uart_setup_timeout_loopback(source, AP_UART0);
+    qtest_writel(source, AP_UART0, 0x6d);
 
     qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
                              "'arguments':{'uri':%s}}", uri);
@@ -2143,6 +2157,18 @@ static void test_peripheral_migration(void)
         g_usleep(50000);
     }
     g_assert_true(complete);
+
+    qtest_clock_set(target, source_time + 5000);
+    g_assert_cmphex(qtest_readl(target, AP_UART0 + 0x08) & 0xf, ==, 1);
+    qtest_clock_step(target, 1000);
+    g_assert_cmphex(qtest_readl(target, AP_UART0 + 0x08) & 0xf, ==, 0xc);
+    g_assert_cmphex(qtest_readl(target, AP_UART0), ==, 0x6d);
+    qtest_writel(target, AP_UART0, 0x72);
+    qtest_clock_step(target, 5000);
+    g_assert_cmphex(qtest_readl(target, AP_UART0 + 0x08) & 0xf, ==, 1);
+    qtest_clock_step(target, 1000);
+    g_assert_cmphex(qtest_readl(target, AP_UART0 + 0x08) & 0xf, ==, 0xc);
+    g_assert_cmphex(qtest_readl(target, AP_UART0), ==, 0x72);
 
     g_assert_cmphex(qtest_readl(target, gpai_channel + 0x10), ==, 0x05000600);
     g_assert_cmphex(qtest_readl(target, GPAI + 0x10), ==, BIT(15));
@@ -2227,6 +2253,40 @@ static void test_rt_uart(void)
     g_assert_cmphex(qtest_readl(qts, PLIC + 0x1000) & BIT(22), ==, BIT(22));
     g_assert_cmphex(qtest_readl(qts, RT_UART0), ==, 0x5a);
     g_assert_cmphex(qtest_readl(qts, RT_UART0 + 0x14) & BIT(0), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_uart_clock(gconstpointer opaque)
+{
+    bool rt = GPOINTER_TO_INT(opaque);
+    const uint32_t uart = rt ? RT_UART0 : AP_UART0;
+    const uint32_t gate = (rt ? PRCM : CMU) + 0x840;
+    const uint32_t pll = rt ? PRCM + 0xf00 : CMU + 0xf10;
+    const uint32_t gates = BIT(24) | BIT(20) | BIT(17) | BIT(16);
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, pll, 0x08053100);
+    qtest_writel(qts, gate, gates | 19);
+    uart_setup_timeout_loopback(qts, uart);
+    qtest_writel(qts, uart, 0x4b);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x08) & 0xf, ==, 1);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x08) & 0xf, ==, 0xc);
+    g_assert_cmphex(qtest_readl(qts, uart), ==, 0x4b);
+
+    if (rt) {
+        qtest_writel(qts, PRCM + 0xff0, BIT(30) | 9);
+        qtest_writel(qts, gate, gates);
+    } else {
+        qtest_writel(qts, gate, gates | 9);
+    }
+    qtest_writel(qts, uart, 0x65);
+    qtest_clock_step(qts, rt ? 26000 : 5000);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x08) & 0xf, ==, 1);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, uart + 0x08) & 0xf, ==, 0xc);
+    g_assert_cmphex(qtest_readl(qts, uart), ==, 0x65);
     qtest_quit(qts);
 }
 
@@ -2993,6 +3053,10 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/rt-pwm", test_rt_pwm);
     qtest_add_func("/artinchip-d33x/app-pwm", test_app_pwm);
     qtest_add_func("/artinchip-d33x/rt-uart", test_rt_uart);
+    qtest_add_data_func("/artinchip-d33x/ap-uart-clock", GINT_TO_POINTER(0),
+                        test_uart_clock);
+    qtest_add_data_func("/artinchip-d33x/rt-uart-clock", GINT_TO_POINTER(1),
+                        test_uart_clock);
     qtest_add_func("/artinchip-d33x/epwm", test_epwm);
     qtest_add_data_func("/artinchip-d33x/dma0", GUINT_TO_POINTER(0), test_dma);
     qtest_add_func("/artinchip-d33x/dma-concurrent-errors",

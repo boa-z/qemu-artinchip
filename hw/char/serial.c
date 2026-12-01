@@ -191,6 +191,14 @@ static void serial_update_parameters(SerialState *s)
     trace_serial_update_parameters(speed, parity, data_bits, stop_bits);
 }
 
+void serial_set_baudbase(SerialState *s, uint32_t baudbase)
+{
+    if (s->baudbase != baudbase) {
+        s->baudbase = baudbase;
+        serial_update_parameters(s);
+    }
+}
+
 static void serial_update_msl(SerialState *s)
 {
     uint8_t omsr;
