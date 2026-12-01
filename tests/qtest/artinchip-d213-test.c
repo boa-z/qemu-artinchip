@@ -1143,13 +1143,45 @@ static void gt911_ack_report(QTestState *qts)
     qtest_writel(qts, GPIO_BASE + GPIO_IRQ_ST, 1 << 9);
 }
 
+static void d213_migrate(QTestState *source, QTestState *target)
+{
+    g_autofree char *directory = g_dir_make_tmp("d213-migrate-XXXXXX", NULL);
+    g_autofree char *socket_path = NULL;
+    g_autofree char *uri = NULL;
+
+    g_assert_nonnull(directory);
+    socket_path = g_build_filename(directory, "migration", NULL);
+    uri = g_strdup_printf("unix:%s", socket_path);
+    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
+                             "'arguments':{'uri':%s}}", uri);
+    qtest_qmp_assert_success(source, "{'execute':'migrate',"
+                             "'arguments':{'uri':%s}}", uri);
+    for (unsigned attempt = 0; attempt < 300; attempt++) {
+        g_autoptr(QDict) reply = qtest_qmp_assert_success_ref(
+            target, "{'execute':'query-migrate'}");
+        const char *status = qdict_get_try_str(reply, "status");
+
+        g_assert_cmpstr(status, !=, "failed");
+        g_assert_cmpstr(status, !=, "cancelled");
+        if (g_strcmp0(status, "completed") == 0) {
+            unlink(socket_path);
+            g_assert_cmpint(rmdir(directory), ==, 0);
+            return;
+        }
+        g_usleep(50000);
+    }
+    g_error("D213 migration did not complete");
+}
+
 static void test_gt911(void)
 {
     static const uint8_t id[] = { '9', '1', '1', 0 };
     static const uint8_t config[] = { 0, 0x00, 0x04, 0x58, 0x02, 1, 1 };
     static const uint8_t press[] = { 0x81, 0, 0x00, 0x01, 0x2c, 0x01, 1, 0 };
     QTestState *qts = qtest_init("-M artinchip-d213-evb");
+    QTestState *target;
     uint8_t data[sizeof(press)];
+    int64_t source_time;
 
     qtest_writel(qts, I2C3_BASE + I2C_CONTROL, 0x53);
     qtest_writel(qts, I2C3_BASE + I2C_TARGET, 0x5d);
@@ -1181,6 +1213,32 @@ static void test_gt911(void)
     gt911_read_registers(qts, 0x814e, data, 1);
     g_assert_cmphex(data[0], ==, 0x80);
     g_assert_cmphex(qtest_readl(qts, GPIO_BASE + GPIO_IRQ_ST), ==, 1 << 9);
+
+    qtest_qmp_assert_success(qts,
+        "{'execute':'qom-set','arguments':{'path':'/machine/touchscreen',"
+        "'property':'contact-size','value':37}}");
+    qtest_qmp_assert_success(qts,
+        "{'execute':'input-send-event','arguments':{'events':["
+        "{'type':'btn','data':{'button':'left','down':true}}]}}");
+    qtest_qmp_assert_success(qts,
+        "{'execute':'qom-set','arguments':{'path':'/machine/touchscreen',"
+        "'property':'contact-size','value':51}}");
+    source_time = qtest_clock_step(qts, 1);
+    target = qtest_init("-M artinchip-d213-evb -incoming defer");
+    d213_migrate(qts, target);
+    qtest_quit(qts);
+    qts = target;
+    g_autoptr(QDict) size_reply = qtest_qmp(qts,
+        "{'execute':'qom-get','arguments':{'path':'/machine/touchscreen',"
+        "'property':'contact-size'}}");
+    g_assert_cmpuint(qdict_get_int(size_reply, "return"), ==, 51);
+    qtest_clock_set(qts, source_time);
+    gt911_ack_report(qts);
+    qtest_clock_step(qts, 8000000);
+    gt911_read_registers(qts, 0x814e, data, sizeof(press));
+    g_assert_cmphex(data[0], ==, 0x81);
+    g_assert_cmpuint(data[6], ==, 37);
+    g_assert_cmpuint(data[7], ==, 0);
 
     qtest_writel(qts, GPIO_BASE + GPIO_PIN0 + 8 * 4, 0x20001);
     qtest_writel(qts, I2C3_BASE + I2C_DATA, I2C_STOP);
@@ -1789,16 +1847,9 @@ static void test_pwm_capture_migration(void)
     const uint32_t pd14_mux = GPIO_BASE + 0x300 + GPIO_PIN0 + 14 * 4;
     const unsigned pd14 = 3 * 32 + 14;
     const uint32_t gates = BIT(8) | BIT(12) | BIT(13);
-    g_autofree char *directory = g_dir_make_tmp("d213-cap-XXXXXX", NULL);
-    g_autofree char *socket_path = NULL;
-    g_autofree char *uri = NULL;
     QTestState *source, *target;
     int64_t source_time;
-    bool complete = false;
 
-    g_assert_nonnull(directory);
-    socket_path = g_build_filename(directory, "migration", NULL);
-    uri = g_strdup_printf("unix:%s", socket_path);
     source = qtest_init("-M artinchip-d213-evb");
     target = qtest_init("-M artinchip-d213-evb -incoming defer");
 
@@ -1814,24 +1865,7 @@ static void test_pwm_capture_migration(void)
     g_assert_cmpuint(qtest_readl(source, CAP_BASE + 0x08), ==, 24);
     g_assert_cmpuint(qtest_readl(source, CAP_BASE), ==, 48);
 
-    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
-                             "'arguments':{'uri':%s}}", uri);
-    qtest_qmp_assert_success(source, "{'execute':'migrate',"
-                             "'arguments':{'uri':%s}}", uri);
-    for (unsigned attempt = 0; attempt < 300 && !complete; attempt++) {
-        QDict *reply = qtest_qmp_assert_success_ref(target,
-                                    "{'execute':'query-migrate'}");
-        const char *status = qdict_get_try_str(reply, "status");
-
-        g_assert_cmpstr(status, !=, "failed");
-        g_assert_cmpstr(status, !=, "cancelled");
-        complete = g_strcmp0(status, "completed") == 0;
-        qobject_unref(reply);
-        if (!complete) {
-            g_usleep(50000);
-        }
-    }
-    g_assert_true(complete);
+    d213_migrate(source, target);
 
     qtest_clock_set(target, source_time + 1000);
     g_assert_cmpuint(qtest_readl(target, EPWM_BASE + 0x04), ==, 9);
@@ -1841,8 +1875,6 @@ static void test_pwm_capture_migration(void)
     g_assert_cmpuint(qtest_readl(target, CAP_BASE + 0x0c), ==, 72);
     qtest_quit(target);
     qtest_quit(source);
-    unlink(socket_path);
-    g_assert_cmpint(rmdir(directory), ==, 0);
 }
 
 static void test_epwm_irq(void)
