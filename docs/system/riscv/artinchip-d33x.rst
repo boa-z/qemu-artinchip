@@ -332,7 +332,8 @@ stores region boundaries and attributes without simulating cache policy.
 The PRCM reset entry defaults to ``0x30040000``. The mailbox functional test
 loads its RV32 program there and releases the core through PRCM. It checks
 the CLIC interrupt stack and restoration of registers through ``th.ipush``
-and ``th.ipop`` before sending the mailbox reply.
+and ``th.ipop`` before sending the mailbox reply. The test repeats the
+exchange with a distinct payload on each of three PRCM start cycles.
 This configuration assigns the E907F hart ID 2. The application harts and
 the real-time hart appear as separate GDB processes with RV64 and RV32
 register descriptions. Use ``target extended-remote`` to connect, then
@@ -352,5 +353,9 @@ completed in each Mailbox mode. Linux reported FIFO backlogs beyond the
 driver's four-word ISR limit in both runs. The experiment covers end-to-end
 command delivery and response. In a separate run, Linux reported successful
 remoteproc detach and attach, but its first mailbox kick timed out after
-reattachment and ``/dev/rsh`` did not reappear. Recovery after RT-core
-reset remains unverified.
+reattachment and ``/dev/rsh`` did not reappear. GDB found the E907 inside
+an RT-Thread assertion loop in the active Mailbox interrupt. The caller
+was ``ulog_formater`` asserting that its log buffer was non-null. The
+firmware's logging code supplies a null buffer in interrupt context when
+``ULOG_USING_ISR_LOG`` is disabled. Recovery of the original RPMsg session
+after an RT-core reset remains unverified.

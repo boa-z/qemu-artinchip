@@ -48,11 +48,14 @@ copy_rt:
     fence iorw, iorw
     li t2, 0x08020fe8
     li t3, 0xa1c00180
+    li t4, 0x104f0000
+    li t6, 3
+restart_rt:
     li t1, 0x01000000
     sw t3, 0(t2)
     sw t1, 0x180(t0)
-    li t4, 0x104f0000
     li t5, 0x12345678
+    add t5, t5, t6
     sw t5, 0x14(t4)
     li t1, 0x01010000
     sw t3, 0(t2)
@@ -63,8 +66,12 @@ wait_reply:
     andi t1, t1, 1
     beqz t1, wait_reply
     lw t1, 0x1c(t4)
-    li t5, 0x12345679
+    addi t5, t5, 1
     bne t1, t5, failed
+    li t1, 0x800
+    sw t1, 0xc(t4)
+    addi t6, t6, -1
+    bnez t6, restart_rt
     li a0, 82
     j report
     .balign 64
