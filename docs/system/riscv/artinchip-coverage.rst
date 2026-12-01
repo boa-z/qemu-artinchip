@@ -229,8 +229,9 @@ Validation snapshot
   pending. With the experimental NOR ROM selection, the stock Demo NOR
   case verifies a Linux shell and JFFS2 readback after a QMP reset.
   Three CPU functional cases ran separately from the board cases.
-* **PASS** ASan and UBSan ran 231 board QTest cases and two I2S migration
-  cases.
+* **PASS** ASan and UBSan ran 231 board QTest cases and 13 additional
+  capture, CAN and I2S migration cases. The standalone RTP and codec
+  tests also passed with leak detection disabled.
   **SKIP** The two AVC cases requiring libavcodec and libavutil were
   excluded from that build and exercised by the ordinary build.
   **TIMEOUT** In the previous run, instrumented firmware tests on all four
