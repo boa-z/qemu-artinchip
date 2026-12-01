@@ -92,6 +92,7 @@ struct ArtInChipGPAI {
     MemoryRegion mmio;
     Clock *clock;
     qemu_irq irq;
+    qemu_irq drq[GPAI_V22_CHANNELS];
     uint32_t module;
     uint8_t irq_enable;
     uint16_t irq_enable_v22;
@@ -131,6 +132,26 @@ static void gpai_update_irq(ArtInChipGPAI *s)
 
     qemu_set_irq(s->irq, clock_is_enabled(s->clock) && (s->module & 1) &&
                  (gpai_pending(s) & enabled));
+}
+
+static bool gpai_drq_pending(const GPAIChannel *channel)
+{
+    const ArtInChipGPAI *s = channel->controller;
+    uint32_t enables = BIT(0) | BIT(8 + channel->index);
+    unsigned threshold = extract32(channel->fifo, 8, 8);
+
+    return clock_is_enabled(s->clock) && (s->module & enables) == enables &&
+           (s->drq_enable & BIT(channel->index)) && threshold &&
+           channel->count >= threshold;
+}
+
+static void gpai_update_drq(GPAIChannel *channel)
+{
+    ArtInChipGPAI *s = channel->controller;
+
+    if (s->v22) {
+        qemu_set_irq(s->drq[channel->index], gpai_drq_pending(channel));
+    }
 }
 
 static void gpai_schedule(GPAIChannel *channel)
@@ -219,6 +240,7 @@ static void gpai_sample(void *opaque)
     }
     channel->control &= ~GPAI_SINGLE;
     gpai_update_irq(channel->controller);
+    gpai_update_drq(channel);
     gpai_schedule(channel);
 }
 
@@ -226,6 +248,7 @@ static void gpai_update_channels(ArtInChipGPAI *s)
 {
     for (unsigned index = 0; index < gpai_channel_count(s); index++) {
         gpai_schedule(&s->channels[index]);
+        gpai_update_drq(&s->channels[index]);
     }
     gpai_update_irq(s);
 }
@@ -255,7 +278,14 @@ static uint64_t gpai_read(void *opaque, hwaddr offset, unsigned size)
         break;
     case GPAI_DRQ_SET:
         if (s->v22) {
-            return s->drq_enable;
+            uint32_t status = s->drq_enable;
+
+            for (unsigned index = 0; index < GPAI_V22_CHANNELS; index++) {
+                if (gpai_drq_pending(&s->channels[index])) {
+                    status |= BIT(16 + index);
+                }
+            }
+            return status;
         }
         break;
     case GPAI_IRQ_CLR:
@@ -302,6 +332,7 @@ static uint64_t gpai_read(void *opaque, hwaddr offset, unsigned size)
 
                 channel->count--;
                 if (s->v22) {
+                    gpai_update_drq(channel);
                     return s->input_code & GPAI_SAMPLE_MASK;
                 }
                 sample = channel->samples[channel->head];
@@ -368,6 +399,9 @@ static void gpai_write(void *opaque, hwaddr offset, uint64_t value,
             } else {
                 s->drq_enable &= ~value;
             }
+            for (unsigned index = 0; index < GPAI_V22_CHANNELS; index++) {
+                gpai_update_drq(&s->channels[index]);
+            }
             return;
         }
         break;
@@ -418,6 +452,7 @@ static void gpai_write(void *opaque, hwaddr offset, uint64_t value,
                 channel->count = 0;
                 channel->head = 0;
             }
+            gpai_update_drq(channel);
             return;
         }
         break;
@@ -488,6 +523,7 @@ static void gpai_init(Object *obj)
     s->clock = qdev_init_clock_in(dev, "clock", gpai_clock_update, s,
                                   ClockUpdate);
     qdev_init_gpio_in_named(dev, gpai_reset_in, "reset", 1);
+    qdev_init_gpio_out_named(dev, s->drq, "dma-request", ARRAY_SIZE(s->drq));
     memory_region_init_io(&s->mmio, obj, &gpai_ops, s, TYPE_ARTINCHIP_GPAI,
                           0x1000);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->mmio);
@@ -569,6 +605,9 @@ static int gpai_post_load(void *opaque, int version_id)
             channel->input_code > GPAI_SAMPLE_MASK) {
             return -EINVAL;
         }
+    }
+    for (unsigned index = 0; index < gpai_channel_count(s); index++) {
+        gpai_update_drq(&s->channels[index]);
     }
     gpai_update_irq(s);
     return 0;

@@ -104,6 +104,10 @@
 #define D33X_ADCIM_BASE 0x19250000
 #define D33X_GPAI_BASE 0x19251000
 #define D33X_GPAI_IRQ 148
+#define D33X_GPAI_DMA_FIRST 80
+#define D33X_GPAI_CHANNELS 16
+#define D33X_GPAI_DATA0 0x124
+#define D33X_GPAI_CHANNEL_STRIDE 0x40
 #define D33X_CODEC_BASE 0x18610000
 #define D33X_CODEC_DMA 111
 #define D33X_CODEC_ADC_DMA 112
@@ -179,6 +183,20 @@ static void artinchip_d33x_uart(ArtInChipD33xState *soc, DeviceState *intc,
                                                           request));
         qdev_connect_gpio_out_named(uart, "tx-request", 0,
                                    qdev_get_gpio_in_named(dma, "tx-request",
+                                                          request));
+    }
+}
+
+static void artinchip_d33x_gpai_dma(DeviceState *gpai, DeviceState *dma)
+{
+    for (unsigned channel = 0; channel < D33X_GPAI_CHANNELS; channel++) {
+        unsigned request = D33X_GPAI_DMA_FIRST + channel;
+        hwaddr data = D33X_GPAI_BASE + D33X_GPAI_DATA0 +
+                      channel * D33X_GPAI_CHANNEL_STRIDE;
+
+        artinchip_dma_set_port(dma, request, data, 0);
+        qdev_connect_gpio_out_named(gpai, "dma-request", channel,
+                                   qdev_get_gpio_in_named(dma, "rx-request",
                                                           request));
     }
 }
@@ -663,6 +681,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
             artinchip_d33x_qspi(soc, cmu, plic, dma);
             artinchip_d33x_uart(soc, plic, dma, false);
             artinchip_d33x_uart(soc, rt_clic ?: plic, dma, true);
+            artinchip_d33x_gpai_dma(gpai, dma);
             artinchip_dma_set_port(dma, D33X_CODEC_DMA,
                                   D33X_CODEC_BASE + ARTINCHIP_CODEC_DMIC_DATA,
                                   D33X_CODEC_BASE + ARTINCHIP_CODEC_TX_DATA);
