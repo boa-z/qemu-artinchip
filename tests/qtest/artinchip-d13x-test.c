@@ -279,6 +279,69 @@ static void test_uart_dma(const void *opaque)
     qtest_quit(qts);
 }
 
+static void test_i2s_dma(void)
+{
+    const uint32_t base = 0x18600000;
+    const uint32_t gate = 0x18020820;
+    const uint32_t clocks = BIT(13) | BIT(12) | BIT(8);
+    const uint32_t ip = 0x20801000 + 52 * 4;
+    const uint32_t desc = PSRAM_BASE + 0x100;
+    const uint32_t source = PSRAM_BASE + 0x200;
+    const uint32_t dest = PSRAM_BASE + 0x300;
+    const uint32_t tx[] = {
+        (2 << 25) | BIT(24) | (12 << 16), source, base + 0x20,
+        32, 0, DMA_END,
+    };
+    const uint32_t rx[] = {
+        (2 << 9) | BIT(8) | 12, base + 0x10, dest, 28, 0, DMA_END,
+    };
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+
+    qtest_writel(qts, CMU_DMA, 0x3000);
+    qtest_writel(qts, 0x18020230, 1);
+    qtest_writel(qts, gate, clocks);
+    qtest_writel(qts, base + 0x04, 0x1f77);
+    qtest_writel(qts, base + 0x14, 0x40005);
+    qtest_writel(qts, base + 0x24, 0x20);
+    qtest_writel(qts, base + 0x30, 0x11);
+    qtest_writel(qts, base + 0x34, 0x110003);
+    qtest_writel(qts, base + 0x48, 0x76543210);
+    qtest_writel(qts, base + 0x64, 0x110000);
+    qtest_writel(qts, base + 0x6c, 0x76543210);
+    for (unsigned sample = 0; sample < 8; sample++) {
+        qtest_writel(qts, source + sample * 4, 0x12345670 + sample);
+    }
+    for (unsigned word = 0; word < ARRAY_SIZE(tx); word++) {
+        qtest_writel(qts, desc + word * 4, tx[word]);
+        qtest_writel(qts, desc + 0x20 + word * 4, rx[word]);
+    }
+    qtest_writel(qts, DMA_MODE, BIT(3));
+    qtest_writel(qts, DMA_TASK, desc);
+    qtest_writel(qts, DMA_ENABLE, 1);
+    qtest_writel(qts, DMA_MODE + 0x40, BIT(2));
+    qtest_writel(qts, DMA_TASK + 0x40, desc + 0x20);
+    qtest_writel(qts, DMA_ENABLE + 0x40, 1);
+    qtest_writel(qts, base + 0x1c, 0x89);
+    qtest_writel(qts, gate, clocks & ~BIT(8));
+    qtest_writel(qts, base, 0x6011f);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmpuint(qtest_readl(qts, base + 0x2c), ==, 0);
+    qtest_writel(qts, gate, clocks);
+    qtest_clock_step(qts, 10000000);
+    g_assert_cmpuint(qtest_readl(qts, base + 0x2c), ==, 8);
+    for (unsigned sample = 0; sample < 7; sample++) {
+        g_assert_cmphex(qtest_readl(qts, dest + sample * 4), ==,
+                        0x12345670 + sample);
+    }
+    g_assert_cmphex(qtest_readl(qts, base + 0x10), ==, 0x12345677);
+    g_assert_cmpuint(qtest_readb(qts, ip), ==, 1);
+    qtest_writel(qts, gate, clocks & ~BIT(13));
+    qtest_writel(qts, gate, clocks);
+    g_assert_cmphex(qtest_readl(qts, base), ==, 0x60000);
+    g_assert_cmpuint(qtest_readb(qts, ip), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_dma_fill(void)
 {
     const uint32_t desc = PSRAM_BASE + 0x100;
@@ -2272,6 +2335,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/xspi-psram", test_xspi_psram);
     qtest_add_func("/artinchip-demo88/nand-route", test_nand_route);
     qtest_add_func("/artinchip-demo88/dma-fill", test_dma_fill);
+    qtest_add_func("/artinchip-demo88/i2s-dma", test_i2s_dma);
     qtest_add_func("/artinchip-demo88/nand-idma", test_nand_idma);
     qtest_add_func("/artinchip-demo88/nor-xip", test_nor_xip);
     qtest_add_func("/artinchip-demo88/nand-bit-mode", test_nand_bit_mode);
