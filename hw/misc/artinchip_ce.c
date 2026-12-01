@@ -32,6 +32,7 @@
 #define CE_AES_ECB      0x00
 #define CE_AES_CBC      0x01
 #define CE_AES_CTR      0x02
+#define CE_AES_XTS      0x03
 #define CE_RSA          0x30
 #define CE_BAD_ALG      BIT(0)
 #define CE_BAD_LEN      BIT(1)
@@ -43,6 +44,8 @@
 #define CE_DESC_LIMIT   256
 #define CE_DATA_LIMIT   MiB
 #define CE_RSA_LIMIT    256
+#define CE_DATA_FIRST   BIT(0)
+#define CE_DATA_LAST    BIT(1)
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipCE, ARTINCHIP_CE)
 
@@ -63,6 +66,7 @@ typedef struct CETask {
     uint32_t key;
     uint32_t param;
     uint32_t counter_out;
+    uint32_t flags;
     uint32_t input;
     uint32_t input_len;
     uint32_t output;
@@ -101,6 +105,7 @@ static unsigned ce_read_task(uint32_t address, CETask *task)
         .key = ldl_le_p(desc + 4),
         .param = ldl_le_p(desc + 8),
         .counter_out = ldl_le_p(desc + 12),
+        .flags = ldl_le_p(desc + 36),
         .input = ldl_le_p(desc + 44),
         .input_len = ldl_le_p(desc + 48),
         .output = ldl_le_p(desc + 52),
@@ -110,13 +115,15 @@ static unsigned ce_read_task(uint32_t address, CETask *task)
     return 0;
 }
 
-static unsigned ce_aes(const CETask *task, unsigned alg, size_t remaining)
+static unsigned ce_aes(const CETask *task, unsigned alg, size_t remaining,
+                       bool first, uint8_t tweak[AES_BLOCK_SIZE])
 {
     unsigned key_size = extract32(task->config, 20, 4);
     bool decrypt = task->config & BIT(8);
     bool ctr = alg == CE_AES_CTR;
+    bool xts = alg == CE_AES_XTS;
     g_autofree uint8_t *buffer = NULL;
-    uint8_t key[32], iv[16];
+    uint8_t key[64], iv[AES_BLOCK_SIZE];
     unsigned key_len;
     AES_KEY expanded;
 
@@ -130,16 +137,25 @@ static unsigned ce_aes(const CETask *task, unsigned alg, size_t remaining)
         task->input_len != task->output_len || task->input_len % 16) {
         return CE_BAD_LEN;
     }
+    if (xts && ((!!(task->flags & CE_DATA_FIRST) != first) ||
+                (!!(task->flags & CE_DATA_LAST) != !task->next))) {
+        return CE_BAD_LEN;
+    }
     key_len = 8 * (key_size + 1);
-    if (!ce_dma_read(task->key, key, key_len)) {
+    if (!ce_dma_read(task->key, key, xts && first ? 2 * key_len : key_len)) {
         return CE_BAD_ADDR;
     }
-    if (alg != CE_AES_ECB && !ce_dma_read(task->param, iv, sizeof(iv))) {
+    if ((ctr || alg == CE_AES_CBC || (xts && first)) &&
+        !ce_dma_read(task->param, iv, sizeof(iv))) {
         return CE_BAD_ADDR;
     }
     buffer = g_malloc(task->input_len);
     if (!ce_dma_read(task->input, buffer, task->input_len)) {
         return CE_BAD_ADDR;
+    }
+    if (xts && first) {
+        AES_set_encrypt_key(key + key_len, key_len * 8, &expanded);
+        AES_encrypt(iv, tweak, &expanded);
     }
     if (decrypt && !ctr) {
         AES_set_decrypt_key(key, key_len * 8, &expanded);
@@ -156,6 +172,13 @@ static unsigned ce_aes(const CETask *task, unsigned alg, size_t remaining)
                     break;
                 }
             }
+        } else if (xts) {
+            if (decrypt) {
+                AES_xts_decrypt(block, block, tweak, &expanded);
+            } else {
+                AES_xts_encrypt(block, block, tweak, &expanded);
+            }
+            AES_xts_prep_next_tweak(tweak);
         } else if (alg == CE_AES_CBC) {
             if (decrypt) {
                 uint8_t plaintext[AES_BLOCK_SIZE];
@@ -218,9 +241,10 @@ static unsigned ce_rsa(const CETask *task)
 
 static unsigned ce_execute(unsigned alg, uint32_t address)
 {
+    uint8_t tweak[AES_BLOCK_SIZE];
     size_t remaining = CE_DATA_LIMIT;
 
-    if (alg > CE_AES_CTR && alg != CE_RSA) {
+    if (alg > CE_AES_XTS && alg != CE_RSA) {
         return CE_BAD_ALG;
     }
     for (unsigned count = 0; count < CE_DESC_LIMIT; count++) {
@@ -236,7 +260,7 @@ static unsigned ce_execute(unsigned alg, uint32_t address)
         if (alg == CE_RSA) {
             return ce_rsa(&task);
         }
-        error = ce_aes(&task, alg, remaining);
+        error = ce_aes(&task, alg, remaining, count == 0, tweak);
         if (error || !task.next) {
             return error;
         }
