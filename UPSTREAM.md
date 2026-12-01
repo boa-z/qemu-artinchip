@@ -56,6 +56,17 @@ be delivered after completion of the previous interrupt.
 The shared D33x NOR ROM transport and the QSPI v3.4 bulk receive DMA
 change are separate local experiments. The NOR test starts the original
 SPL and verifies the U-Boot kernel read and Linux JFFS2 through QSPI0.
+The downstream MMC ROM experiment reuses SDMC0 and the QEMU eMMC card.
+It shares the SPI ROM's PBP2, DDR and SPL validation, and its tests check
+the SDMC0 handoff and error paths using a synthetic disk. Stock Demo MMC
+reaches Linux and renders LVGL with explicit DDR replay and ARTVG clipping.
+The SDMC clock update behavior and IDMA chain bounds can be evaluated
+independently of the ROM and DDR replay. The ordinary JFFS2 NOR and
+dedicated SquashFS Falcon builds take the same NOR ROM path and use
+their own firmware's direct Linux restart after saving the arguments.
+The QSPI bulk receive bounds and the DE direct-update acknowledgement
+can each be evaluated independently of the ROM transports. The VE PNG
+boundary tests follow the documented v5.1 output end-address register.
 
 ## Imported community patches
 

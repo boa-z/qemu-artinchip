@@ -17,7 +17,7 @@ from qemu_test import (QemuSystemTest, exec_command_and_wait_for_pattern,
 class ArtInChipD33x(QemuSystemTest):
     timeout = 90
 
-    def build_boot_rom(self, hart_test=False, rt_test=False, nor=False):
+    def riscv64_tools(self):
         gcc = (os.getenv('QEMU_TEST_RISCV64_GCC') or
                shutil.which('riscv64-unknown-elf-gcc') or
                shutil.which('riscv64-linux-gnu-gcc'))
@@ -26,6 +26,11 @@ class ArtInChipD33x(QemuSystemTest):
 
         objcopy = subprocess.check_output([gcc, '-print-prog-name=objcopy'],
                                           text=True).strip()
+        return gcc, objcopy
+
+    def build_boot_rom(self, hart_test=False, rt_test=False, nor=False,
+                       mmc=False):
+        gcc, objcopy = self.riscv64_tools()
         source = Path(self.data_file()).parents[1] / 'roms' / 'artinchip-demo88'
         elf = self.scratch_file('d33x-rom.elf')
         rom = self.scratch_file('d33x-rom.bin')
@@ -230,6 +235,7 @@ park:
         abi = 'ilp32' if rt_test else 'lp64'
         subprocess.run([gcc, '-DARTINCHIP_D33X_ROM',
                         f'-DDEMO88_BOOT_NOR={int(nor)}',
+                        f'-DDEMO88_BOOT_MMC={int(mmc)}',
                         f'-march={arch}_zicsr_zifencei',
                         f'-mabi={abi}', '-Os', '-ffreestanding', '-fno-pie',
                         '-fno-stack-protector', '-nostdlib', '-static',
@@ -322,19 +328,35 @@ park:
             {'type': 'btn', 'data': {'button': 'left', 'down': False}},
         ])
 
-    def check_demo_calibration_scanout(self):
+    def check_demo_calibration_scanout(self, x, y):
         frame = Path(self.scratch_file('demo-calibration.ppm'))
         header = b'P6\n1024 600\n255\n'
-        deadline = time.monotonic() + 5
+        offsets = [len(header) + (row * 1024 + column) * 3
+                   for column, row in ((x - 5, y), (x, y - 5))]
+        deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             self.vm.cmd('screendump', filename=str(frame))
             image = frame.read_bytes()
             if (image.startswith(header) and
                     len(image) == len(header) + 1024 * 600 * 3 and
-                    any(image[len(header):])):
+                    all(image[offset:offset + 3] == b'\xff\xff\xff'
+                        for offset in offsets)):
                 return
             time.sleep(0.1)
-        self.fail('Demo NAND calibration did not produce visible RGB pixels')
+        self.fail(f'Demo calibration cross at ({x}, {y}) is not visible')
+
+    def calibrate_demo_touch(self):
+        for index, (x, y, marker) in enumerate((
+                (50, 50, 'Top left : X'),
+                (974, 50, 'Top right : X'),
+                (974, 550, 'Bot right : X'),
+                (50, 550, 'Bot left : X'),
+                (512, 300, 'Center : X'))):
+            self.check_demo_calibration_scanout(x, y)
+            self.demo_touch_press(x, y, 16 + index * 3)
+            time.sleep(0.08)
+            self.demo_touch_release()
+            wait_for_console_pattern(self, marker)
 
     def boot_vendor_demo_nand(self, *args):
         image = os.getenv('QEMU_TEST_D33X_DEMO_NAND')
@@ -354,17 +376,7 @@ park:
                        'VFS: Mounted root (ubifs filesystem)',
                        'Starting test_lvgl: xres = 1024, yres = 600'):
             wait_for_console_pattern(self, marker)
-        self.check_demo_calibration_scanout()
-        for index, (x, y, marker) in enumerate((
-                (50, 50, 'Top left : X'),
-                (974, 50, 'Top right : X'),
-                (974, 550, 'Bot right : X'),
-                (50, 550, 'Bot left : X'),
-                (512, 300, 'Center : X'))):
-            self.demo_touch_press(x, y, 16 + index * 3)
-            self.demo_touch_release()
-            wait_for_console_pattern(self, marker)
-
+        self.calibrate_demo_touch()
         wait_for_console_pattern(self, '[aic@] #')
 
     def test_vendor_demo_nand(self):
@@ -406,9 +418,16 @@ park:
             self.assertEqual(image.read(16), bytes(16))
 
     def test_vendor_demo_nor(self):
-        image = os.getenv('QEMU_TEST_D33X_DEMO_NOR')
+        self.check_vendor_demo_nor('QEMU_TEST_D33X_DEMO_NOR')
+
+    def test_vendor_demo_falcon_nor(self):
+        self.check_vendor_demo_nor('QEMU_TEST_D33X_DEMO_FALCON_NOR',
+                                   squashfs=True)
+
+    def check_vendor_demo_nor(self, variable, squashfs=False):
+        image = os.getenv(variable)
         if not image:
-            self.skipTest('Set QEMU_TEST_D33X_DEMO_NOR to a Demo NOR backend')
+            self.skipTest(f'Set {variable} to a Demo NOR backend')
         self.set_machine('artinchip-d33x-demo')
         self.require_accelerator('tcg')
         self.vm.set_console(console_index=1)
@@ -425,19 +444,42 @@ park:
             wait_for_console_pattern(self, marker)
         wait_for_console_pattern(self, 'Starting kernel',
                                  failure_message='IDMA timeout')
-        for marker in ('Brought up 1 node, 2 CPUs',
-                       'VFS: Mounted root (jffs2 filesystem)', '[aic@] #'):
-            wait_for_console_pattern(self, marker)
-        exec_command_and_wait_for_pattern(
-            self, 'echo demo-nor > /etc/.qemu-reboot && sync && '
-            'printf "AIC_%s_%s\\n" NOR SYNCED', 'AIC_NOR_SYNCED')
+        if squashfs:
+            self.calibrate_demo_falcon_touch()
+        else:
+            for marker in ('Brought up 1 node, 2 CPUs',
+                           'VFS: Mounted root (jffs2 filesystem)'):
+                wait_for_console_pattern(self, marker)
+        wait_for_console_pattern(self, '[aic@] #')
+        self.check_demo_nor_root(squashfs, after_reset=False)
         self.vm.cmd('system_reset')
         wait_for_console_pattern(self, 'DRAM SIZE: 256 MB')
+        wait_for_console_pattern(self, 'Jumping to Linux via RISC-V OpenSBI',
+                                 failure_message='IDMA timeout')
+        if squashfs:
+            self.calibrate_demo_falcon_touch()
         wait_for_console_pattern(self, '[aic@] #',
                                  failure_message='IDMA timeout')
+        self.check_demo_nor_root(squashfs, after_reset=True)
+
+    def calibrate_demo_falcon_touch(self):
+        wait_for_console_pattern(self,
+                                 'Starting test_lvgl: xres = 1024, yres = 600')
+        self.calibrate_demo_touch()
+
+    def check_demo_nor_root(self, squashfs, after_reset):
+        if squashfs:
+            command = ('grep -qw root=/dev/mtdblock9 /proc/cmdline && '
+                       'grep -q " / squashfs ro," /proc/mounts && '
+                       'test "$(cat /sys/devices/system/cpu/online)" = 0-1')
+        elif after_reset:
+            command = 'test "$(cat /etc/.qemu-reboot)" = demo-nor'
+        else:
+            command = 'echo demo-nor > /etc/.qemu-reboot && sync'
         exec_command_and_wait_for_pattern(
-            self, 'test "$(cat /etc/.qemu-reboot)" = demo-nor && '
-            'printf "AIC_%s_%s\\n" NOR PERSISTED', 'AIC_NOR_PERSISTED')
+            self, f'{command} && printf "AIC_%s_%s\\n" NOR VERIFIED || '
+            'printf "AIC_%s_%s\\n" NOR FAILED', 'AIC_NOR_VERIFIED',
+            failure_message='AIC_NOR_FAILED')
 
     def test_vendor_demo_nand_lvgl(self):
         module = os.getenv('QEMU_TEST_D33X_ARTVG_MODULE')
@@ -463,6 +505,9 @@ park:
             'test -S /tmp/mpp_disp_server.sock && '
             'printf "AIC_%s_%s\\n" LVGL RESTARTED', 'AIC_LVGL_RESTARTED')
 
+        self.check_demo_lvgl_swipe()
+
+    def check_demo_lvgl_meter(self):
         frame = Path(self.scratch_file('demo-lvgl.ppm'))
         header = b'P6\n1024 600\n255\n'
         deadline = time.monotonic() + 20
@@ -475,11 +520,13 @@ park:
                 colors = {pixels[index:index + 3]
                           for index in range(0, len(pixels), 3 * 16)}
                 if len(colors) >= 128 and self.demo_selected_tab(pixels, 0):
-                    break
+                    return frame, header
             time.sleep(0.25)
         else:
             self.fail('LVGL did not show its Meter page through MPP IPC')
 
+    def check_demo_lvgl_swipe(self):
+        frame, header = self.check_demo_lvgl_meter()
         self.demo_touch_press(880, 315, 34)
         for x in range(840, 79, -40):
             time.sleep(0.06)
@@ -538,6 +585,155 @@ park:
         self.launch_with_nand(image, self.build_boot_rom())
         wait_for_console_pattern(self, 'D33x boot ROM: invalid NAND page table')
 
+    def make_mmc_image(self, corrupt_checksum=False):
+        gcc, objcopy = self.riscv64_tools()
+        elf = self.scratch_file('mmc-payloads.elf')
+        subprocess.run([gcc, '-x', 'assembler', '-march=rv64i', '-mabi=lp64',
+                        '-nostdlib', '-static', '-Wl,--build-id=none,-e,0',
+                        '-o', elf, '-'], check=True, text=True, input=r'''
+.macro check_boot_args failed
+    li t0, 0x11
+    bne a0, t0, \failed
+    lw t1, 0(a1)
+    li t0, 0x54414450
+    bne t0, t1, \failed
+.endm
+.section .mmc.pbp, "ax"
+    check_boot_args 1f
+    li t0, 0x0900f10c
+    li t1, 256
+    sw t1, 0(t0)
+1:  ret
+.section .mmc.spl, "ax"
+    check_boot_args 2f
+    li t0, 0x18710000
+    lla t2, 3f
+1:  lbu t1, 0(t2)
+    beqz t1, 2f
+    sw t1, 0(t0)
+    addi t2, t2, 1
+    j 1b
+2:  j 2b
+3:  .asciz "MMC SPL ABI OK\r\n"
+    .balign 4
+''')
+
+        def section(name):
+            path = self.scratch_file(f'mmc-{name}.bin')
+            subprocess.run([objcopy, '-j', f'.mmc.{name}', '-O', 'binary',
+                            elf, path], check=True)
+            return Path(path).read_bytes()
+
+        def apply_checksum(data):
+            words = struct.iter_unpack('<I', data)
+            checksum = (0xffffffff - sum(word for word, in words)) & 0xffffffff
+            struct.pack_into('<I', data, 4, checksum)
+
+        def resource(magic, data):
+            blob = bytearray(struct.pack('<4sIII', magic, 0, 0x10001,
+                                         32 + len(data)) + bytes(16) + data)
+            apply_checksum(blob)
+            return blob
+
+        spl_code = section('spl')
+        pbp = resource(b'PBP2', section('pbp'))
+        private = resource(b'PDAT', bytes(4))
+        spl = bytearray(0x620)
+        pbp_offset = 0x1f0
+        private_offset = 0x3f0
+        struct.pack_into('<4s7I', spl, 0, b'AIC ', 0, 0x10001, len(spl), 0,
+                         len(spl_code), 0x40060000, 0x40060100)
+        struct.pack_into('<4I', spl, 0x40, private_offset, len(private),
+                         pbp_offset, len(pbp))
+        spl[0x100:0x100 + len(spl_code)] = spl_code
+        spl[pbp_offset:pbp_offset + len(pbp)] = pbp
+        spl[private_offset:private_offset + len(private)] = private
+        spl[-1] = 0xc3
+        apply_checksum(spl)
+        if corrupt_checksum:
+            spl[-1] ^= 1
+
+        image = self.scratch_file('demo-emmc.raw')
+        with open(image, 'wb') as card:
+            card.truncate(8 << 30)
+            card.seek(0x4400)
+            card.write(spl)
+        return image
+
+    def launch_mmc_rom(self, image=None):
+        self.set_machine('artinchip-d33x-demo')
+        self.require_accelerator('tcg')
+        self.vm.set_console()
+        self.vm.add_args('-bios', self.build_boot_rom(mmc=True))
+        if image:
+            self.vm.add_args('-drive',
+                             f'if=none,id=card,format=raw,file={image}',
+                             '-device', 'emmc,bus=sdmc0,drive=card')
+        self.vm.launch()
+
+    def test_mmc_boot_rom(self):
+        self.launch_mmc_rom(self.make_mmc_image())
+        for attempt in range(2):
+            if attempt:
+                self.vm.cmd('system_reset')
+            for marker in ('D33x boot ROM: MMC PBP2',
+                           'D33x boot ROM: MMC SPL', 'MMC SPL ABI OK'):
+                wait_for_console_pattern(self, marker,
+                                         failure_message='invalid')
+
+    def test_mmc_boot_rom_corrupt_spl(self):
+        self.launch_mmc_rom(self.make_mmc_image(corrupt_checksum=True))
+        wait_for_console_pattern(self, 'D33x boot ROM: MMC PBP2')
+        wait_for_console_pattern(self, 'D33x boot ROM: invalid MMC SPL',
+                                 failure_message='D33x boot ROM: MMC SPL')
+
+    def test_mmc_boot_rom_without_card(self):
+        self.launch_mmc_rom()
+        wait_for_console_pattern(self,
+                                 'D33x boot ROM: unreadable MMC SPL header')
+
+    def test_vendor_demo_mmc(self):
+        image = os.getenv('QEMU_TEST_D33X_DEMO_MMC')
+        if not image:
+            self.skipTest('Set QEMU_TEST_D33X_DEMO_MMC to a Demo eMMC backend')
+        self.set_machine('artinchip-d33x-demo')
+        self.require_accelerator('tcg')
+        self.vm.set_console(console_index=1)
+        self.vm.add_args('-bios', self.build_boot_rom(mmc=True), '-global',
+                         'artinchip-d33x-ddr.'
+                         'experimental-demo132-training=on', '-global',
+                         'artinchip-artvg.experimental-affine-clip=on',
+                         '-drive',
+                         f'if=none,id=card,format=raw,snapshot=on,file={image}',
+                         '-device', 'emmc,bus=sdmc0,drive=card')
+        self.vm.launch()
+        for marker in ('DRAM SIZE: 256 MB', 'DDR3 initialized', 'U-Boot SPL',
+                       'Jumping to U-Boot via RISC-V OpenSBI',
+                       'Brought up 1 node, 2 CPUs',
+                       'fb0: artinchipdrmfb frame buffer device',
+                       'VFS: Mounted root (ext4 filesystem)'):
+            wait_for_console_pattern(
+                self, marker, failure_message='Load kernel from mmc failed')
+        wait_for_console_pattern(self, '[aic@] #')
+        exec_command_and_wait_for_pattern(
+            self, 'test -c /dev/artvg && '
+            'grep -qw root=/dev/mmcblk0p10 /proc/cmdline && '
+            'grep -q " / ext4 rw," /proc/mounts && '
+            'printf "AIC_%s_%s\\n" MMC BOOTED || '
+            'printf "AIC_%s_%s\\n" MMC FAILED', 'AIC_MMC_BOOTED',
+            failure_message='AIC_MMC_FAILED')
+        exec_command_and_wait_for_pattern(
+            self, 'echo demo-mmc > /etc/.qemu-reboot && sync && '
+            'printf "AIC_%s_%s\\n" MMC SYNCED', 'AIC_MMC_SYNCED')
+        self.vm.cmd('system_reset')
+        wait_for_console_pattern(self, 'DRAM SIZE: 256 MB')
+        wait_for_console_pattern(self, 'Jumping to Linux via RISC-V OpenSBI')
+        wait_for_console_pattern(self, '[aic@] #')
+        exec_command_and_wait_for_pattern(
+            self, 'test "$(cat /etc/.qemu-reboot)" = demo-mmc && '
+            'printf "AIC_%s_%s\\n" MMC PERSISTED', 'AIC_MMC_PERSISTED')
+        self.check_demo_lvgl_meter()
+
     def test_vendor_nand_demo132_training_replay(self):
         image = os.getenv('QEMU_TEST_D33X_NAND')
         if not image:
@@ -562,7 +758,7 @@ park:
         results = set(re.findall(summary, output))
         self.assertEqual(results, {(b'8', b'0')})
 
-    def test_pbp2_without_ddr_size(self):
+    def check_pbp2_ddr_size(self, reported_mb, spl_load, expected, failure):
         def checksum_word(data):
             words = struct.iter_unpack('<I', data)
             return (0xffffffff - sum(word for word, in words)) & 0xffffffff
@@ -570,12 +766,15 @@ park:
         version = 0x10001
         page_bytes = 2048
         spare = b'\xff' * 64
-        spl_load = 0x40060000
         spl = bytearray(0x200)
-        pbp = bytearray(36)
+        pbp_code = struct.pack('<I', 0x00008067)
+        if reported_mb:
+            pbp_code = struct.pack('<4I', 0x0900f2b7,
+                                   (reported_mb << 20) | 0x313,
+                                   0x1062a623, 0x00008067)
+        pbp = bytearray(32) + pbp_code
         private = bytearray(36)
         struct.pack_into('<4sIII', pbp, 0, b'PBP2', 0, version, len(pbp))
-        struct.pack_into('<I', pbp, 32, 0x00008067)
         struct.pack_into('<I', pbp, 4, checksum_word(pbp))
         struct.pack_into('<4sIII', private, 0, b'PDAT', 0, version,
                          len(private))
@@ -583,16 +782,19 @@ park:
         struct.pack_into('<4s7I', spl, 0, b'AIC ', 0, version, len(spl),
                          0, 4, spl_load, spl_load + 0x100)
         struct.pack_into('<I', spl, 0x100, 0x0000006f)
-        struct.pack_into('<4I', spl, 0x40, 0x144, len(private), 0x120, len(pbp))
-        spl[0x120:0x144] = pbp
-        spl[0x144:0x168] = private
+        pbp_offset = 0x120
+        private_offset = pbp_offset + len(pbp)
+        struct.pack_into('<4I', spl, 0x40, private_offset, len(private),
+                         pbp_offset, len(pbp))
+        spl[pbp_offset:private_offset] = pbp
+        spl[private_offset:private_offset + len(private)] = private
         struct.pack_into('<I', spl, 4, checksum_word(spl))
 
         table = bytearray(page_bytes)
         struct.pack_into('<4sIH', table, 0, b'AICP', 2, page_bytes)
         struct.pack_into('<5I', table, 40, 1, 0, 0, 0, checksum_word(spl))
         struct.pack_into('<I', table, page_bytes - 4, checksum_word(table))
-        image = self.scratch_file('pbp2-no-ddr-size.raw')
+        image = self.scratch_file('pbp2-ddr-size.raw')
         with open(image, 'wb') as flash:
             flash.write(table + spare)
             flash.write(spl.ljust(page_bytes, b'\xff') + spare)
@@ -601,8 +803,25 @@ park:
                               'loader,addr=0x0900f10c,data=128,data-len=4')
         wait_for_console_pattern(self, 'D33x boot ROM: SPI NAND PBP2',
                                  failure_message='invalid PBP2 or private data')
-        wait_for_console_pattern(self, 'PBP2 did not report a usable DDR size',
-                                 failure_message='SPI NAND SPL')
+        wait_for_console_pattern(self, expected, failure_message=failure)
+
+    def test_pbp2_without_ddr_size(self):
+        self.check_pbp2_ddr_size(0, 0x40060000,
+                                 'PBP2 did not report a usable DDR size',
+                                 'SPI NAND SPL')
+
+    def test_pbp2_ddr_size_exceeds_board(self):
+        self.check_pbp2_ddr_size(129, 0x40060000,
+                                 'PBP2 did not report a usable DDR size',
+                                 'SPI NAND SPL')
+
+    def test_pbp2_ddr_size_truncates_spl(self):
+        self.check_pbp2_ddr_size(64, 0x43ffff00, 'invalid NAND SPL',
+                                 'SPI NAND SPL')
+
+    def test_pbp2_ddr_size_exact_spl_fit(self):
+        self.check_pbp2_ddr_size(64, 0x43fffe00, 'SPI NAND SPL',
+                                 'invalid NAND SPL')
 
     def test_vendor_spl_linux_shell(self):
         image = os.getenv('QEMU_TEST_D33X_NAND')

@@ -36,8 +36,15 @@ was used. Real-board comparison for these paths remains unverified.
    * - Flash and SD
      - QSPI0–3 and SDMC0–2. SDK QSPI0 NAND and SDMC1 FS I/O.
      - QSPI0–3, RT SPI and SDMC0–2. QTest flash FIFO DMA on both
-       domains and QSPI0 NOR IDMA. Stock Demo NAND Linux reads and
-       writes SDMC1. RT SPI CPU interrupt routing is unverified.
+       domains and QSPI0 NOR IDMA, including short and out-of-RAM
+       transfers. Stock Demo NAND Linux reads and writes SDMC1. Stock
+       Demo NOR cold boot and Falcon restart preserve the JFFS2 data.
+       The dedicated Falcon NOR image mounts SquashFS and restarts
+       directly from SPL with its saved arguments.
+       Stock Demo MMC boots through SDMC0 to ext4, preserves a file after
+       QMP reset, and takes the direct Falcon SPL-to-Linux path.
+       QTest covers SDMC clock updates and long IDMA descriptor chains.
+       RT SPI CPU interrupt routing is unverified.
      - SDK QSPI0 NAND/NOR. QTest QSPI0–3 FIFO DMA and SDMC0/1.
        SDMC2 wiring is unverified.
      - SDK QSPI0 NOR and SDMC1 file I/O. QTest QSPI0–5 FIFO DMA,
@@ -47,7 +54,8 @@ was used. Real-board comparison for these paths remains unverified.
        PBP DDR initialization remains incomplete.
      - DDRC DFI handshake. Diagnostic DDR PHY training replay for stock
        128 MiB Demo132 and 256 MiB Demo NAND. Demo maps up to 2048 MiB
-       external DDR, with QTest covering mapping and ROM boundaries.
+       external DDR, with QTest covering the mapping and functional
+       tests covering the ROM load bounds.
      - SDK NAND and NOR PBP boot to MSH. Shared XSPI APS3208K model.
        QTest ID, mode-register transfers, mapped PSRAM, errors and reset.
      - SDK PBP2, XSPI and PSRAM on D126FxR NOR boot. QTest LUT
@@ -85,7 +93,10 @@ was used. Real-board comparison for these paths remains unverified.
        and MIPI DSI/CSI missing.
      - SDK ARTVG, DE Port 0, DSI0/D-PHY0 and EK79007AD. Demo LCD0
        24-bit RGB QTest scanout and visible SDK touch calibration.
-       Stock Demo LVGL output remains black after calibration.
+       Demo LVGL renders and responds to touch with an SDK ARTVG module
+       and experimental clipping. The stock NAND build omits the driver.
+       Stock Demo MMC draws LVGL pixels with its built-in ARTVG driver
+       and experimental clipping. Its kernel omits the GT9XX driver.
        Port 1, DSI1/D-PHY1, LCD1, DBI, LVDS TX/RX, CSI, DSI RX, DVP,
        DIT and TVE missing.
      - QTest DE/LVDS, GE and DVP v1.1 pixel DMA. LCD RGB/DBI and MIPI
@@ -93,8 +104,9 @@ was used. Real-board comparison for these paths remains unverified.
      - DE/GE and MIPI DSI. LCD RGB/DBI and DVP missing.
    * - Video engine
      - Partial VE JPEG and AVC. General H.264 coverage is incomplete.
-     - VE v5.1 SDK JPEG and selected AVC streams through MPP, with a
-       QTest for I_PCM multislice and an SDK DMA-BUF-to-DRM test.
+     - VE v5.1 SDK PNG, JPEG and selected AVC streams through MPP, with
+       QTests for the strided PNG output limit and I_PCM multislice and
+       an SDK DMA-BUF-to-DRM test.
      - QTest VE JPEG. General AVC coverage is incomplete.
      - VE v3.0 model. General AVC coverage is incomplete.
    * - Communication

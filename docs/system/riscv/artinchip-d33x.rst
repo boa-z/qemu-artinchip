@@ -47,8 +47,8 @@ and share the panel wiring. Relative to Demo132, the Demo file changes
 ``memsize``, ``para1`` and ``tpr13`` and selects R_UART0 for PBP2 output.
 The NOR configurations select a NOR chip on QSPI0. The MMC configuration
 uses 8-bit eMMC on SDMC0 and places its first SPL at byte offset ``0x4400``.
-The Demo machine also supports the local NOR reset boot experiment below.
-MMC reset boot remains open. Falcon Mode is selected by the firmware.
+The shared ROM supports local NOR and MMC reset boot experiments. Falcon
+Mode is selected by the firmware after the ROM has loaded SPL.
 
 The Demo machine accepts ``-m`` from 64 MiB through 2048 MiB in whole MiB.
 This controls the mapped external DDR capacity beginning at ``0x40000000``.
@@ -56,7 +56,7 @@ The upper limit follows the `D33x DRAM controller specification
 <https://aicdoc.artinchip.com/topics/ic/dramc/dramc-module-d33x.html>`__.
 For a ROM with space at the end of the 48 KiB Boot ROM region, QEMU writes
 a little-endian board signature and capacity to the last eight bytes.
-The common NAND ROM bounds the SPL header by this capacity, and then
+The common ROM bounds the SPL header by this capacity, and then
 bounds loading by the usable capacity that PBP2 publishes in WRI. A ROM
 without a board descriptor uses the legacy 128 MiB limit. The Demo132
 machine continues to require 128 MiB. QTest checks the ROM parameters
@@ -66,6 +66,9 @@ Only the 128 MiB and 256 MiB SDK images have been boot-tested. With
 ``-m 512M`` and the unmodified 256 MiB NAND image, PBP2 and U-Boot still
 report 256 MiB, and Linux mounts UBIFS with 256 MiB in its memory map.
 DDR PHY training for other parts and capacities remains unverified.
+Functional tests use synthetic PBP2 images to check that the ROM rejects
+a reported capacity larger than the board mapping and a load that crosses
+the end of the reported RAM.
 
 From the Luban SDK root, run ``make d33x_demo_nand_defconfig`` and
 ``make``. From the QEMU source root, import the SDK output and build the
@@ -132,8 +135,9 @@ before the corresponding ``input-send-event`` press::
 The contact size defaults to one. The functional test uses five different
 values. The stock LVGL frame is black after calibration. The SDK enables
 ``LV_USE_DRAW_ARTVG`` in its LVGL 9.5 configuration, while the Demo NAND
-kernel configuration has ``CONFIG_ARTINCHIP_ARTVG`` disabled. The Demo MMC
-kernel defconfig enables this driver. Restarting
+kernel configuration has ``CONFIG_ARTINCHIP_ARTVG`` disabled. The Demo NOR
+and Falcon NOR configurations also omit the driver. The Demo MMC defconfig
+selects both the driver and the Buildroot ARTVG userspace package. Restarting
 the original application with its output visible reports failure to open
 ``/dev/artvg``. A separate diagnostic loaded the matching SDK driver into
 the running guest through its serial console and temporary filesystem.
@@ -144,7 +148,9 @@ The default model rejects that operation. The local option
 ``-global artinchip-artvg.experimental-affine-clip=on`` instead skips the
 out-of-crop pixels and leaves those destination pixels intact. QTest covers
 fully and partially clipped transfers. The precise silicon edge behavior
-remains unverified.
+remains unverified. LVGL aliases the background and output buffers. A
+hardware test with distinct background and output buffers can distinguish
+preserved output pixels from a transparent sample blended with the background.
 
 Before DE line events were modeled, ARTVG rendered into guest RAM while
 the MPP display server was blocked in
@@ -152,7 +158,10 @@ the MPP display server was blocked in
 bit 1 of DE timing status. The model now schedules a line compare from
 the programmed frame timings, sets that status bit, and routes the
 unmasked interrupt to the PLIC. QTest checks its timing, write-one-to-clear
-status, reset, and migration with a pending compare. With the diagnostic
+status, reset, and migration with a pending compare. For a zero-length
+command queue, a successful direct update consumes ``CONFIG_UPDATE`` at
+vblank. QTest checks that a second command requires a fresh update request.
+With the diagnostic
 module and clipping option, the original application and MPP display
 server produce the LVGL Meter page over the RGB0 scanout at 1024×600.
 The functional test swipes left through GT911 and checks the new page's
@@ -185,10 +194,13 @@ In U-Boot, a read-only debugger capture at VE
 completion showed output address ``0x4f7d9450``, output limit ``0x258000``,
 and stride ``0x1000``. The limit matches the 1024×600 framebuffer size in
 bytes. The SDK's framebuffer path writes a byte count there, while its
-temporary-buffer path writes an end address on this VE revision. The model
-validates the register as an end address and the PNG job failed with zero
-bytes written. Confirm the hardware register interpretation before extending
-the model to accept the framebuffer path's byte count.
+temporary-buffer path writes an end address on this VE revision. The
+`D33x VE PNG register reference
+<https://aicdoc.artinchip.com/topics/ic/ve/ve-png-register-d33x.html>`__
+defines offset ``0x0134`` as ``OUTPUT_BUF_END_ADDR``. QTest checks the
+exact end of a strided output buffer and verifies that a short end address
+or a byte count raises an error without writing output. The U-Boot
+framebuffer decode requires a correction in the SDK.
 
 Demo NOR image layout
 ~~~~~~~~~~~~~~~~~~~~~
@@ -227,9 +239,80 @@ The stock U-Boot reads about 6 MiB in one QSPI IDMA transaction and
 expects completion within one second. With byte-sized DMA writes,
 the receive length counted down but the driver could reach its timeout
 before completion. QSPI v3.4 batches receive-only transfers into RAM for
-this workload. The functional case selected by
+this workload. It keeps the bulk write within a single writable RAM region.
+QTest verifies the data prefix and descriptor state after a RAM boundary
+or a receive length shorter than the SPI transaction. The functional case selected by
 ``QEMU_TEST_D33X_DEMO_NOR`` checks SMP, the JFFS2 root, the Linux shell,
 and readback of a file synced to JFFS2 before a QMP reset.
+
+The normal Demo NOR SPL enables Falcon Mode. On the first boot it runs
+U-Boot, which saves the Falcon arguments and boot environment. The reset
+test requires SPL to print ``Jumping to Linux via RISC-V OpenSBI`` and
+verifies the JFFS2 file after the direct boot. The SDK uses the same U-Boot
+defconfig for the dedicated Falcon NOR build and recalculates the kernel
+and argument offsets from the image layout.
+
+The stock ``d33x_demo_falcon_nor_defconfig`` image uses the same NOR launch
+command with its own raw backend. Its environment, Falcon arguments and
+kernel slots start at the same offsets as the ordinary NOR build, and its
+SquashFS root starts at ``0x750000``. Set
+``QEMU_TEST_D33X_DEMO_FALCON_NOR`` to the resulting raw image to exercise
+the shared ROM with the original SPL and U-Boot, then direct SPL boot.
+The test checks two online harts and read-only SquashFS on both boots.
+It follows each visible calibration target because the stock init script
+runs calibration on every boot and the read-only root cannot store
+``/etc/pointercal``. The stock Falcon kernel omits the ARTVG driver.
+
+Demo MMC reset transport
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Build the shared D33x ROM with ``-DDEMO88_BOOT_MMC=1`` and attach a
+sector-addressed eMMC image to ``sdmc0``. The experimental ROM reads the
+primary SPL at LBA 34 using programmed I/O in legacy one-bit mode. It
+uses the same PBP2, private data, and DDR checks as SPI boot. The SDK SPL
+receives boot source ``0x11`` and a pointer to its relocated private data.
+The card image must include the SDK GPT and the original target payloads::
+
+  qemu-system-riscv64 -M artinchip-d33x-demo -display none -monitor none \
+      -serial "file:$work/mmc-rom.log" -serial stdio \
+      -bios "$work/d33x-mmc.bin" \
+      -global artinchip-d33x-ddr.experimental-demo132-training=on \
+      -global artinchip-artvg.experimental-affine-clip=on \
+      -drive "if=none,id=card,format=raw,snapshot=on,file=$work/d33x_demo_mmc.raw" \
+      -device emmc,bus=sdmc0,drive=card
+
+Functional tests cover reads across sectors, PBP2 to SPL handoff and QMP
+reset using a synthetic image, as well as absent media and a corrupt SPL.
+The stock test takes a raw disk through ``QEMU_TEST_D33X_DEMO_MMC``. Its
+fixture uses the original target payloads from the SDK
+``d33x_demo_mmc_defconfig`` update container. The SDK environment provides
+the GPT partition sizes and the import verifies the target CRCs before
+placing the payloads. An 8 GiB sparse eMMC image was used for this run.
+
+The D33x SDMC clock update command applies the programmed clock enable
+to the card clock domain. The stock SPL applies an enabled card clock,
+then clears the register enable without applying the new configuration.
+QTest covers command traffic on both sides of the clock update and reset.
+The U-Boot kernel read uses 1515 linked IDMA descriptors for 6201856 bytes.
+The SDMC model bounds its synchronous transfers to 8192 descriptors
+and 32 MiB, which also covers the SDK's 65535-block eMMC request limit
+with 512-byte blocks and eight blocks per descriptor. A QTest checks a
+1025-descriptor read, byte count, final ownership writeback and tail data.
+
+The original MMC firmware boots via SPL and U-Boot to dual-hart Linux and
+remounts ext4 read-write. The functional test writes and syncs a file,
+resets through QMP, checks the direct SPL-to-Linux Falcon jump, and reads
+the file back. It also captures the 1024×600 LVGL Meter page through MPP,
+DRM and RGB0 using the built-in SDK ARTVG driver and the explicit clipping
+option. The stock MMC Linux configuration disables ``CONFIG_TOUCHSCREEN_GT9XX``,
+so this test covers scanout while the Demo NAND tests cover touch.
+Linux occasionally logs SDMC interrupt latency warnings during this run.
+U-Boot's boot logo still hits the PNG output argument issue described above.
+Runtime boot selection and secondary SPL fallback remain open.
+
+See the `D33x SDMC register reference
+<https://aicdoc.artinchip.com/topics/ic/sdmc/sdmc-register-d33x.html>`_
+for the clock-domain update command.
 
 Demo132 NAND (``artinchip-d33x-demo132-nand``)
 --------------------------------------------
