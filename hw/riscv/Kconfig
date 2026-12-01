@@ -23,6 +23,7 @@ config ARTINCHIP_D213
     select ARTINCHIP_TSEN
     select ARTINCHIP_PSADC
     select ARTINCHIP_CAN
+    select ARTINCHIP_CAP
     select ARTINCHIP_CE
     select ARTINCHIP_CMU
     select ARTINCHIP_CODEC

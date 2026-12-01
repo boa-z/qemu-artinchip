@@ -34,6 +34,7 @@
 #include "hw/rtc/artinchip_rtc.h"
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
+#include "hw/timer/artinchip_cap.h"
 #include "hw/timer/artinchip_epwm.h"
 #include "hw/timer/artinchip_gtc.h"
 #include "hw/usb/artinchip_usb.h"
@@ -70,6 +71,8 @@
 #define D21X_EPWM_BASE      0x18200000
 #define D21X_EPWM_GLB_BASE  0x1820f000
 #define D21X_EPWM_IRQ       25
+#define D21X_CAP_BASE       0x18201000
+#define D21X_CAP_IRQ        26
 #define D21X_PSADC_BASE     0x18210000
 #define D21X_PSADC_IRQ      28
 #define D21X_PSADC_Q1_DMA   4
@@ -121,6 +124,11 @@ static void artinchip_d21x_init(Object *obj)
 
 static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
 {
+    static const ArtInChipGPIOInputMux cap_pins[][3] = {
+        { { 3, 14, 5 }, { 4, 6, 8 }, { 4, 13, 7 } },
+        { { 3, 15, 5 }, { 4, 7, 8 }, { 4, 14, 7 } },
+        { { 3, 16, 5 }, { 4, 8, 8 }, { 4, 15, 7 } },
+    };
     static const unsigned qspi_irqs[ARTINCHIP_D21X_QSPI_COUNT] = {
         44, 45, 42, 43,
     };
@@ -143,6 +151,8 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     DeviceState *gpio;
     DeviceState *gtc;
     DeviceState *epwm;
+    DeviceState *cap;
+    DeviceState *pwmcs_reset;
     DeviceState *wdt;
     DeviceState *wri;
     DeviceState *sid;
@@ -215,8 +225,6 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
                           qdev_get_clock_out(cmu, "pwmcs-bus-clock"));
     qdev_connect_clock_in(epwm, "clock",
                           qdev_get_clock_out(cmu, "pwmcs-module-clock"));
-    qdev_connect_gpio_out_named(cmu, "pwmcs-reset", 0,
-                                qdev_get_gpio_in_named(epwm, "reset", 0));
     if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(epwm), errp)) {
         return;
     }
@@ -224,6 +232,43 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 1, D21X_EPWM_GLB_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(epwm), 0,
                        qdev_get_gpio_in(plic, D21X_EPWM_IRQ));
+
+    cap = qdev_new(TYPE_ARTINCHIP_CAP);
+    object_property_add_child(OBJECT(soc), "cap", OBJECT(cap));
+    qdev_prop_set_bit(cap, "v1-0", true);
+    qdev_connect_clock_in(cap, "bus-clock",
+                          qdev_get_clock_out(cmu, "pwmcs-bus-clock"));
+    qdev_connect_clock_in(cap, "clock",
+                          qdev_get_clock_out(cmu, "pwmcs-module-clock"));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(cap), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(cap), 0, D21X_CAP_BASE);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(cap), 1, D21X_EPWM_GLB_BASE, 1);
+    sysbus_connect_irq(SYS_BUS_DEVICE(cap), 0,
+                       qdev_get_gpio_in(plic, D21X_CAP_IRQ));
+    for (unsigned index = 0; index < ARRAY_SIZE(cap_pins); index++) {
+        qdev_connect_gpio_out_named(epwm, "cap-clock-enable", index,
+                      qdev_get_gpio_in_named(cap, "clock-enable", index));
+    }
+    for (unsigned index = 0; index < ARTINCHIP_CAP_EPWM_INPUTS; index++) {
+        qdev_connect_gpio_out_named(epwm, "pwm", index,
+                                   qdev_get_gpio_in_named(cap, "epwm-in",
+                                                          index));
+    }
+
+    pwmcs_reset = qdev_new(TYPE_SPLIT_IRQ);
+    object_property_add_child(OBJECT(soc), "pwmcs-reset", OBJECT(pwmcs_reset));
+    qdev_prop_set_uint16(pwmcs_reset, "num-lines", 2);
+    if (!qdev_realize_and_unref(pwmcs_reset, NULL, errp)) {
+        return;
+    }
+    qdev_connect_gpio_out_named(cmu, "pwmcs-reset", 0,
+                               qdev_get_gpio_in(pwmcs_reset, 0));
+    qdev_connect_gpio_out(pwmcs_reset, 0,
+                         qdev_get_gpio_in_named(epwm, "reset", 0));
+    qdev_connect_gpio_out(pwmcs_reset, 1,
+                         qdev_get_gpio_in_named(cap, "reset", 0));
 
     display = qdev_new(TYPE_ARTINCHIP_DE);
     object_property_add_child(OBJECT(soc), "de", OBJECT(display));
@@ -488,6 +533,11 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(gpio), 0, D21X_GPIO_BASE);
     soc->gpio = gpio;
+    for (unsigned index = 0; index < ARRAY_SIZE(cap_pins); index++) {
+        artinchip_gpio_connect_mux_input(gpio,
+            qdev_get_gpio_in_named(cap, "capture-in", index),
+            cap_pins[index], ARRAY_SIZE(cap_pins[index]));
+    }
     for (unsigned int index = 0; index < ARTINCHIP_GPIO_IRQ_COUNT; index++) {
         sysbus_connect_irq(SYS_BUS_DEVICE(gpio), index,
                            qdev_get_gpio_in(plic, D21X_GPIO_IRQ + index));

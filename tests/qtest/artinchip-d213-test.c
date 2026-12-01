@@ -7,6 +7,7 @@
 #include "qemu/bitops.h"
 #include "qemu/bswap.h"
 #include "qemu/sockets.h"
+#include "qobject/qdict.h"
 
 #define SRAM_BASE      0x00100000
 #define SRAM_END       (SRAM_BASE + 96 * 1024)
@@ -106,6 +107,8 @@
 #define EPWM_BASE      0x18200000
 #define EPWM_GLOBAL    0x1820f000
 #define EPWM_IRQ       25
+#define CAP_BASE       0x18201000
+#define CAP_IRQ        26
 #define CMU_PSADC      0x18020818
 #define PSADC_BASE     0x18210000
 #define PSADC_MCR      (PSADC_BASE + 0x000)
@@ -1663,6 +1666,127 @@ static void test_epwm(void)
     g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL + 0x14), ==, 0);
     g_assert_cmphex(qtest_readl(qts, EPWM_BASE + 0x0c), ==, 0x83);
     qtest_quit(qts);
+}
+
+static void test_pwm_capture(void)
+{
+    const char *gpio = "/machine/soc/gpio";
+    const uint32_t pd14_mux = GPIO_BASE + 0x300 + GPIO_PIN0 + 14 * 4;
+    const unsigned pd14 = 3 * 32 + 14;
+    const uint32_t claim = PLIC_BASE + 0x200004;
+    const uint32_t gates = BIT(8) | BIT(12) | BIT(13) | 5;
+    const uint32_t pll = BIT(31) | BIT(20) | BIT(18) | BIT(16) | (24 << 8);
+    QTestState *qts = qtest_init("-M artinchip-d213-evb");
+
+    g_assert_cmphex(qtest_readl(qts, CAP_BASE + 0xfc), ==, 0);
+    qtest_writel(qts, CMU_PLL_INT1, pll);
+    qtest_writel(qts, CMU_PWMCS, gates);
+    g_assert_cmphex(qtest_readl(qts, CAP_BASE + 0xfc), ==, 0x100);
+    qtest_writel(qts, PLIC_BASE + CAP_IRQ * 4, 1);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE, BIT(CAP_IRQ));
+    qtest_writel(qts, pd14_mux, 5);
+    qtest_writel(qts, CAP_BASE + 0x18, BIT(8));
+    qtest_writel(qts, CAP_BASE + 0x20, BIT(1));
+    qtest_writel(qts, CAP_BASE + 0x1c, BIT(4));
+    qtest_clock_step(qts, 100);
+    qtest_set_irq_in(qts, gpio, "pin-in", pd14, 1);
+    g_assert_cmpuint(qtest_readl(qts, CAP_BASE), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+    qtest_set_irq_in(qts, gpio, "pin-in", pd14, 0);
+
+    qtest_writel(qts, EPWM_GLOBAL, BIT(16));
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL), ==, BIT(16));
+    qtest_clock_step(qts, 100);
+    qtest_set_irq_in(qts, gpio, "pin-in", pd14, 1);
+    g_assert_cmpuint(qtest_readl(qts, CAP_BASE + 0x08), ==, 10);
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL + 0x0c), ==, BIT(0));
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, CAP_IRQ);
+    qtest_writel(qts, CAP_BASE + 0x28, BIT(1));
+    qtest_writel(qts, claim, CAP_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+
+    qtest_writel(qts, CMU_PWMCS, gates & ~BIT(8));
+    qtest_clock_step(qts, 100);
+    g_assert_cmpuint(qtest_readl(qts, CAP_BASE), ==, 10);
+    qtest_writel(qts, CMU_PWMCS, gates & ~BIT(13));
+    qtest_writel(qts, CMU_PWMCS, gates);
+    g_assert_cmpuint(qtest_readl(qts, CAP_BASE + 0x08), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL), ==, 0);
+
+    qtest_writel(qts, CAP_BASE + 0x18, BIT(8) | BIT(2));
+    qtest_writel(qts, CAP_BASE + 0x34, 1);
+    qtest_writel(qts, CAP_BASE + 0x1c, BIT(4));
+    qtest_writel(qts, EPWM_BASE, 9);
+    qtest_writel(qts, EPWM_BASE + 0x14, 3);
+    qtest_writel(qts, EPWM_BASE + 0x20, 2 | (1 << 4));
+    qtest_writel(qts, EPWM_BASE + 0x0c, 0);
+    qtest_writel(qts, EPWM_GLOBAL, BIT(16) | BIT(0));
+    qtest_writel(qts, EPWM_GLOBAL + 0x14, 1);
+    qtest_clock_step(qts, 30);
+    g_assert_cmpuint(qtest_readl(qts, CAP_BASE + 0x0c), ==, 3);
+    qtest_clock_step(qts, 70);
+    g_assert_cmpuint(qtest_readl(qts, CAP_BASE + 0x10), ==, 10);
+    qtest_quit(qts);
+}
+
+static void test_pwm_capture_migration(void)
+{
+    const char *gpio = "/machine/soc/gpio";
+    const uint32_t pd14_mux = GPIO_BASE + 0x300 + GPIO_PIN0 + 14 * 4;
+    const unsigned pd14 = 3 * 32 + 14;
+    const uint32_t gates = BIT(8) | BIT(12) | BIT(13);
+    g_autofree char *directory = g_dir_make_tmp("d213-cap-XXXXXX", NULL);
+    g_autofree char *socket_path = NULL;
+    g_autofree char *uri = NULL;
+    QTestState *source, *target;
+    int64_t source_time;
+    bool complete = false;
+
+    g_assert_nonnull(directory);
+    socket_path = g_build_filename(directory, "migration", NULL);
+    uri = g_strdup_printf("unix:%s", socket_path);
+    source = qtest_init("-M artinchip-d213-evb");
+    target = qtest_init("-M artinchip-d213-evb -incoming defer");
+
+    qtest_writel(source, CMU_PWMCS, gates);
+    qtest_writel(source, pd14_mux, 5);
+    qtest_writel(source, EPWM_GLOBAL, BIT(16));
+    qtest_writel(source, CAP_BASE + 0x18, BIT(8) | BIT(2));
+    qtest_writel(source, CAP_BASE + 0x1c, BIT(4));
+    qtest_clock_step(source, 1000);
+    qtest_set_irq_in(source, gpio, "pin-in", pd14, 1);
+    source_time = qtest_clock_step(source, 1000);
+    g_assert_cmpuint(qtest_readl(source, CAP_BASE + 0x08), ==, 24);
+    g_assert_cmpuint(qtest_readl(source, CAP_BASE), ==, 48);
+
+    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
+                             "'arguments':{'uri':%s}}", uri);
+    qtest_qmp_assert_success(source, "{'execute':'migrate',"
+                             "'arguments':{'uri':%s}}", uri);
+    for (unsigned attempt = 0; attempt < 300 && !complete; attempt++) {
+        QDict *reply = qtest_qmp_assert_success_ref(target,
+                                    "{'execute':'query-migrate'}");
+        const char *status = qdict_get_try_str(reply, "status");
+
+        g_assert_cmpstr(status, !=, "failed");
+        g_assert_cmpstr(status, !=, "cancelled");
+        complete = g_strcmp0(status, "completed") == 0;
+        qobject_unref(reply);
+        if (!complete) {
+            g_usleep(50000);
+        }
+    }
+    g_assert_true(complete);
+
+    qtest_clock_set(target, source_time + 1000);
+    g_assert_cmphex(qtest_readl(target, EPWM_GLOBAL), ==, BIT(16));
+    g_assert_cmpuint(qtest_readl(target, CAP_BASE + 0x08), ==, 24);
+    qtest_set_irq_in(target, gpio, "pin-in", pd14, 0);
+    g_assert_cmpuint(qtest_readl(target, CAP_BASE + 0x0c), ==, 72);
+    qtest_quit(target);
+    qtest_quit(source);
+    unlink(socket_path);
+    g_assert_cmpint(rmdir(directory), ==, 0);
 }
 
 static void test_epwm_irq(void)
@@ -4223,6 +4347,9 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/tsen", test_tsen);
     qtest_add_func("/artinchip-d213/epwm", test_epwm);
     qtest_add_func("/artinchip-d213/epwm-irq", test_epwm_irq);
+    qtest_add_func("/artinchip-d213/pwm-capture", test_pwm_capture);
+    qtest_add_func("/artinchip-d213/pwm-capture-migration",
+                   test_pwm_capture_migration);
     qtest_add_func("/artinchip-d213/epwm-count-modes", test_epwm_count_modes);
     qtest_add_func("/artinchip-d213/epwm-psadc", test_epwm_psadc);
     qtest_add_func("/artinchip-d213/psadc", test_psadc);

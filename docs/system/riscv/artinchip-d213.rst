@@ -999,11 +999,20 @@ the software test coverage. Every row is pending physical board comparison.
        interrupts on PLIC source 25. QTest covers compare A and B,
        the shared level interrupt, per-channel flag clearing, and reset.
        Global interrupt status is readable. Global status writes,
-       pulse-count events, capture, quadrature decoding, fault protection,
+       pulse-count events, quadrature decoding, fault protection,
        pinmux routing, and CPM trigger sources remain open.
        The separate PWM controller also remains unimplemented. See the
        `D21x ePWM register guide
        <https://aicdoc.artinchip.com/topics/ic/pwmcs/d21x/pwmcs-epwm-register-d21x.html>`__.
+   * - PWMCS CAP
+     - Partially implemented
+     - Three v1.0 capture channels at ``0x18201000`` use the PWMCS bus
+       and module clocks, global clock bits 16–18 and PLIC source 26.
+       The model routes muxed PD and PE pads and internal ePWM signals.
+       QTest verifies PD14 and internal ePWM timestamps, interrupt
+       acknowledgment, module clock gating, CMU reset and migration
+       with capture in progress. Capture PWM output, the
+       remaining interrupt sources and stock SDK capture remain open.
    * - Temperature sensor controller
      - Partially implemented
      - TSEN v1.0 at ``0x19253000`` routes channel interrupts to PLIC
