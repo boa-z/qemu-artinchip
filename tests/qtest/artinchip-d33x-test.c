@@ -10,6 +10,7 @@
 #include "qobject/qdict.h"
 
 #define MACHINE "-M artinchip-d33x-demo132-nand -bios none"
+#define DEMO_MACHINE "-M artinchip-d33x-demo"
 #define CMU 0x18020000
 #define PRCM 0x08020000
 #define QSPI 0x10400000
@@ -47,6 +48,7 @@
 #define ARTVG_IRQ 137
 #define DE 0x18a00000
 #define DE_PORT0_IRQ 135
+#define RGB0 0x18800000
 #define DSI0 0x18820000
 #define DPHY0 0x18828000
 #define GPIO_C (GPIO + 0x200)
@@ -3409,6 +3411,78 @@ static void de_check_image(QTestState *qts, const uint8_t *expected)
 }
 #endif
 
+static void test_demo_ddr(gconstpointer data)
+{
+    unsigned mib = GPOINTER_TO_UINT(data);
+    uint64_t end = DDR + ((uint64_t)mib << 20);
+    g_autofree char *filename = NULL;
+    int fd = g_file_open_tmp("d33x-demo-rom-XXXXXX", &filename, NULL);
+    QTestState *qts;
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    g_assert_true(g_file_set_contents(filename, "\x6f\0\0\0", 4, NULL));
+    qts = qtest_initf(DEMO_MACHINE " -m %uM -bios %s", mib, filename);
+    g_assert_cmpint(unlink(filename), ==, 0);
+
+    g_assert_cmphex(qtest_readl(qts, 0x30000000), ==, 0x6f);
+    g_assert_cmphex(qtest_readl(qts, 0x3000bff8), ==, 0x42333344);
+    g_assert_cmpuint(qtest_readl(qts, 0x3000bffc), ==, mib);
+    qtest_writel(qts, DDR, 0xabcdef01);
+    qtest_writel(qts, end - 4, 0x12345678);
+    qtest_writel(qts, end, 0x87654321);
+    g_assert_cmphex(qtest_readl(qts, DDR), ==, 0xabcdef01);
+    g_assert_cmphex(qtest_readl(qts, end - 4), ==, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, end), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_demo_rgb_scanout(void)
+{
+    QTestState *qts = qtest_init(DEMO_MACHINE " -bios none");
+    const uint32_t lcd_gate = BIT(16) | BIT(17) | BIT(20) | BIT(24);
+    const uint32_t frame = DDR + 0x1000;
+
+    qtest_writel(qts, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
+    qtest_writel(qts, CMU + 0xfa0, BIT(16) | BIT(18) | (3 << 8));
+    qtest_writel(qts, CMU + 0x220, BIT(17) | 1);
+    qtest_writel(qts, CMU + 0x224, 1);
+    qtest_writel(qts, CMU + 0x8c0, lcd_gate | BIT(22));
+    qtest_writel(qts, RGB0, 1);
+    g_assert_cmphex(qtest_readl(qts, RGB0), ==, 0);
+    qtest_writel(qts, CMU + 0x880, lcd_gate);
+    g_assert_cmphex(qtest_readl(qts, RGB0), ==, 0);
+    qtest_writel(qts, RGB0, 1);
+    qtest_writel(qts, RT_GPIO + 0x88, BIT(17) | 1);
+    qtest_writel(qts, RT_GPIO + 0x14, BIT(2));
+
+    qtest_writel(qts, frame, 0xff102030);
+    qtest_writel(qts, frame + 4, 0xff405060);
+    qtest_writel(qts, DE, 1);
+    qtest_writel(qts, DE + 0x10, 1);
+    qtest_writel(qts, DE + 0x1000, 1);
+    qtest_writel(qts, DE + 0x1014, 0x32100001);
+    qtest_writel(qts, DE + 0x1020, 1);
+    qtest_writel(qts, DE + 0x1028, 8);
+    qtest_writel(qts, DE + 0x1060, frame);
+    qtest_writel(qts, DE + 0x10110, 1);
+    qtest_writel(qts, DE + 0x10100, 1);
+    qtest_clock_step(qts, 1000000);
+#ifdef CONFIG_PIXMAN
+    static const uint8_t pixels[] = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 };
+    static const uint8_t dark[] = { 0, 0, 0, 0, 0, 0 };
+    de_check_image(qts, pixels);
+#endif
+    qtest_writel(qts, CMU + 0x880, lcd_gate & ~BIT(17));
+#ifdef CONFIG_PIXMAN
+    de_check_image(qts, dark);
+#endif
+    qtest_writel(qts, CMU + 0x880, lcd_gate & ~BIT(24));
+    qtest_writel(qts, CMU + 0x880, lcd_gate);
+    g_assert_cmphex(qtest_readl(qts, RGB0), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_de_page_flip(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -3692,5 +3766,12 @@ int main(int argc, char **argv)
 #endif
     qtest_add_func("/artinchip-d33x/artvg", test_artvg);
     qtest_add_func("/artinchip-d33x/de-page-flip", test_de_page_flip);
+    qtest_add_func("/artinchip-d33x/demo/rgb-scanout", test_demo_rgb_scanout);
+    qtest_add_data_func("/artinchip-d33x/demo/ddr-256m", GUINT_TO_POINTER(256),
+                        test_demo_ddr);
+    qtest_add_data_func("/artinchip-d33x/demo/ddr-512m", GUINT_TO_POINTER(512),
+                        test_demo_ddr);
+    qtest_add_data_func("/artinchip-d33x/demo/ddr-2048m", GUINT_TO_POINTER(2048),
+                        test_demo_ddr);
     return g_test_run();
 }

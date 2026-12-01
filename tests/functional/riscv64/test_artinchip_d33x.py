@@ -289,14 +289,31 @@ park:
         self.assertIn('Real-time vector table: 0x40100200', output)
         self.assertIn('Application hart CLIC CSR absent: 1', output)
 
-    def launch_with_nand(self, image, rom, *args):
-        self.set_machine('artinchip-d33x-demo132-nand')
+    def launch_with_nand(self, image, rom, *args,
+                         machine='artinchip-d33x-demo132-nand', console_index=0):
+        self.set_machine(machine)
         self.require_accelerator('tcg')
-        self.vm.set_console()
+        self.vm.set_console(console_index=console_index)
         self.vm.add_args('-bios', rom, '-drive',
                          f'if=none,id=nand,format=raw,snapshot=on,file={image}',
                          '-device', 'w25n01gv,bus=qspi0,drive=nand', *args)
         self.vm.launch()
+
+    def test_vendor_demo_nand(self):
+        image = os.getenv('QEMU_TEST_D33X_DEMO_NAND')
+        if not image:
+            self.skipTest('Set QEMU_TEST_D33X_DEMO_NAND to a Demo NAND backend')
+        self.launch_with_nand(image, self.build_boot_rom(), '-global',
+                              'artinchip-d33x-ddr.'
+                              'experimental-demo132-training=on',
+                              machine='artinchip-d33x-demo', console_index=1)
+        for marker in ('DRAM SIZE: 256 MB', 'DDR3 initialized', 'U-Boot SPL',
+                       'Starting kernel', 'Brought up 1 node, 2 CPUs',
+                       'fb0: artinchipdrmfb frame buffer device',
+                       'VFS: Mounted root (ubifs filesystem)',
+                       'Starting test_lvgl: xres = 1024, yres = 600'):
+            wait_for_console_pattern(self, marker,
+                                     failure_message='DDR init failed')
 
     def test_vendor_nand_pbp2(self):
         image = os.getenv('QEMU_TEST_D33X_NAND')

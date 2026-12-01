@@ -14,6 +14,7 @@
 #include "hw/display/artinchip_de_v20.h"
 #include "hw/display/artinchip_dphy.h"
 #include "hw/display/artinchip_dsi.h"
+#include "hw/display/artinchip_rgb.h"
 #include "hw/display/artinchip_ve.h"
 #include "hw/dma/artinchip_dma.h"
 #include "hw/gpio/artinchip_gpio.h"
@@ -130,6 +131,7 @@
 #define D33X_DE_BASE 0x18a00000
 #define D33X_DE_TOP_IRQ 134
 #define D33X_DE_PORT0_IRQ 135
+#define D33X_RGB0_BASE 0x18800000
 #define D33X_DSI0_BASE 0x18820000
 #define D33X_DSI0_IRQ 130
 #define D33X_DPHY0_BASE 0x18828000
@@ -654,13 +656,27 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_connect_irq(SYS_BUS_DEVICE(de), 1,
                        qdev_get_gpio_in(plic, D33X_DE_PORT0_IRQ));
 
+    if (soc->rgb_output) {
+        DeviceState *rgb = qdev_new(TYPE_ARTINCHIP_RGB);
+
+        object_property_add_child(OBJECT(soc), "rgb0", OBJECT(rgb));
+        qdev_connect_clock_in(rgb, "clock", qdev_get_clock_out(cmu, "lcd0"));
+        qdev_connect_gpio_out_named(cmu, "lcd0-reset", 0,
+                                   qdev_get_gpio_in_named(rgb, "reset", 0));
+        qdev_connect_gpio_out_named(rgb, "video", 0,
+                                  qdev_get_gpio_in_named(de, "output-enable", 0));
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(rgb), &error_fatal);
+        sysbus_mmio_map(SYS_BUS_DEVICE(rgb), 0, D33X_RGB0_BASE);
+    } else {
+        qdev_connect_gpio_out_named(dsi, "video", 0,
+                                  qdev_get_gpio_in_named(de, "output-enable", 0));
+    }
+
     object_property_add_child(OBJECT(soc), "dsi0", OBJECT(dsi));
     qdev_prop_set_bit(dsi, "external-phy", true);
     qdev_connect_clock_in(dsi, "clock", qdev_get_clock_out(cmu, "dsi0"));
     qdev_connect_gpio_out_named(cmu, "dsi0-reset", 0,
                                qdev_get_gpio_in_named(dsi, "reset", 0));
-    qdev_connect_gpio_out_named(dsi, "video", 0,
-                               qdev_get_gpio_in_named(de, "output-enable", 0));
     sysbus_realize_and_unref(SYS_BUS_DEVICE(dsi), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(dsi), 0, D33X_DSI0_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(dsi), 0,
@@ -933,6 +949,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
 }
 
 static const Property artinchip_d33x_properties[] = {
+    DEFINE_PROP_BOOL("rgb-output", ArtInChipD33xState, rgb_output, false),
     DEFINE_PROP_STRING("cpu-type", ArtInChipD33xState, cpu_type),
     DEFINE_PROP_UINT64("resetvec", ArtInChipD33xState, resetvec, 0),
     DEFINE_PROP_BOOL("experimental-rt", ArtInChipD33xState, experimental_rt,
