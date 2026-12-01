@@ -963,6 +963,8 @@ the software test coverage. Every row is pending physical board comparison.
        same kernel configuration and ``Module.symvers``, that image read
        ``1445`` twice from ``in_voltage6_raw`` with input code ``0x5a5``.
        The CVRA and CVRB signals from PWMCS trigger Q1 and Q2 respectively.
+       QTest follows a CVRB-triggered Q2 sample through FIFO DMA into DDR,
+       checking the channel tag, DMA residue and PLIC completion.
        Analog input, automatic calibration, external pin triggering, and
        HCL remain open. See the `D21x PSADC register guide
        <https://aicdoc.artinchip.com/topics/ic/psadc/psadc-register-d21x.html>`__.
