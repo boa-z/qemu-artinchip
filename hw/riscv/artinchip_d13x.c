@@ -23,6 +23,7 @@
 #include "hw/misc/artinchip_ce.h"
 #include "hw/misc/artinchip_cmu.h"
 #include "hw/misc/artinchip_gpai.h"
+#include "hw/input/artinchip_rtp.h"
 #include "hw/misc/artinchip_psadc.h"
 #include "hw/misc/artinchip_syscfg.h"
 #include "hw/misc/artinchip_tsen.h"
@@ -248,6 +249,10 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(gpai), 0, D13X_GPAI_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(gpai), 0,
                        qdev_get_gpio_in(clic, D13X_GPAI_IRQ));
+    if (!artinchip_rtp_create(OBJECT(soc), cmu, "rtp-clock", clic, 93,
+                             0x19252000, 0x100, errp)) {
+        return;
+    }
 
     tsen = qdev_new(TYPE_ARTINCHIP_TSEN);
     object_property_add_child(OBJECT(soc), "tsen", OBJECT(tsen));

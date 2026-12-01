@@ -21,6 +21,7 @@
 #include "hw/misc/artinchip_adcim.h"
 #include "hw/misc/artinchip_cmu_v32.h"
 #include "hw/misc/artinchip_gpai.h"
+#include "hw/input/artinchip_rtp.h"
 #include "hw/misc/artinchip_syscfg.h"
 #include "hw/misc/artinchip_tsen.h"
 #include "hw/misc/artinchip_wri.h"
@@ -77,6 +78,7 @@ static const D12PPeripheral peripherals[] = {
     { "adcim", TYPE_ARTINCHIP_ADCIM, 0x18400000, 0, 0, "adc-clock" },
     { "gpai", TYPE_ARTINCHIP_GPAI, 0x18401000, 92, 1, "clock" },
     { "tsen", TYPE_ARTINCHIP_TSEN, 0x18402000, 94, 1, "clock" },
+    { "rtp", TYPE_ARTINCHIP_RTP, 0x18403000, 93, 1, "clock" },
     { "i2s0", TYPE_ARTINCHIP_I2S, D12P_I2S0_BASE, D12P_I2S0_IRQ, 1 },
     { "i2c0", TYPE_ARTINCHIP_I2C, 0x18720000, 126, 1, "clock" },
     { "i2c1", TYPE_ARTINCHIP_I2C, 0x18721000, 127, 1, "clock" },
@@ -233,6 +235,9 @@ static void d12p_realize(DeviceState *dev, Error **errp)
             soc_connect(cmu, reset, device, "reset", 0);
         }
         switch (p->address) {
+        case 0x18403000:
+            qdev_prop_set_uint32(device, "version", 0x201);
+            break;
         case 0x10000000:
             qdev_prop_set_bit(device, "v30", true);
             break;
@@ -297,6 +302,8 @@ static void d12p_realize(DeviceState *dev, Error **errp)
     soc_connect(soc->dsi, "video", soc_child(soc, "de"), "output-enable", 0);
     soc->i2c0 = I2C_BUS(qdev_get_child_bus(soc_child(soc, "i2c0"), "i2c0"));
     dma = soc_child(soc, "dma");
+    artinchip_dma_set_port(dma, 49, 0x18403000 + ARTINCHIP_RTP_DATA, 0);
+    soc_connect(soc_child(soc, "rtp"), "rx-request", dma, "rx-request", 49);
     soc_dma_port(soc_child(soc, "i2s0"), dma, D12P_I2S0_DMA,
                  D12P_I2S0_BASE + ARTINCHIP_I2S_RX_DATA,
                  D12P_I2S0_BASE + ARTINCHIP_I2S_TX_DATA);
