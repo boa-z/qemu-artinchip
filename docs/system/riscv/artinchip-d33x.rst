@@ -70,8 +70,8 @@ interrupt through the PLIC. CPU and other bus masters are outside the
 accounting model.
 AXICFG v2.1 stores the documented read and write QoS selections and values
 for each master port. AXI arbitration and bandwidth limiting are pending.
-The eight application UARTs and two RT UARTs use the ArtInChip UART model
-at the 60 MHz rate in the SDK device tree. Serial backends are assigned in
+The eight application UARTs and two RT UARTs use the ArtInChip UART model.
+Serial backends are assigned in
 the order UART0, RT UART0, UART1 through UART7, and RT UART1. DMA0 uses
 request ports 37 through 44 and 8 through 9 respectively. RT UARTs route
 interrupts to the E907 CLIC when the experimental RT core is enabled and
@@ -79,8 +79,10 @@ to the PLIC for Linux-only operation. QTest verifies that each UART's
 paired TX and RX descriptors wait for the handshake register and carry
 bytes through internal loopback into DDR. It also checks the PLIC receive
 interrupt. SDK CMU and PRCM reset operations clear the addressed UART's
-FIFOs, interrupt state and DMA handshake. Clock timing still uses the
-fixed rate, and the model applies reset on assertion as a pulse.
+FIFOs, interrupt state and DMA handshake. The serial timing follows the CMU
+or PRCM clock divider and the RT PLL/crystal selection. When the module
+clock is off, the model falls back to the 60 MHz boot console rate and
+still permits register access. Reset is applied on assertion as a pulse.
 The SID v2.1 exposes the eFuse shadow to Linux NVMEM and supports the
 U-Boot read command and six timing registers. The CMU controls its bus
 and module clocks. The virtual fuses default to blank and can be seeded

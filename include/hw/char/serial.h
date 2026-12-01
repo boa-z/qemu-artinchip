@@ -118,6 +118,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(SerialState, SERIAL)
 
 unsigned serial_tx_threshold(const SerialState *s);
 void serial_set_tx_halt(SerialState *s, bool halt);
+void serial_set_baudbase(SerialState *s, uint32_t baudbase);
 void serial_reset_state(SerialState *s);
 
 #endif

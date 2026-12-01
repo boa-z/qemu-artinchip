@@ -173,10 +173,12 @@ static void artinchip_d33x_uart(ArtInChipD33xState *soc, DeviceState *intc,
         unsigned request = port + index;
         unsigned backend = rt ? (index ? D33X_UART_COUNT + index : 1) :
                                 (index ? index + 1 : 0);
+        g_autofree char *clock = g_strdup_printf("uart%u", index);
 
         object_property_add_child(OBJECT(soc), name, OBJECT(uart));
         qdev_prop_set_chr(uart, "chardev", serial_hd(backend));
         qdev_prop_set_uint32(uart, "baudbase", D33X_UART_CLOCK_HZ / 16);
+        qdev_connect_clock_in(uart, "clock", qdev_get_clock_out(cmu, clock));
         sysbus_realize_and_unref(busdev, &error_fatal);
         qdev_connect_gpio_out_named(cmu, "uart-reset", index,
                                    qdev_get_gpio_in_named(uart, "reset", 0));

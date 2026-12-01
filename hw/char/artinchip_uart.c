@@ -5,6 +5,7 @@
 #include "hw/char/artinchip_uart.h"
 #include "hw/char/dw8250.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
 #include "migration/vmstate.h"
 
 #define UART_HSK         0x88
@@ -23,8 +24,10 @@ struct ArtInChipUARTState {
     DW8250State parent_obj;
     MemoryRegion hsk_mmio;
     MemoryRegion halt_mmio;
+    Clock *clock;
     qemu_irq rx_request;
     qemu_irq tx_request;
+    uint32_t boot_baudbase;
     uint8_t hsk;
     uint8_t halt;
     bool tx_request_pending;
@@ -137,6 +140,15 @@ static void artinchip_uart_module_reset(void *opaque, int irq, int level)
     }
 }
 
+static void artinchip_uart_clock_update(void *opaque, ClockEvent event)
+{
+    ArtInChipUARTState *s = opaque;
+    uint64_t baudbase = clock_get_hz(s->clock) / 16;
+
+    serial_set_baudbase(&s->parent_obj.serial_mm.serial,
+                        baudbase ?: s->boot_baudbase);
+}
+
 static int artinchip_uart_post_load(void *opaque, int version_id)
 {
     ArtInChipUARTState *s = opaque;
@@ -174,6 +186,7 @@ static void artinchip_uart_realize(DeviceState *dev, Error **errp)
     serial->programmable_thre = true;
     serial->update_fifo = artinchip_uart_update_dma;
     serial->update_fifo_opaque = s;
+    s->boot_baudbase = serial->baudbase;
     auc->parent_realize(dev, errp);
     if (*errp) {
         return;
@@ -187,6 +200,15 @@ static void artinchip_uart_realize(DeviceState *dev, Error **errp)
     qdev_init_gpio_out_named(dev, &s->rx_request, "rx-request", 1);
     qdev_init_gpio_out_named(dev, &s->tx_request, "tx-request", 1);
     qdev_init_gpio_in_named(dev, artinchip_uart_module_reset, "reset", 1);
+    artinchip_uart_clock_update(s, ClockUpdate);
+}
+
+static void artinchip_uart_init(Object *obj)
+{
+    ArtInChipUARTState *s = ARTINCHIP_UART(obj);
+
+    s->clock = qdev_init_clock_in(DEVICE(s), "clock",
+                                 artinchip_uart_clock_update, s, ClockUpdate);
 }
 
 static void artinchip_uart_class_init(ObjectClass *klass, const void *data)
@@ -207,6 +229,7 @@ static const TypeInfo artinchip_uart_types[] = {
         .name = TYPE_ARTINCHIP_UART,
         .parent = TYPE_DW8250,
         .instance_size = sizeof(ArtInChipUARTState),
+        .instance_init = artinchip_uart_init,
         .class_size = sizeof(ArtInChipUARTClass),
         .class_init = artinchip_uart_class_init,
     },
