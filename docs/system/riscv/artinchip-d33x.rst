@@ -78,7 +78,9 @@ interrupts to the E907 CLIC when the experimental RT core is enabled and
 to the PLIC for Linux-only operation. QTest verifies that each UART's
 paired TX and RX descriptors wait for the handshake register and carry
 bytes through internal loopback into DDR. It also checks the PLIC receive
-interrupt. UART clock and reset controls remain pending.
+interrupt. SDK CMU and PRCM reset operations clear the addressed UART's
+FIFOs, interrupt state and DMA handshake. Clock timing still uses the
+fixed rate, and the model applies reset on assertion as a pulse.
 The SID v2.1 exposes the eFuse shadow to Linux NVMEM and supports the
 U-Boot read command and six timing registers. The CMU controls its bus
 and module clocks. The virtual fuses default to blank and can be seeded

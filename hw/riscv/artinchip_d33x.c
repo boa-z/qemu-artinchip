@@ -157,7 +157,7 @@
 #define D33X_MCAN_RAM_SIZE (8 * KiB)
 
 static void artinchip_d33x_uart(ArtInChipD33xState *soc, DeviceState *intc,
-                               DeviceState *dma, bool rt)
+                               DeviceState *dma, DeviceState *cmu, bool rt)
 {
     hwaddr base = rt ? D33X_RT_UART0_BASE : D33X_UART0_BASE;
     unsigned irq = rt ? D33X_RT_UART0_IRQ : D33X_UART0_IRQ;
@@ -178,6 +178,8 @@ static void artinchip_d33x_uart(ArtInChipD33xState *soc, DeviceState *intc,
         qdev_prop_set_chr(uart, "chardev", serial_hd(backend));
         qdev_prop_set_uint32(uart, "baudbase", D33X_UART_CLOCK_HZ / 16);
         sysbus_realize_and_unref(busdev, &error_fatal);
+        qdev_connect_gpio_out_named(cmu, "uart-reset", index,
+                                   qdev_get_gpio_in_named(uart, "reset", 0));
         sysbus_mmio_map(busdev, 0, address);
         sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(intc, irq + index));
         artinchip_dma_set_port(dma, request, address, address);
@@ -693,8 +695,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
         }
         if (index == 0) {
             artinchip_d33x_qspi(soc, cmu, plic, dma);
-            artinchip_d33x_uart(soc, plic, dma, false);
-            artinchip_d33x_uart(soc, rt_clic ?: plic, dma, true);
+            artinchip_d33x_uart(soc, plic, dma, cmu, false);
+            artinchip_d33x_uart(soc, rt_clic ?: plic, dma, prcm, true);
             artinchip_d33x_gpai_dma(gpai, dma);
             artinchip_dma_set_port(dma, D33X_CODEC_DMA,
                                   D33X_CODEC_BASE + ARTINCHIP_CODEC_DMIC_DATA,

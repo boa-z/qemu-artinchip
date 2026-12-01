@@ -48,6 +48,10 @@
 #define CMU_PWMCS 0x814
 #define CMU_MTOP 0x81c
 #define CMU_AUDIO 0x830
+#define CMU_UART0 0x840
+#define CMU_UART_COUNT 8
+#define PRCM_UART_COUNT 2
+#define CMU_UART_LAST (CMU_UART0 + 4 * (CMU_UART_COUNT - 1))
 #define CMU_DSI0 0x888
 #define CMU_DPHY0 0x8b8
 #define CMU_DE 0x8c0
@@ -154,6 +158,7 @@ struct ArtInChipCMUV31State {
     qemu_irq mcan_reset[CMU_MCAN_COUNT];
     qemu_irq sdmc_reset[CMU_SDMC_COUNT];
     qemu_irq xpwm_reset[CMU_XPWM_COUNT];
+    qemu_irq uart_reset[CMU_UART_COUNT];
     qemu_irq rtc_enable;
     qemu_irq gtc_reset;
     qemu_irq adcim_reset;
@@ -541,6 +546,18 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         }
     }
     switch (offset) {
+    case CMU_UART0 ... CMU_UART_LAST: {
+        unsigned index = (offset - CMU_UART0) / 4;
+
+        if (s->rt_domain && index >= PRCM_UART_COUNT) {
+            break;
+        }
+        value &= CMU_APB | CMU_PRE | CMU_MODULE | CMU_RESET_N | 0x1f;
+        if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+            qemu_irq_pulse(s->uart_reset[index]);
+        }
+        break;
+    }
     case CMU_DMA0:
     case CMU_DMA1:
         if (!s->rt_domain || offset == CMU_DMA0) {
@@ -781,6 +798,7 @@ static void cmu_v31_init(Object *obj)
         s->xpwm[index] = qdev_init_clock_out(dev, name);
     }
     qdev_init_gpio_out_named(dev, s->xpwm_reset, "xpwm-reset", CMU_XPWM_COUNT);
+    qdev_init_gpio_out_named(dev, s->uart_reset, "uart-reset", CMU_UART_COUNT);
     qdev_init_gpio_out_named(dev, s->qspi_enable, "qspi-enable",
                             CMU_QSPI_COUNT);
     qdev_init_gpio_out_named(dev, s->qspi_reset, "qspi-reset", CMU_QSPI_COUNT);
