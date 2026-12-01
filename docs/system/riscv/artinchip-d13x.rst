@@ -478,6 +478,12 @@ Support status
        Burst timing, display modes and on-die ECC correction are
        unimplemented. The NAND model reports an ECC failure for unreadable
        pages and exposes backend OOB bytes to the guest.
+   * - QSPI1–3
+     - The controllers share the QSPI0 FIFO model. QSPI0–3 route DMA
+       requests 10, 11, 8 and 9, respectively, and use CLIC sources 44,
+       45, 42 and 43. QTest transfers NOR JEDEC IDs to PSRAM over DMA
+       on each controller and checks completion IRQs, clock gating and
+       individual CMU resets. The board attaches its boot flash to QSPI0.
    * - QSPI0 NOR memory window
      - With AXI access enabled, the window at ``0x60000000`` translates
        reads to SSI transactions on the selected NOR device. It uses

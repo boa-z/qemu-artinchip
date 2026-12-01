@@ -64,6 +64,7 @@
 #define QSPI_TCFG 0x10400008
 #define QSPI_ICR 0x10400010
 #define QSPI_ISTS 0x10400014
+#define QSPI_FCTL 0x10400018
 #define QSPI_TBC 0x10400030
 #define QSPI_TWC 0x10400034
 #define QSPI_BMTC 0x10400040
@@ -832,6 +833,57 @@ static void test_nand_idma(void)
     g_assert_cmphex(qtest_readl(qts, QSPI_CFG), ==, 0x80);
     qtest_quit(qts);
     unlink(path);
+}
+
+static void test_qspi_dma(gconstpointer opaque)
+{
+    const unsigned irq_routes[] = { 44, 45, 42, 43 };
+    const unsigned dma_routes[] = { 10, 11, 8, 9 };
+    const unsigned index = GPOINTER_TO_UINT(opaque);
+    const uint32_t offset = index * 0x10000;
+    const uint32_t clock = CMU_QSPI0 + index * 4;
+    const uint32_t irq = 0x20801000 + irq_routes[index] * 4;
+    const uint32_t descriptor = PSRAM_BASE + 0x100;
+    const uint32_t destination = PSRAM_BASE + 0x200;
+    const uint8_t jedec[] = { 0xef, 0x40, 0x18 };
+    uint8_t result[sizeof(jedec)];
+    QTestState *qts = qtest_initf("-M artinchip-d133cbv-nor "
+                                 "-device w25q128,bus=qspi%u", index);
+
+    g_assert_cmphex(qtest_readl(qts, QSPI_CFG + offset), ==, 0);
+    qtest_writel(qts, clock, 0x3100);
+    qtest_writel(qts, CMU_DMA, 0x3000);
+    qtest_writel(qts, DMA_INT_ENABLE, BIT(2));
+    qtest_writel(qts, descriptor, BIT(16) | BIT(8) | dma_routes[index]);
+    qtest_writel(qts, descriptor + 4, QSPI_RXD + offset);
+    qtest_writel(qts, descriptor + 8, destination);
+    qtest_writel(qts, descriptor + 12, sizeof(jedec));
+    qtest_writel(qts, descriptor + 16, 0);
+    qtest_writel(qts, descriptor + 20, DMA_END);
+    qtest_writel(qts, DMA_MODE, BIT(2));
+    qtest_writel(qts, DMA_TASK, descriptor);
+    qtest_writel(qts, DMA_ENABLE, 1);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmpuint(qtest_readl(qts, DMA_LEFT), ==, sizeof(jedec));
+
+    qtest_writel(qts, QSPI_CFG + offset, 0x83);
+    qtest_writel(qts, QSPI_ICR + offset, QSPI_DONE);
+    qtest_writel(qts, QSPI_FCTL + offset, BIT(8));
+    qtest_writel(qts, QSPI_TBC + offset, sizeof(jedec) + 1);
+    qtest_writel(qts, QSPI_TWC + offset, 1);
+    qtest_writel(qts, QSPI_TCFG + offset, 0x80000104);
+    qtest_writeb(qts, QSPI_TXD + offset, 0x9f);
+    qtest_clock_step(qts, 1000);
+    qtest_memread(qts, destination, result, sizeof(result));
+    g_assert_cmpmem(result, sizeof(result), jedec, sizeof(jedec));
+    g_assert_cmphex(qtest_readb(qts, irq), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_DMA_IP), ==, 1);
+    qtest_writel(qts, QSPI_ISTS + offset, QSPI_DONE);
+    g_assert_cmphex(qtest_readb(qts, irq), ==, 0);
+    qtest_writel(qts, clock, 0x1100);
+    qtest_writel(qts, clock, 0x3100);
+    g_assert_cmphex(qtest_readl(qts, QSPI_CFG + offset), ==, 0x80);
+    qtest_quit(qts);
 }
 
 static void test_usb_ehci_pending_irq(void)
@@ -2154,6 +2206,12 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/udc-pio", test_udc_pio);
     qtest_add_func("/artinchip-demo88/psadc-channel-dma",
                    test_psadc_channel_dma);
+    for (unsigned index = 0; index < 4; index++) {
+        g_autofree char *name = g_strdup_printf("/artinchip-demo88/qspi/%u-dma",
+                                                index);
+
+        qtest_add_data_func(name, GUINT_TO_POINTER(index), test_qspi_dma);
+    }
     for (unsigned index = 0; index < UART_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("/artinchip-demo88/uart%u-dma",
                                                 index);
