@@ -454,6 +454,17 @@ or minus one for a mismatch. The native PBP still waits for ``PGSR0.IDONE``.
 DFI and PHY training completion and the remaining Boot ROM callbacks are
 pending.
 
+Both stock PBPs issue ``PIR=0x7f3`` and wait for PHY completion before
+committing ``DFIMISC[0]`` through ``SWCTL``. They then clear that bit and
+issue ``PIR=0xf001``. In debugger experiments, errors in the final
+``PGSR0[27:20]`` read led both PBPs to inspect the two lane status words,
+restore refresh and return a training failure. The Linux PBP returned to
+its caller. The RT-Thread PBP reset the DDR logic and issued its first PIR
+request again. An error seen only in the first completion did not trigger
+that check. The experiments substituted runtime status reads. Hardware
+completion timing, error retention and calibration values remain to be
+verified on a board.
+
 Supply the OOB-interleaved images from the preceding procedures to run
 the stock firmware tests. Separate tests check entry into both vendor PBPs
 and boot from reset through SPL to the guest shell. The RT-Thread test
