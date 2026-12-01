@@ -125,8 +125,17 @@ configuration and version registers. Analog calibration and conversion
 are pending.
 GPAI v2.2 exposes 16 channels with timed sampling, FIFO accounting and
 PLIC interrupt 148. The ``input-code`` property sets the 12-bit sample
-value and defaults to zero. Analog input, threshold alarms and DMA
-handshakes are pending.
+value and defaults to zero. Each channel can feed DMA0 through request
+ports 80 through 95, as defined by the SDK. The model asserts an enabled
+request while the channel FIFO meets its data-ready threshold and clears
+it when the FIFO is drained below that threshold. QTest verifies that
+channel 15 waits for sufficient samples, writes two sample words into
+DDR, and raises a DMA completion interrupt. It also checks clock gating,
+FIFO flush and reset. With periodic DMA enabled in a diagnostic DTB and
+the Linux IIO sysfs trigger module loaded, the SDK driver configures a
+256-byte transfer from channel 15. All 64 words in the DMA destination
+match the configured sample code. Analog input and threshold alarms are
+pending.
 The three application GMAC instances share the ArtInChip descriptor DMA
 model. Each has an independent CMU gate and reset and a separate PLIC
 interrupt (73 through 75). QTest transfers and compares Ethernet frames
