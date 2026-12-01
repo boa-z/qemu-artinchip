@@ -72,9 +72,32 @@ static void test_nor_irq(gconstpointer opaque)
     g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(irq ^ 1)), ==, 0);
     qtest_writel(qts, base + 0x14, BIT(12));
     g_assert_cmphex(qtest_readb(qts, CLIC_PENDING(irq)), ==, 0);
-    qtest_writel(qts, clock, 0x0630000);
-    qtest_writel(qts, clock, 0x1630000);
+    qtest_writel(qts, CMU_QSPI0 + (index % 2) * 4, 0x1630000);
+    qtest_writel(qts, CMU_QSPI0 + (index % 2) * 4, 0x0630000);
+    qtest_writel(qts, CMU_QSPI0 + (index % 2) * 4, 0x1630000);
     g_assert_cmphex(qtest_readl(qts, base + 0x10), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_qspi_reset_groups(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    for (unsigned index = 0; index < 6; index++) {
+        qtest_writel(qts, CMU_QSPI0 + index * 4, 0x1630000);
+        qtest_writel(qts, QSPI + index * 0x1000 + 0x10, BIT(12));
+    }
+    qtest_writel(qts, CMU_QSPI0 + 4 * 4, 0x0630000);
+    g_assert_cmphex(qtest_readl(qts, QSPI + 4 * 0x1000 + 0x10), ==, BIT(12));
+    qtest_writel(qts, CMU_QSPI0, 0x0630000);
+    for (unsigned index = 0; index < 6; index++) {
+        g_assert_cmphex(qtest_readl(qts, QSPI + index * 0x1000 + 0x10), ==,
+                        index % 2 ? BIT(12) : 0);
+    }
+    qtest_writel(qts, CMU_QSPI0 + 4, 0x0630000);
+    for (unsigned index = 0; index < 6; index++) {
+        g_assert_cmphex(qtest_readl(qts, QSPI + index * 0x1000 + 0x10), ==, 0);
+    }
     qtest_quit(qts);
 }
 
@@ -459,6 +482,16 @@ int main(int argc, char **argv)
                         test_dma_nor_fifo);
     qtest_add_data_func("/artinchip-d126/qspi1/dma-nor-fifo",
                         GUINT_TO_POINTER(1), test_dma_nor_fifo);
+    for (unsigned index = 2; index < 6; index++) {
+        g_autofree char *irq = g_strdup_printf("/artinchip-d126/qspi%u/nor-irq",
+                                              index);
+        g_autofree char *dma =
+            g_strdup_printf("/artinchip-d126/qspi%u/dma-nor-fifo", index);
+
+        qtest_add_data_func(irq, GUINT_TO_POINTER(index), test_nor_irq);
+        qtest_add_data_func(dma, GUINT_TO_POINTER(index), test_dma_nor_fifo);
+    }
+    qtest_add_func("/artinchip-d126/qspi-reset-groups", test_qspi_reset_groups);
     for (unsigned index = 0; index < 5; index++) {
         g_autofree char *name = g_strdup_printf("/artinchip-d126/uart%u-dma",
                                                index);
