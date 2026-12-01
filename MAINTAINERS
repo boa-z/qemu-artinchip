@@ -1906,6 +1906,7 @@ S: Odd Fixes
 F: docs/system/riscv/artinchip-d126.rst
 F: hw/display/artinchip_dsi.c
 F: hw/misc/artinchip_cmu_v32.c
+F: hw/net/can/artinchip_canfd_v10.c
 F: hw/riscv/artinchip_d126.c
 F: hw/riscv/artinchip_d12p.c
 F: hw/ssi/artinchip_xspi.c
@@ -1915,6 +1916,17 @@ F: include/hw/riscv/artinchip_d12p.h
 F: include/hw/ssi/artinchip_xspi.h
 F: tests/functional/riscv32/test_artinchip_d126.py
 F: tests/qtest/artinchip-d126-test.c
+F: tests/qtest/artinchip_codec.py
+
+ArtInChip shared peripherals (downstream)
+S: Odd Fixes
+F: docs/system/riscv/artinchip-coverage.rst
+F: hw/display/artinchip_dvp.c
+F: hw/input/artinchip_rtp.c
+F: include/hw/input/artinchip_rtp.h
+F: tests/qtest/artinchip-can-test.c
+F: tests/qtest/artinchip-capture-test.c
+F: tests/qtest/artinchip_rtp.py
 
 ArtInChip D33x machines (downstream)
 S: Odd Fixes
