@@ -31,6 +31,7 @@
 
 #define CE_AES_ECB      0x00
 #define CE_AES_CBC      0x01
+#define CE_AES_CTR      0x02
 #define CE_RSA          0x30
 #define CE_BAD_ALG      BIT(0)
 #define CE_BAD_LEN      BIT(1)
@@ -61,6 +62,7 @@ typedef struct CETask {
     uint32_t config;
     uint32_t key;
     uint32_t param;
+    uint32_t counter_out;
     uint32_t input;
     uint32_t input_len;
     uint32_t output;
@@ -98,6 +100,7 @@ static unsigned ce_read_task(uint32_t address, CETask *task)
         .config = ldl_le_p(desc),
         .key = ldl_le_p(desc + 4),
         .param = ldl_le_p(desc + 8),
+        .counter_out = ldl_le_p(desc + 12),
         .input = ldl_le_p(desc + 44),
         .input_len = ldl_le_p(desc + 48),
         .output = ldl_le_p(desc + 52),
@@ -111,6 +114,7 @@ static unsigned ce_aes(const CETask *task, unsigned alg, size_t remaining)
 {
     unsigned key_size = extract32(task->config, 20, 4);
     bool decrypt = task->config & BIT(8);
+    bool ctr = alg == CE_AES_CTR;
     g_autofree uint8_t *buffer = NULL;
     uint8_t key[32], iv[16];
     unsigned key_len;
@@ -130,14 +134,14 @@ static unsigned ce_aes(const CETask *task, unsigned alg, size_t remaining)
     if (!ce_dma_read(task->key, key, key_len)) {
         return CE_BAD_ADDR;
     }
-    if (alg == CE_AES_CBC && !ce_dma_read(task->param, iv, sizeof(iv))) {
+    if (alg != CE_AES_ECB && !ce_dma_read(task->param, iv, sizeof(iv))) {
         return CE_BAD_ADDR;
     }
     buffer = g_malloc(task->input_len);
     if (!ce_dma_read(task->input, buffer, task->input_len)) {
         return CE_BAD_ADDR;
     }
-    if (decrypt) {
+    if (decrypt && !ctr) {
         AES_set_decrypt_key(key, key_len * 8, &expanded);
     } else {
         AES_set_encrypt_key(key, key_len * 8, &expanded);
@@ -145,7 +149,14 @@ static unsigned ce_aes(const CETask *task, unsigned alg, size_t remaining)
     for (size_t offset = 0; offset < task->input_len; offset += 16) {
         uint8_t *block = buffer + offset;
 
-        if (alg == CE_AES_CBC) {
+        if (ctr) {
+            AES_ctr_encrypt(block, block, iv, &expanded);
+            for (unsigned byte = sizeof(iv); byte > 0; byte--) {
+                if (++iv[byte - 1]) {
+                    break;
+                }
+            }
+        } else if (alg == CE_AES_CBC) {
             if (decrypt) {
                 uint8_t plaintext[AES_BLOCK_SIZE];
 
@@ -160,8 +171,11 @@ static unsigned ce_aes(const CETask *task, unsigned alg, size_t remaining)
             AES_encrypt(block, block, &expanded);
         }
     }
-    return ce_dma_write(task->output, buffer, task->output_len) ? 0 :
-           CE_BAD_ADDR;
+    if (!ce_dma_write(task->output, buffer, task->output_len) ||
+        (ctr && !ce_dma_write(task->counter_out, iv, sizeof(iv)))) {
+        return CE_BAD_ADDR;
+    }
+    return 0;
 }
 
 static unsigned ce_rsa(const CETask *task)
@@ -206,7 +220,7 @@ static unsigned ce_execute(unsigned alg, uint32_t address)
 {
     size_t remaining = CE_DATA_LIMIT;
 
-    if (alg != CE_AES_ECB && alg != CE_AES_CBC && alg != CE_RSA) {
+    if (alg > CE_AES_CTR && alg != CE_RSA) {
         return CE_BAD_ALG;
     }
     for (unsigned count = 0; count < CE_DESC_LIMIT; count++) {
