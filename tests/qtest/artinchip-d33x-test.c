@@ -270,26 +270,33 @@ static void qspi_start(QTestState *qts, hwaddr base, unsigned count,
     qtest_writel(qts, base + 0x08, BIT(31) | 0x144);
 }
 
-static void test_qspi_dma(void)
+static void test_qspi_dma(gconstpointer opaque)
 {
+    bool rt = GPOINTER_TO_UINT(opaque);
     const uint32_t gates = BIT(24) | BIT(21) | BIT(17) | BIT(16);
+    const hwaddr cmu = rt ? PRCM : CMU;
+    const hwaddr dma = rt ? 0x01000000 : DMA0;
     const uint32_t desc = SRAM + 0x200;
     const uint32_t source = DDR + 0x1000;
     const uint32_t dest = DDR + 0x2000;
     uint8_t payload[128], response[sizeof(payload)];
-    QTestState *qts = qtest_init(MACHINE
+    QTestState *qts = qtest_init(rt ? MACHINE " -device w25q64,bus=r-spi" :
+                               MACHINE
                                " -device w25q64,bus=qspi0"
                                " -device w25q64,bus=qspi1"
                                " -device w25q64,bus=qspi2"
                                " -device w25q64,bus=qspi3");
 
     qtest_writel(qts, CMU + 0xf80, 0x00052700);
-    qtest_writel(qts, CMU + 0x400, BIT(24) | BIT(22) | BIT(21));
-    qtest_writel(qts, DMA0, BIT(2));
-    for (unsigned index = 0; index < 4; index++) {
-        hwaddr base = QSPI + index * 0x1000;
-        hwaddr clock = CMU + 0x460 + index * 4;
-        uint32_t port = 49 + index;
+    if (rt) {
+        qtest_writel(qts, PRCM + 0xff0, BIT(27) | 9);
+    }
+    qtest_writel(qts, cmu + 0x400, BIT(24) | BIT(22) | BIT(21));
+    qtest_writel(qts, dma, BIT(2));
+    for (unsigned index = 0; index < (rt ? 1 : 4); index++) {
+        hwaddr base = rt ? 0x01400000 : QSPI + index * 0x1000;
+        hwaddr clock = cmu + 0x460 + index * 4;
+        uint32_t port = rt ? 20 : 49 + index;
         uint32_t tx_task[] = {
             cpu_to_le32(0xa1c86688), cpu_to_le32((port << 16) | BIT(10) | 1),
             cpu_to_le32(128), cpu_to_le32(source),
@@ -319,14 +326,14 @@ static void test_qspi_dma(void)
         qtest_writel(qts, base + ARTINCHIP_QSPI_TXD, 0x00000002);
         qspi_start(qts, base, sizeof(payload), sizeof(payload));
         qtest_memwrite(qts, desc, tx_task, sizeof(tx_task));
-        qtest_writel(qts, DMA0 + 0x108, desc);
-        qtest_writel(qts, DMA0 + 0x100, 1);
+        qtest_writel(qts, dma + 0x108, desc);
+        qtest_writel(qts, dma + 0x100, 1);
         qtest_clock_step(qts, 10000);
-        g_assert_cmphex(qtest_readl(qts, DMA0 + 0x40), ==, 0);
+        g_assert_cmphex(qtest_readl(qts, dma + 0x40), ==, 0);
         qtest_writel(qts, base + 0x18, BIT(24) | (16 << 16));
         qtest_clock_step(qts, 100000);
-        g_assert_cmphex(qtest_readl(qts, DMA0 + 0x40), ==, 7);
-        qtest_writel(qts, DMA0 + 0x40, 7);
+        g_assert_cmphex(qtest_readl(qts, dma + 0x40), ==, 7);
+        qtest_writel(qts, dma + 0x40, 7);
         qtest_writel(qts, base + 0x08, 0x1c4);
 
         qspi_start(qts, base, 4, 4);
@@ -336,13 +343,15 @@ static void test_qspi_dma(void)
         qtest_writel(qts, base + 0x18, BIT(8) | 48);
         qspi_start(qts, base, sizeof(response), 0);
         qtest_memwrite(qts, desc, rx_task, sizeof(rx_task));
-        qtest_writel(qts, DMA0 + 0x108, desc);
-        qtest_writel(qts, DMA0 + 0x100, 1);
+        qtest_writel(qts, dma + 0x108, desc);
+        qtest_writel(qts, dma + 0x100, 1);
         qtest_clock_step(qts, 100000);
-        g_assert_cmphex(qtest_readl(qts, DMA0 + 0x40), ==, 7);
+        g_assert_cmphex(qtest_readl(qts, dma + 0x40), ==, 7);
         g_assert_cmphex(qtest_readl(qts, base + 0x14) & BIT(12), ==, BIT(12));
-        g_assert_true(qtest_readl(qts, PLIC_PENDING_80) & BIT(16 + index));
-        qtest_writel(qts, DMA0 + 0x40, 7);
+        if (!rt) {
+            g_assert_true(qtest_readl(qts, PLIC_PENDING_80) & BIT(16 + index));
+        }
+        qtest_writel(qts, dma + 0x40, 7);
         qtest_writel(qts, base + 0x08, 0x1c4);
         qtest_memread(qts, dest, response, sizeof(response));
         g_assert_cmpmem(response, sizeof(response), payload, sizeof(payload));
@@ -3500,7 +3509,10 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/usb-device", test_usb_device);
     qtest_add_func("/artinchip-d33x/i2c", test_i2c);
     qtest_add_func("/artinchip-d33x/i2c-dma", test_i2c_dma);
-    qtest_add_func("/artinchip-d33x/qspi-dma", test_qspi_dma);
+    qtest_add_data_func("/artinchip-d33x/qspi-dma", GUINT_TO_POINTER(0),
+                        test_qspi_dma);
+    qtest_add_data_func("/artinchip-d33x/rt-spi-dma", GUINT_TO_POINTER(1),
+                        test_qspi_dma);
     qtest_add_func("/artinchip-d33x/sid-v21", test_sid_v21);
     qtest_add_func("/artinchip-d33x/ce-aes", test_ce_aes);
     for (unsigned index = 0; index < 10; index++) {

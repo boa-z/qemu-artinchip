@@ -396,8 +396,17 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
 
     if (s->rt_domain) {
         uint32_t gtc = s->regs[PRCM_GTC / 4];
+        uint32_t spi = s->regs[CMU_QSPI0 / 4];
+        uint32_t spi_gates = CMU_PRE | CMU_MODULE;
+        uint32_t spi_bus = CMU_AHB | CMU_RESET_N;
+        uint64_t spi_parent = s->regs[PRCM_PLL_COM / 4] & BIT(27) ?
+                              CMU_HOSC_HZ : uart_parent;
 
         cmu_v31_update_dma(s, domain_ahb);
+        clock_update_hz(s->qspi[0], (spi & spi_gates) == spi_gates ?
+                        spi_parent / (extract32(spi, 0, 5) + 1) : 0);
+        qemu_set_irq(s->qspi_enable[0], (spi & spi_bus) == spi_bus);
+        qemu_set_irq(s->qspi_reset[0], !(spi & CMU_RESET_N));
         qemu_set_irq(s->rtc_enable, s->regs[PRCM_RTC / 4] & CMU_APB);
         qemu_set_irq(s->gtc_reset, !(gtc & CMU_RESET_N));
         clock_update_hz(s->gtc, (gtc & apb_gates) == apb_gates ?

@@ -11,6 +11,15 @@ DMA0 uses request ports 49 through 52 for the four controllers' TX and RX
 FIFOs. QTest programs and reads back 128 bytes through DMA0 on each bus
 using a W25Q64 device. A separate test exercises the built-in QSPI DMA
 engine with the boot NAND device.
+
+The separate RT-domain SPI bus ``r-spi`` sits at ``0x01400000``.
+It uses PRCM offset ``0x460`` for module and AHB clocks and reset. Bit 27
+of R_PLL_COM selects the 24 MHz oscillator, with R_PLL_INT as the other
+source. The RT DMA request is 20. QTest programs and reads back 128 bytes
+on a W25Q64 attached to this bus and checks gating, reset and controller
+completion status. CPU interrupt routing and stock RT firmware use of
+the bus remain unverified.
+
 Hart 1 starts held in reset. The CMU implements the protected CPU1 reset
 control and the reset entry address used by the SDK OpenSBI HSM driver.
 The stock Demo132 kernel has SMP disabled. In direct boot, an SDK kernel
