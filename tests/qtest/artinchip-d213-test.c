@@ -2766,6 +2766,10 @@ static void test_sdmc(void)
     uint32_t rca;
     uint8_t expected[512];
     uint8_t actual[512];
+    const unsigned descriptors = 1025;
+    const uint32_t chain = DDR_BASE + 0x10000;
+    const uint32_t tail = chain + (descriptors - 1) * 16;
+    g_autofree uint32_t *entries = g_new0(uint32_t, descriptors * 4);
 
     g_assert_cmpint(fd, >=, 0);
     g_assert_cmpint(ftruncate(fd, 4 << 20), ==, 0);
@@ -2774,7 +2778,6 @@ static void test_sdmc(void)
                       "-drive if=none,format=raw,id=card,file=%s "
                       "-device sd-card,bus=sdmc1,drive=card", path);
     qtest_writel(qts, CMU_SDMC0, 0x3000);
-    qtest_writel(qts, SDMC0_BASE + SDMC_CLOCK, 1);
     qtest_writel(qts, SDMC0_BASE + SDMC_CMD, 0x80000048);
     g_assert_cmphex(qtest_readl(qts, SDMC0_BASE + SDMC_RAW), ==, 0x104);
     qtest_writel(qts, SDMC0_BASE + SDMC_RAW, 0x104);
@@ -2786,6 +2789,7 @@ static void test_sdmc(void)
     qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE + (SDMC1_IRQ / 32) * 4,
                 BIT(SDMC1_IRQ % 32));
     qtest_writel(qts, SDMC1_BASE + SDMC_CLOCK, 1);
+    qtest_writel(qts, SDMC1_BASE + SDMC_CMD, BIT(31) | BIT(21));
     qtest_writel(qts, SDMC1_BASE + SDMC_MASK, BIT(2));
     qtest_writel(qts, SDMC1_BASE + SDMC_CONTROL, BIT(4) | 7);
     g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + SDMC_CONTROL), ==, BIT(4));
@@ -2841,6 +2845,30 @@ static void test_sdmc(void)
     sdmc_send(qts, 0x240 | 17, 0);
     g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + 0x08c), ==, 0x210);
     g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + SDMC_RAW), ==, 0x804);
+
+    sdmc_send(qts, BIT(14) | BIT(6) | 12, 0);
+    qtest_writel(qts, SDMC1_BASE + 0x08c, 0x210);
+    for (unsigned index = 0; index < descriptors; index++) {
+        bool last = index == descriptors - 1;
+
+        entries[index * 4] = cpu_to_le32(BIT(31) | (last ? BIT(2) : BIT(4)) |
+                                         (index == 0 ? BIT(3) : 0));
+        entries[index * 4 + 1] = cpu_to_le32(sizeof(expected));
+        entries[index * 4 + 2] = cpu_to_le32(buffer + (last ? 512 : 0));
+        entries[index * 4 + 3] = cpu_to_le32(last ? 0 :
+                                              chain + (index + 1) * 16);
+    }
+    qtest_memwrite(qts, chain, entries, descriptors * 16);
+    qtest_writel(qts, buffer + 512, UINT32_MAX);
+    qtest_writel(qts, SDMC1_BASE, descriptors);
+    qtest_writel(qts, SDMC1_BASE + 0x088, chain);
+    sdmc_send(qts, BIT(12) | BIT(9) | BIT(6) | 18, 0);
+    g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + 0x08c), ==, 0x102);
+    g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + 0x028), ==,
+                    descriptors * 512);
+    g_assert_cmphex(qtest_readl(qts, tail), ==, BIT(2));
+    g_assert_cmphex(qtest_readl(qts, buffer + 512), ==, 0);
+
     qtest_writel(qts, CMU_SDMC1, 0);
     qtest_writel(qts, CMU_SDMC1, 0x3100);
     g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + SDMC_RAW), ==, 0);

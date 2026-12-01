@@ -1230,6 +1230,7 @@ static void test_sdmc_routes(void)
         qtest_writel(qts, base + SDMC_CONTROL, 0x17);
         g_assert_cmphex(qtest_readl(qts, base + SDMC_CONTROL), ==, 0x10);
         qtest_writel(qts, base + SDMC_CLOCK, 1);
+        qtest_writel(qts, base + SDMC_CMD, BIT(31) | BIT(21));
         qtest_writel(qts, base + SDMC_INT_ENABLE, 0x100);
         qtest_writel(qts, base + SDMC_CMD, 0x80000048);
         g_assert_cmphex(qtest_readl(qts, base + SDMC_INT_RAW), ==, 0x104);
