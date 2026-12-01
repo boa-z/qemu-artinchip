@@ -17,6 +17,9 @@
 
 #define DVP_REGS  (0x164 / 4)
 #define DVP_CTL   0x000
+#define DVP_IN0_CTL 0x004
+#define DVP_V22_CH_IRQ 0x00c
+#define DVP_V21_CH_IRQ 0x01c
 #define DVP_IEN   0x100
 #define DVP_ISTA  0x104
 #define DVP_ICFG  0x108
@@ -40,6 +43,8 @@
 #define DVP_SHA1  0x15c
 #define DVP_SHAST 0x160
 #define DVP_VERT  0xffc
+#define DVP_V21 21
+#define DVP_V22 22
 
 #define DVP_FRAME BIT(1)
 #define DVP_LINE  BIT(2)
@@ -57,6 +62,7 @@ struct ArtInChipDVP {
     qemu_irq irq;
     QEMUTimer *finish;
     uint32_t version;
+    uint8_t layout;
     uint32_t regs[DVP_REGS];
     uint32_t pending_addr[2], pending_stride[2], active_stride[2];
     bool pending;
@@ -68,6 +74,14 @@ static void dvp_irq(ArtInChipDVP *s)
                  (s->regs[DVP_IEN / 4] & s->regs[DVP_ISTA / 4]));
 }
 
+static void dvp_event(ArtInChipDVP *s, unsigned flags)
+{
+    s->regs[DVP_ISTA / 4] |= flags;
+    if (s->layout == DVP_V22 && (flags & s->regs[DVP_IEN / 4])) {
+        s->regs[DVP_V22_CH_IRQ / 4] |= BIT(0);
+    }
+}
+
 static void dvp_latch(ArtInChipDVP *s)
 {
     if (s->pending) {
@@ -77,7 +91,7 @@ static void dvp_latch(ArtInChipDVP *s)
         s->active_stride[1] = s->pending_stride[1];
         s->regs[DVP_SHAST / 4] = s->active_stride[0];
         s->pending = false;
-        s->regs[DVP_ISTA / 4] |= DVP_UPDATE;
+        dvp_event(s, DVP_UPDATE);
     }
 }
 
@@ -86,8 +100,9 @@ static void dvp_done(void *opaque)
     ArtInChipDVP *s = opaque;
 
     s->regs[DVP_CUR / 4] = (s->regs[DVP_CUR / 4] + 1) & 0x3fff;
-    s->regs[DVP_ISTA / 4] |= DVP_FRAME;
-    if (!(s->regs[DVP_CTL / 4] & BIT(3))) {
+    dvp_event(s, DVP_FRAME);
+    if (!(s->regs[DVP_CTL / 4] & BIT(3)) &&
+        !(s->layout == DVP_V21 && (s->regs[DVP_NUM / 4] & BIT(31)))) {
         s->regs[DVP_CAP / 4] = 0;
     }
     dvp_latch(s);
@@ -115,10 +130,12 @@ static bool dvp_plane(hwaddr addr, unsigned stride, unsigned bytes,
 static bool dvp_copy(ArtInChipDVP *s, const DigitalVideoFrame *frame)
 {
     MemTxAttrs attrs = { .memory = true };
-    unsigned control = s->regs[DVP_CTL / 4];
-    unsigned input = extract32(control, 4, 3);
+    bool v21 = s->layout == DVP_V21;
+    unsigned control = s->regs[(v21 ? DVP_IN0_CTL : DVP_CTL) / 4];
+    unsigned input = extract32(control, v21 ? 8 : 4, 3);
     unsigned output = extract32(control, 12, 3);
-    unsigned seq = extract32(control, 8, 2);
+    unsigned seq = extract32(control, v21 ? 16 : 8, 2);
+    bool chroma_plane = output == 1 || output == 2;
     unsigned hor = s->regs[DVP_OH / 4], ver = s->regs[DVP_OV / 4];
     unsigned bytes = (hor >> 16) + 1, height = (ver >> 16) + 1;
     unsigned x = hor & 0x7fff, y = ver & 0x7fff;
@@ -129,13 +146,14 @@ static bool dvp_copy(ArtInChipDVP *s, const DigitalVideoFrame *frame)
     unsigned stride0 = s->active_stride[0], stride1 = s->active_stride[1];
     uint8_t luma[4096], chroma[4096];
 
-    if (input > 2 || input != frame->encoding || output > 2 ||
+    if (input > 2 || input != frame->encoding ||
+        output > (s->layout == DVP_V22 ? 3 : 2) ||
         !width || width > sizeof(luma) || height > 4096 ||
         (input && ((bytes | x) & 3)) || (!input && output) ||
         (output == 2 && (height & 1)) || x + bytes > frame->width * bpp ||
         y + height > frame->height || frame->stride < frame->width * bpp ||
         !dvp_plane(first, stride0, output ? width : bytes, height) ||
-        (output && !dvp_plane(second, stride1, width, uv_rows))) {
+        (chroma_plane && !dvp_plane(second, stride1, width, uv_rows))) {
         return false;
     }
     for (unsigned row = 0; row < height; row++) {
@@ -157,7 +175,7 @@ static bool dvp_copy(ArtInChipDVP *s, const DigitalVideoFrame *frame)
                              line, output ? width : bytes, attrs) != MEMTX_OK) {
             return false;
         }
-        if (output && (output == 1 || !(row & 1)) &&
+        if (chroma_plane && (output == 1 || !(row & 1)) &&
             dma_memory_write(&address_space_memory,
                              second + (row >> (output == 2)) * stride1,
                              chroma, width, attrs) != MEMTX_OK) {
@@ -165,7 +183,7 @@ static bool dvp_copy(ArtInChipDVP *s, const DigitalVideoFrame *frame)
         }
     }
     s->regs[DVP_RD0 / 4] = first;
-    s->regs[DVP_RD1 / 4] = output ? second : 0;
+    s->regs[DVP_RD1 / 4] = chroma_plane ? second : 0;
     return true;
 }
 
@@ -175,19 +193,23 @@ static void dvp_frame(Object *obj, const DigitalVideoFrame *frame)
     unsigned line = extract32(s->regs[DVP_ICFG / 4], 16, 15);
 
     if (!clock_is_enabled(s->clock) || !(s->regs[DVP_CTL / 4] & 1) ||
-        !(s->regs[DVP_CAP / 4] & 1)) {
+        !(s->regs[DVP_CAP / 4] & 1) ||
+        (s->layout == DVP_V21 && !(s->regs[DVP_IN0_CTL / 4] & BIT(0)))) {
         return;
     }
     if (timer_pending(s->finish)) {
-        s->regs[DVP_ISTA / 4] |= DVP_FULL;
-    } else if (!dvp_copy(s, frame)) {
-        s->regs[DVP_ISTA / 4] |= DVP_ERROR;
+        dvp_event(s, DVP_FULL);
+    } else if ((s->layout == DVP_V21 &&
+                extract32(s->regs[DVP_IN0_CTL / 4], 4, 2)) ||
+               (s->layout == DVP_V22 && (s->regs[DVP_CTL / 4] & BIT(16))) ||
+               !dvp_copy(s, frame)) {
+        dvp_event(s, DVP_ERROR);
     } else {
         s->regs[DVP_IH / 4] = frame->width << 16 |
                               (frame->bottom_field ? BIT(6) : 0);
         s->regs[DVP_IV / 4] = frame->height << 16;
         if (line < frame->height) {
-            s->regs[DVP_ISTA / 4] |= DVP_LINE;
+            dvp_event(s, DVP_LINE);
         }
         timer_mod_ns(s->finish,
                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + SCALE_MS);
@@ -205,6 +227,9 @@ static uint64_t dvp_read(void *opaque, hwaddr offset, unsigned size)
     if (offset == DVP_VERT) {
         return s->version;
     }
+    if (s->layout == DVP_V21 && offset == DVP_V21_CH_IRQ) {
+        return !!(s->regs[DVP_ISTA / 4] & s->regs[DVP_IEN / 4]);
+    }
     return offset < sizeof(s->regs) ? s->regs[offset / 4] : 0;
 }
 
@@ -218,9 +243,25 @@ static void dvp_write(void *opaque, hwaddr offset, uint64_t value,
     }
     switch (offset) {
     case DVP_CTL:
-        s->regs[offset / 4] = value & 0x737d;
+        if (s->layout == DVP_V21) {
+            s->regs[offset / 4] = value & 0xfffd;
+        } else if (s->layout == DVP_V22) {
+            s->regs[offset / 4] = value & 0xffef7f7d;
+        } else {
+            s->regs[offset / 4] = value & 0x737d;
+        }
         if ((value & BIT(1)) || !(value & 1)) {
             timer_del(s->finish);
+        }
+        break;
+    case DVP_IN0_CTL:
+        if (s->layout == DVP_V21) {
+            s->regs[offset / 4] = value & 0x5f777737;
+        }
+        break;
+    case DVP_V22_CH_IRQ:
+        if (s->layout == DVP_V22) {
+            s->regs[offset / 4] &= ~value;
         }
         break;
     case DVP_CAP:
@@ -345,6 +386,7 @@ static const VMStateDescription vmstate_dvp = {
 
 static const Property dvp_properties[] = {
     DEFINE_PROP_UINT32("version", ArtInChipDVP, version, 0x100),
+    DEFINE_PROP_UINT8("layout", ArtInChipDVP, layout, 0),
 };
 
 static void dvp_class_init(ObjectClass *klass, const void *data)

@@ -11,6 +11,7 @@
 #include "hw/core/split-irq.h"
 #include "hw/display/artinchip_de.h"
 #include "hw/display/artinchip_dsi.h"
+#include "hw/display/artinchip_dvp.h"
 #include "hw/display/artinchip_ge.h"
 #include "hw/display/artinchip_ve.h"
 #include "hw/dma/artinchip_dma.h"
@@ -88,6 +89,7 @@ static const D12PPeripheral peripherals[] = {
     { "i2c0", TYPE_ARTINCHIP_I2C, 0x18720000, 126, 1, "clock" },
     { "i2c1", TYPE_ARTINCHIP_I2C, 0x18721000, 127, 1, "clock" },
     { "dsi", TYPE_ARTINCHIP_DSI, 0x18820000, 56, 1, "clock" },
+    { "dvp", TYPE_ARTINCHIP_DVP, 0x18830000, 57, 1, "clock" },
     { "de", TYPE_ARTINCHIP_DE, 0x18a00000, 59, 1, "bus-clock" },
     { "ge", TYPE_ARTINCHIP_GE, 0x18b00000, 60, 1, "clock" },
     { "ve", TYPE_ARTINCHIP_VE, 0x18c00000, 61, 1, "clock" },
@@ -257,6 +259,10 @@ static void d12p_realize(DeviceState *dev, Error **errp)
         switch (p->address) {
         case 0x18403000:
             qdev_prop_set_uint32(device, "version", 0x201);
+            break;
+        case 0x18830000:
+            qdev_prop_set_uint8(device, "layout", 22);
+            qdev_prop_set_uint32(device, "version", 0);
             break;
         case 0x10000000:
             qdev_prop_set_bit(device, "v30", true);

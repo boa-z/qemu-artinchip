@@ -66,6 +66,8 @@ static const CMUClock clocks[] = {
     { "uart3", 0x84c, CMU_PRE | CMU_MODULE | CMU_APB, 4, 6 },
     { "uart4", 0x850, CMU_PRE | CMU_MODULE | CMU_APB, 4, 6 },
     { "dsi", 0x888, CMU_PRE | CMU_MODULE | CMU_APB, 0x28, 3 },
+    { "dvp", 0x890, CMU_PRE | CMU_MODULE | CMU_APB | CMU_AXI | CMU_RESET_N,
+      4, 4 },
     { "de", 0x8c0, CMU_PRE | CMU_MODULE | CMU_APB | CMU_AXI, 4, 4 },
     { "ge", 0x8c4, CMU_PRE | CMU_MODULE | CMU_APB | CMU_AXI, 4, 4 },
     { "ve", 0x8c8, CMU_PRE | CMU_MODULE | CMU_APB | CMU_AXI, 4, 4 },
