@@ -81,9 +81,15 @@ four successive edges, with independent polarity and counter reset on
 each event. It supports continuous and one-shot capture, input edge
 division, and the internal routes from EPWM0–5 A/B. The stock Demo132
 kernel's PWM capture driver measures an internally routed EPWM signal
-when the CAP node is enabled in a diagnostic device tree. The external
-input is available to device tests through named GPIO inputs. Board pinmux
-routing, input filtering, DMA and CAP PWM output remain pending.
+when the CAP node is enabled in a diagnostic device tree. The AP GPIO
+pinmux routes alternative PD, PE and PF pads to their CAP channels.
+QTest drives the pad signals and checks capture counts, glitch rejection,
+clock gating and migration partway through a sample window. The optional
+pre-filter and sample window use the PWMCS clock. Sampling starts on the
+first transition after idle, with zero filter stages delivering edges
+immediately. Simultaneously selected pads are combined as a logical OR.
+The sampling phase and multiple-pad selection have not been checked on
+hardware. CAP DMA and CAP PWM output remain pending.
 
 The eight application UARTs and two RT UARTs use the ArtInChip UART model.
 Serial backends are assigned in

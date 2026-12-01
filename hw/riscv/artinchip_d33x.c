@@ -369,6 +369,11 @@ static DeviceState *artinchip_d33x_rt_init(ArtInChipD33xState *soc,
 static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
 {
     static const unsigned rt_pwm_channels[] = { 0, 2 };
+    static const ArtInChipGPIOInputMux cap_pins[][5] = {
+        { { 3, 0, 10 }, { 3, 3, 10 }, { 4, 4, 7 }, { 5, 0, 9 }, { 5, 25, 7 } },
+        { { 3, 1, 10 }, { 3, 4, 10 }, { 4, 5, 7 }, { 5, 1, 9 }, { 5, 26, 7 } },
+        { { 3, 2, 10 }, { 3, 5, 10 }, { 4, 6, 7 }, { 5, 2, 9 }, { 5, 27, 7 } },
+    };
     ArtInChipD33xState *soc = ARTINCHIP_D33X(dev);
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *plic;
@@ -399,6 +404,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *gtc = qdev_new(TYPE_ARTINCHIP_GTC);
     DeviceState *wri = qdev_new(TYPE_ARTINCHIP_WRI);
     DeviceState *wdt = qdev_new(TYPE_ARTINCHIP_WDT);
+    DeviceState *gpio;
     DeviceState *rt_gpio;
     DeviceState *rt_clic = NULL;
     char plic_contexts[] = "MS,MS";
@@ -452,7 +458,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                              true);
 
 
-    artinchip_d33x_gpio(soc, plic, "gpio", D33X_GPIO_BASE, 100, 8);
+    gpio = artinchip_d33x_gpio(soc, plic, "gpio", D33X_GPIO_BASE, 100, 8);
     rt_gpio = artinchip_d33x_gpio(soc, plic, "rt-gpio", D33X_RT_GPIO_BASE,
                                   20, 2);
     soc->boot_strap = qdev_get_gpio_in_named(rt_gpio, "pin-in", 4);
@@ -634,6 +640,11 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(cap), 1, D33X_EPWM_GLOBAL_BASE, 1);
     sysbus_connect_irq(SYS_BUS_DEVICE(cap), 0,
                        qdev_get_gpio_in(plic, D33X_CAP_IRQ));
+    for (unsigned index = 0; index < ARRAY_SIZE(cap_pins); index++) {
+        artinchip_gpio_connect_mux_input(gpio,
+            qdev_get_gpio_in_named(cap, "capture-in", index),
+            cap_pins[index], ARRAY_SIZE(cap_pins[index]));
+    }
     for (unsigned index = 0; index < ARTINCHIP_CAP_EPWM_INPUTS; index++) {
         qdev_connect_gpio_out_named(epwm, "pwm", index,
                                    qdev_get_gpio_in_named(cap, "epwm-in",
