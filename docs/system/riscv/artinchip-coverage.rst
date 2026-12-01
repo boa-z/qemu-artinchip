@@ -51,7 +51,9 @@ was used. Real-board comparison for these paths remains unverified.
      - SDK PBP2, XSPI and PSRAM on D126FxR NOR boot. QTest LUT
        and mapped data path.
    * - PWM and timers
-     - Partial EPWM. PWM, CAP, QEP and FAULT missing.
+     - Partial EPWM and three CAP v1.0 channels. QTest checks pad and
+       EPWM capture, clock gating, PLIC, reset and migration.
+       PWM, QEP and FAULT missing.
      - Six EPWM and three CAP channels. SDK internal EPWM capture. QTest
        CAP pad mux and filter, AP XPWM0–7 and RT PWM0–3 waveforms, and
        GPT0–3 automatic counting. QEP and additional IRQ/DMA routes missing.
@@ -135,6 +137,21 @@ pressure-detection and sample-period register differences. DVP reuse has
 a separate version boundary. D21x and D13x use v1.0 and v1.1, and D12P
 selects v2.2 with a different capture register layout.
 
+The D13x SDK lists SDFM0–3 on PA4–7 and PA12–15, with a PWMCS/SDFM
+divider at CMU offset ``0x0240`` and an SDFM gate at ``0x087c``.
+It lists QOUT0/1 A, B and Z signals on PD4–9. These chip pad mux
+definitions leave board routing and QFN88 availability to be verified.
+The D12P audio HAL uses DMA request 35 for both playback and DMIC capture,
+with separate FIFO addresses. JY6311 control is on I2C1 with the external
+amplifier enabled through PE17. The D126 helloworld defconfig selects
+the external JY6311 path.
+
+The Demo132 kernel configuration enables the DVP v2.1 driver and disables
+ArtInChip MIPI DSI and LVDS transmit drivers. Its board DTS disables both
+DVP and DSI1. The common DTSI links DSI1 to D-PHY1 but describes
+D-PHY1 as an RX PHY. The PHY mode and display routing require separate
+validation when enabling a second output.
+
 D12P CAN FD uses a byte-addressed command and interrupt block at offsets
 ``0xa0``–``0xbf`` and separate transmit and receive windows. Its register
 interface differs from the D33x Bosch M_CAN and its Message RAM. The
@@ -144,7 +161,7 @@ Validation snapshot
 -------------------
 
 * **PASS** RV32 and RV64 system builds and the four board QTest suites.
-  D126, D133CBV, D213 and D33x ran 35, 47, 69 and 71 cases respectively.
+  D126, D133CBV, D213 and D33x ran 35, 47, 71 and 71 cases respectively.
   The tests include functional data transfers, CMU reset and interrupt
   paths. The D33x peripheral migration test covers in-flight GPT and
   other existing device state.
@@ -152,21 +169,22 @@ Validation snapshot
   D126 NOR, D133CBV NOR and NAND with repeat PBP boot, D213 stock Linux
   and RT-Thread NAND, and D33x stock NAND with experimental DDR training.
   The two independent C907FD and E907FD suites ran three additional cases.
-* **PASS** ASan and UBSan device suites ran 220 cases across four boards.
+* **PASS** ASan and UBSan ran 222 board QTest cases and two I2S migration
+  cases.
   **SKIP** The two AVC cases requiring libavcodec and libavutil were
   excluded from that build and exercised by the ordinary build.
-* **PASS** Same-version D126 and D133CBV migration experiments restored
-  I2S0 with two queued transmit PCM words and a pending frame timer. Both
-  words arrived in the target receive FIFO in order.
+* **PASS** D126 and D133CBV I2S0 migration QTests restored two pending
+  PCM words and a frame timer. Both words reached the target receive FIFO
+  in order. D133CBV also retained its audio divider.
 * **SKIP** Physical-board comparisons, stock firmware data transfers on
-  the new QSPI buses, I2S nodes and DVP, D126 XPWM pad waveforms and
-  automated migration coverage for the newly connected instances.
+  the new QSPI buses, I2S nodes and DVP, and D126 XPWM pad waveforms.
 
 From a build directory configured for both RISC-V system targets, run::
 
   ninja qemu-system-riscv32 qemu-system-riscv64
   ./run meson test --print-errorlogs \
       qtest-riscv32/artinchip-d126-test qtest-riscv32/artinchip-d13x-test \
+      qtest-riscv32/artinchip-i2s-migration-test \
       qtest-riscv64/artinchip-d213-test qtest-riscv64/artinchip-d33x-test \
       func-riscv32-artinchip_d126 func-riscv32-artinchip_d13x \
       func-riscv64-artinchip_d213 func-riscv64-artinchip_d33x \

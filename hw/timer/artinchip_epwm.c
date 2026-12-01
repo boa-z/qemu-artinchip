@@ -6,6 +6,7 @@
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
+#include "hw/timer/artinchip_cap.h"
 #include "hw/timer/artinchip_epwm.h"
 #include "migration/vmstate.h"
 
@@ -46,6 +47,7 @@
 #define EPWM_CONFIG_MASK (EPWM_STOP_INITIAL | EPWM_STOP_RANGE | 0x1f8b)
 #define EPWM_DOWN_WRAP UINT32_MAX
 #define EPWM_CHANNEL_MASK MAKE_64BIT_MASK(0, EPWM_CHANNELS)
+#define EPWM_V10_CAP_CLOCK_SHIFT 16
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipEPWM, ARTINCHIP_EPWM)
 
@@ -80,6 +82,7 @@ struct ArtInChipEPWM {
     ArtInChipEPWMChannel channels[EPWM_CHANNELS];
     qemu_irq pwm[EPWM_CHANNELS * 2];
     qemu_irq adc_trigger[2];
+    qemu_irq cap_clock[ARTINCHIP_CAP_CHANNELS];
     qemu_irq irq;
     uint32_t global_enable;
     uint32_t global_clock;
@@ -536,6 +539,15 @@ static void epwm_channel_reset(ArtInChipEPWMChannel *channel)
     epwm_reschedule(channel, 0);
 }
 
+static void epwm_v10_update_cap_clock(ArtInChipEPWM *s)
+{
+    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+        qemu_set_irq(s->cap_clock[index],
+                     extract32(s->global_clock,
+                               EPWM_V10_CAP_CLOCK_SHIFT + index, 1));
+    }
+}
+
 static uint64_t epwm_global_read(void *opaque, hwaddr offset, unsigned size)
 {
     ArtInChipEPWM *s = opaque;
@@ -570,6 +582,11 @@ static void epwm_global_write(void *opaque, hwaddr offset, uint64_t value,
     }
     if (offset == (s->v10 ? EPWM_GLOBAL_CLOCK_V10 : EPWM_GLOBAL_CLOCK)) {
         s->global_clock = value & EPWM_CHANNEL_MASK;
+        if (s->v10) {
+            s->global_clock |= value & MAKE_64BIT_MASK(EPWM_V10_CAP_CLOCK_SHIFT,
+                                                      ARTINCHIP_CAP_CHANNELS);
+            epwm_v10_update_cap_clock(s);
+        }
         epwm_update(s);
         return;
     }
@@ -617,6 +634,9 @@ static void epwm_reset(Object *obj, ResetType type)
 
     s->global_enable = 0;
     s->global_clock = 0;
+    if (s->v10) {
+        epwm_v10_update_cap_clock(s);
+    }
     s->global_reset = EPWM_CHANNEL_MASK;
     for (unsigned index = 0; index < EPWM_CHANNELS; index++) {
         epwm_channel_reset(&s->channels[index]);
@@ -650,6 +670,8 @@ static void epwm_init(Object *obj)
     qdev_init_gpio_in_named(dev, epwm_reset_in, "reset", 1);
     qdev_init_gpio_out_named(dev, s->pwm, "pwm", EPWM_CHANNELS * 2);
     qdev_init_gpio_out_named(dev, s->adc_trigger, "adc-trigger", 2);
+    qdev_init_gpio_out_named(dev, s->cap_clock, "cap-clock-enable",
+                            ARTINCHIP_CAP_CHANNELS);
     memory_region_init_io(&s->channels_mmio, obj, &epwm_ops, s,
                           "artinchip-epwm", 0xc00);
     memory_region_init_io(&s->global_mmio, obj, &epwm_global_ops, s,

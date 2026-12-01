@@ -27,7 +27,10 @@ subject to the contribution restrictions in
 
 The D13x and D12P I2S0 experiments reuse the same PCM FIFO and DMA model
 as D21x and D33x. The board bindings retain the separate CMU clock trees
-and DMA numbering. The Luban-Lite CAN FD HAL exposes distinct RX/TX
+and DMA numbering. A downstream QTest verifies migration of queued PCM
+and a pending frame timer on both RV32 boards. D21x CAP v1.0 reuses the
+capture logic with separate bus/module clocks and v1.0 clock bits in
+the shared PWMCS window. The Luban-Lite CAN FD HAL exposes distinct RX/TX
 windows and byte-wide control registers on D12P. The D33x Bosch M_CAN
 register and Message RAM model cannot be used for that interface.
 
