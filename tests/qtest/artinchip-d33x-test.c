@@ -387,8 +387,17 @@ static void test_ce_aes(void)
         0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7,
         0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
     };
+    const uint8_t xts_cipher[] = {
+        0xc4, 0x54, 0x18, 0x5e, 0x6a, 0x16, 0x93, 0x6e,
+        0x39, 0x33, 0x40, 0x38, 0xac, 0xef, 0x83, 0x8b,
+        0xfb, 0x18, 0x6f, 0xff, 0x74, 0x80, 0xad, 0xc4,
+        0x28, 0x93, 0x82, 0xec, 0xd6, 0xd3, 0x94, 0xf0,
+    };
+    const uint8_t xts_tweak[16] = { 0x33, 0x33, 0x33, 0x33, 0x33 };
+    uint8_t xts_key[32], xts_plain[32], xts_actual[32];
+    uint32_t tail[16];
     uint8_t next_counter[sizeof(counter)];
-    const uint32_t task[] = {
+    uint32_t task[] = {
         [0] = cpu_to_le32(BIT(20)), [1] = cpu_to_le32(key_addr),
         [9] = cpu_to_le32(3), [10] = cpu_to_le32(sizeof(plain)),
         [11] = cpu_to_le32(src), [12] = cpu_to_le32(sizeof(plain)),
@@ -436,10 +445,50 @@ static void test_ce_aes(void)
     qtest_memread(qts, counter_in, actual, sizeof(actual));
     g_assert_cmpmem(actual, sizeof(actual), counter, sizeof(counter));
 
-    qtest_writel(qts, CE + 12, BIT(31) | 0x03);
+    qtest_writel(qts, CE + 12, BIT(31) | 0x04);
     g_assert_cmphex(qtest_readl(qts, CE + 20), ==, 1);
     qtest_memread(qts, dst, actual, sizeof(actual));
     g_assert_cmpmem(actual, sizeof(actual), ctr_cipher, sizeof(ctr_cipher));
+
+    memset(xts_key, 0x11, 16);
+    memset(xts_key + 16, 0x22, 16);
+    memset(xts_plain, 0x44, sizeof(xts_plain));
+    qtest_memwrite(qts, key_addr, xts_key, sizeof(xts_key));
+    qtest_memwrite(qts, counter_in, xts_tweak, sizeof(xts_tweak));
+    qtest_memwrite(qts, src, xts_plain, sizeof(xts_plain));
+    task[0] = cpu_to_le32(BIT(20) | 3);
+    task[2] = cpu_to_le32(counter_in);
+    task[9] = cpu_to_le32(1);
+    task[15] = cpu_to_le32(desc + sizeof(task));
+    memcpy(tail, task, sizeof(tail));
+    tail[9] = cpu_to_le32(2);
+    tail[11] = cpu_to_le32(src + 16);
+    tail[13] = cpu_to_le32(dst + 16);
+    tail[15] = 0;
+    qtest_memwrite(qts, desc, task, sizeof(task));
+    qtest_memwrite(qts, desc + sizeof(task), tail, sizeof(tail));
+    qtest_writel(qts, CE + 12, BIT(31) | 3);
+    g_assert_cmphex(qtest_readl(qts, CE + 20), ==, 0);
+    qtest_memread(qts, dst, xts_actual, sizeof(xts_actual));
+    g_assert_cmpmem(xts_actual, sizeof(xts_actual),
+                    xts_cipher, sizeof(xts_cipher));
+
+    qtest_writel(qts, desc, BIT(20) | BIT(8) | 3);
+    qtest_writel(qts, desc + 36, 3);
+    qtest_writel(qts, desc + 44, dst);
+    qtest_writel(qts, desc + 48, sizeof(xts_cipher));
+    qtest_writel(qts, desc + 52, dst);
+    qtest_writel(qts, desc + 56, sizeof(xts_cipher));
+    qtest_writel(qts, desc + 60, 0);
+    qtest_writel(qts, CE + 12, BIT(31) | 3);
+    g_assert_cmphex(qtest_readl(qts, CE + 20), ==, 0);
+    qtest_memread(qts, dst, xts_actual, sizeof(xts_actual));
+    g_assert_cmpmem(xts_actual, sizeof(xts_actual),
+                    xts_plain, sizeof(xts_plain));
+    qtest_writel(qts, desc + 36, 2);
+    qtest_writel(qts, CE + 12, BIT(31) | 3);
+    g_assert_cmphex(qtest_readl(qts, CE + 20), ==, 2);
+
     qtest_writel(qts, CE + 8, desc + 4);
     qtest_writel(qts, CE + 12, BIT(31));
     g_assert_cmphex(qtest_readl(qts, CE + 20), ==, 8);

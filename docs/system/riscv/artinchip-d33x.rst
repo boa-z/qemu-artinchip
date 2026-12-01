@@ -85,12 +85,16 @@ and module clocks. The virtual fuses default to blank and can be seeded
 with the SID model's properties for testing. Fuse programming and
 board-specific fuse contents are outside the model.
 The CE v3.0 node uses the shared ArtInChip CE model with CMU gating,
-reset and PLIC interrupt 67. The model executes AES ECB, CBC and CTR
-with user-provided keys through DDR descriptors. QTest checks ciphertext,
+reset and PLIC interrupt 67. The model executes AES ECB, CBC, CTR and
+whole-block XTS with user-provided keys through DDR descriptors. For XTS,
+the first descriptor supplies the initial tweak and subsequent descriptors
+advance it within the same task. QTest checks XTS ciphertext across two
+descriptors, in-place decryption and malformed chain flags. It also checks
 CTR counter writeback, interrupt acknowledgement, reset, and pending error
-state across migration. The SDK Linux driver passes AES-128 encryption
-and decryption known-answer tests via AF_ALG for all three modes. The model uses
+state across migration. The SDK Linux driver passes AES-128 encryption and
+decryption known-answer tests via AF_ALG for these four modes. The model uses
 synchronous descriptor execution and the shared model's version value.
+XTS ciphertext stealing for a partial final block remains unsupported.
 Secure SRAM, eFuse-backed keys, the hardware task queue and other CE v3.0
 algorithms remain unverified or unimplemented.
 USB Host0 and Host1 share the ArtInChip EHCI/OHCI wrapper and use the CMU
