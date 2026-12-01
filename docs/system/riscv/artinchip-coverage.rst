@@ -1,9 +1,9 @@
 ArtInChip peripheral coverage
 =============================
 
-This inventory describes the downstream D213ECV, D33x Demo132, D133CBV,
-and D126FxR machines. The D21x and D33x reference inventories are the Luban
-``target/d211/common/module.csv`` and ``target/d33x/common/module.csv`` tables
+This inventory describes the downstream D213ECV, D33x Demo132 and Demo,
+D133CBV, and D126FxR machines. The D21x and D33x reference inventories are
+the Luban ``target/d211/common/module.csv`` and ``target/d33x/common/module.csv`` tables
 and their DTSI files. The D13x and D12P references are the Luban-Lite
 ``bsp/artinchip/sys/<soc>/include/aic_*.h`` headers, clock and reset tables,
 and board pinmux sources. SoC instances and signals are checked independently
@@ -44,8 +44,9 @@ was used. Real-board comparison for these paths remains unverified.
    * - External RAM
      - DDRC and PHY register state and configuration handshakes. Vendor
        PBP DDR initialization remains incomplete.
-     - DDRC DFI handshake. Diagnostic DDR PHY training replay. Original
-       cold boot still requires the experimental model.
+     - DDRC DFI handshake. Diagnostic DDR PHY training replay for stock
+       128 MiB Demo132 and 256 MiB Demo NAND. Demo maps up to 2048 MiB
+       external DDR, with QTest covering mapping and ROM boundaries.
      - SDK NAND and NOR PBP boot to MSH. Shared XSPI APS3208K model.
        QTest ID, mode-register transfers, mapped PSRAM, errors and reset.
      - SDK PBP2, XSPI and PSRAM on D126FxR NOR boot. QTest LUT
@@ -81,9 +82,10 @@ was used. Real-board comparison for these paths remains unverified.
    * - Display and input
      - QTest DE/LVDS, GE and DVP. SDK LVDS framebuffer. LCD RGB/DBI
        and MIPI DSI/CSI missing.
-     - SDK ARTVG, DE Port 0, DSI0/D-PHY0 and EK79007AD. Port 1,
-       DSI1/D-PHY1, LCD0/1, LVDS TX/RX, CSI, DSI RX, DVP, DIT and TVE
-       missing.
+     - SDK ARTVG, DE Port 0, DSI0/D-PHY0 and EK79007AD. Demo LCD0
+       24-bit RGB QTest scanout and SDK DRM framebuffer registration.
+       Port 1, DSI1/D-PHY1, LCD1, DBI, LVDS TX/RX, CSI, DSI RX, DVP,
+       DIT and TVE missing.
      - QTest DE/LVDS, GE and DVP v1.1 pixel DMA. LCD RGB/DBI and MIPI
        DSI/CSI missing.
      - DE/GE and MIPI DSI. LCD RGB/DBI and DVP missing.

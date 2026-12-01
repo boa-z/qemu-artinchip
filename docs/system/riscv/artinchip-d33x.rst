@@ -1,5 +1,111 @@
-ArtInChip D33x Demo132 NAND (``artinchip-d33x-demo132-nand``)
-============================================================
+ArtInChip D33x boards
+======================
+
+Demo NAND and external DDR (``artinchip-d33x-demo``)
+---------------------------------------------------
+
+The Demo machine uses the same D33x SoC and two C907FD application harts as
+Demo132. The stock ``d33x_demo_nand_defconfig`` board has 256 MiB DDR3,
+an R_UART0 console, a 1024×600 24-bit parallel RGB panel on DE Port 0,
+and an active-high PR2 backlight. The GT911 touchscreen uses I2C1 address
+``0x5d``, PA16 reset and PA17 falling-edge interrupt. The LCD0 CMU gate
+and reset control RGB0. QTest checks the pixels read from DDR by DE and
+presented through RGB0, output blanking when the LCD0 clock is gated,
+and register reset. Serial RGB, DBI and programmable signal routing
+remain unmodeled.
+
+.. list-table:: Luban D33x variants
+   :header-rows: 1
+
+   * - Defconfig
+     - Media
+     - DDR3
+     - Panel link
+   * - ``d33x_demo132_nand_defconfig``
+     - SPI NAND
+     - 128 MiB
+     - DSI0
+   * - ``d33x_demo_nand_defconfig``
+     - SPI NAND
+     - 256 MiB
+     - RGB0
+   * - ``d33x_demo_nor_defconfig``
+     - SPI NOR
+     - 256 MiB
+     - RGB0
+   * - ``d33x_demo_falcon_nor_defconfig``
+     - SPI NOR
+     - 256 MiB
+     - RGB0
+   * - ``d33x_demo_mmc_defconfig``
+     - MMC
+     - 256 MiB
+     - RGB0
+
+The last three configurations share the Demo DDR and panel wiring. NOR
+and MMC reset boot remain open. Falcon Mode is selected by the firmware.
+
+The Demo machine accepts ``-m`` from 64 MiB through 2048 MiB in whole MiB.
+This controls the mapped external DDR capacity beginning at ``0x40000000``.
+For a ROM with space at the end of the 48 KiB Boot ROM region, QEMU writes
+a little-endian board signature and capacity to the last eight bytes.
+The common NAND ROM bounds the SPL header by this capacity, and then
+bounds loading by the usable capacity that PBP2 publishes in WRI. A ROM
+without a board descriptor uses the legacy 128 MiB limit. The Demo132
+machine continues to require 128 MiB. QTest checks the ROM parameters
+and end of RAM at 256 MiB, 512 MiB and 2048 MiB. An external-DDR board
+also needs PBP2 parameters matching its device, geometry and clock.
+Only the 128 MiB and 256 MiB SDK images have been boot-tested. DDR PHY
+training for other parts and capacities remains unverified.
+
+From the Luban SDK root, run ``make d33x_demo_nand_defconfig`` and
+``make``. From the QEMU source root, import the SDK output and build the
+common ROM using the SDK cross compiler or an equivalent RV64 compiler::
+
+  sdk=/path/to/luban-d33x
+  out=$sdk/output/d33x_demo_nand
+  work=/path/to/existing/work-directory
+  cross=$out/host/bin/riscv64-unknown-linux-gnu-
+  rom=roms/artinchip-demo88
+  python3 scripts/artinchip-d33x-demo-nand.py "$sdk" \
+      "$out/images/d33x_demo_nand_page_2k_block_128k_v1.0.0.img" \
+      "$work/d33x_demo_nand.raw"
+  "${cross}gcc" -march=rv64imac_zicsr_zifencei -mabi=lp64 \
+      -DARTINCHIP_D33X_ROM -Os -ffreestanding -fno-pie \
+      -fno-stack-protector -nostdlib -static -Wl,--build-id=none \
+      -T "$rom/demo88.ld" "$rom/start.S" "$rom/boot.c" \
+      -o "$work/d33x-nand.elf"
+  "${cross}objcopy" -O binary "$work/d33x-nand.elf" "$work/d33x-nand.bin"
+
+The importer validates component CRCs and packs the original payloads
+using the SDK's AICP table and UBI tools. The resulting backend contains
+65,536 pages of 2048 data bytes and 64 OOB bytes each. The following
+command uses the second serial backend for the SDK console and saves
+QEMU Boot ROM diagnostics from the first serial backend::
+
+  qemu-system-riscv64 -M artinchip-d33x-demo -display none -monitor none \
+      -serial "file:$work/boot-rom.log" -serial stdio \
+      -bios "$work/d33x-nand.bin" \
+      -global artinchip-d33x-ddr.experimental-demo132-training=on \
+      -drive "if=none,id=nand,format=raw,snapshot=on,file=$work/d33x_demo_nand.raw" \
+      -device w25n01gv,bus=qspi0,drive=nand
+
+Select a graphical display backend to view the panel. The explicit DDR
+training replay allows the stock Demo PBP2 to initialize and load SPL.
+The functional test with ``QEMU_TEST_D33X_DEMO_NAND`` set to this raw image
+checks the progression through two online CPUs, DRM framebuffer registration,
+UBIFS root mount and the SDK's 1024×600 touch calibration. With the stock
+GT911 driver the first contact reaches ``ts_calibrate``, which waits at the
+second point. The SDK uses a single-touch tslib reader over MT slot events.
+An unchanged contact pressure can be filtered by Linux after resuming a slot,
+while tslib clears its cached pressure on release. Capturing the guest's
+evdev sequence would confirm whether that explains the stall. A QMP capture
+at calibration was black, and the U-Boot PNG decoder reported an error.
+Shell completion with touchscreen attached, LVGL pixels, and UBIFS
+persistence across reboot on this board remain unverified.
+
+Demo132 NAND (``artinchip-d33x-demo132-nand``)
+--------------------------------------------
 
 This experimental machine models the Luban ``d33x_demo132_nand_defconfig``
 configuration with two RV64 T-Head C907FD harts, 128 MiB of DDR3 and a

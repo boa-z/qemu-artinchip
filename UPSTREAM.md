@@ -37,6 +37,14 @@ the shared PWMCS window. The Luban-Lite CAN FD HAL exposes distinct RX/TX
 windows and byte-wide control registers on D12P. The D33x Bosch M_CAN
 register and Message RAM model cannot be used for that interface.
 
+The downstream D33x Demo binding shares the SoC and NAND Boot ROM with
+Demo132. ROM capacity validation, RGB0 device behavior and the board's
+backlight and GT911 connections are independently reviewable. The ROM-tail
+board parameters are a QEMU-specific interface. The external DDR mapping
+has QTest coverage through 2 GiB. Boot validation uses the original 128 MiB
+and 256 MiB DDR3 images with the explicit training replay. That replay and
+the downstream development commits remain separate from upstream submissions.
+
 ## Imported community patches
 
 | Patch | Revision and source | Dependency and status |
