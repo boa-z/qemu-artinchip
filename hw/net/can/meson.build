@@ -1,4 +1,5 @@
 system_ss.add(when: 'CONFIG_ARTINCHIP_CAN', if_true: files('artinchip_can.c'))
+system_ss.add(when: 'CONFIG_BOSCH_MCAN', if_true: files('bosch_mcan.c'))
 system_ss.add(when: 'CONFIG_CAN_SJA1000', if_true: files('can_sja1000.c'))
 system_ss.add(when: 'CONFIG_CAN_PCI', if_true: files('can_kvaser_pci.c'))
 system_ss.add(when: 'CONFIG_CAN_PCI', if_true: files('can_pcm3680_pci.c'))

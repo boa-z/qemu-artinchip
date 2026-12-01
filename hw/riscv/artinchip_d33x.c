@@ -30,6 +30,7 @@
 #include "hw/misc/artinchip_syscfg.h"
 #include "hw/misc/artinchip_wri.h"
 #include "hw/net/artinchip_gmac.h"
+#include "hw/net/bosch_mcan.h"
 #include "hw/riscv/artinchip_d33x.h"
 #include "hw/riscv/riscv_thead_sysmap.h"
 #include "hw/rtc/artinchip_rtc.h"
@@ -368,6 +369,35 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     qdev_prop_set_bit(prcm, "rt-domain", true);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(prcm), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(prcm), 0, D33X_PRCM_BASE);
+    for (unsigned index = 0; index < D33X_MCAN_COUNT; index++) {
+        bool rt = index >= 2;
+        unsigned port = index % 2;
+        unsigned irq = (rt ? 36 : 42) + 3 * port;
+        DeviceState *controller = rt ? prcm : cmu;
+        MemoryRegion *ram = rt ? &soc->rt_mcan_ram : &soc->app_mcan_ram;
+        hwaddr base = rt ? 0x012c0000 : 0x102c0000;
+        g_autofree char *clock_name = g_strdup_printf("mcan%u", port);
+        g_autofree char *name = g_strdup_printf("%s%s", rt ? "r-" : "",
+                                                clock_name);
+        DeviceState *mcan = qdev_new(TYPE_BOSCH_MCAN);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(mcan);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(mcan));
+        object_property_set_link(OBJECT(mcan), "message-ram", OBJECT(ram),
+                                 &error_abort);
+        if (soc->canbus[index]) {
+            object_property_set_link(OBJECT(mcan), "canbus",
+                                     OBJECT(soc->canbus[index]), &error_abort);
+        }
+        qdev_connect_clock_in(mcan, "clock",
+                              qdev_get_clock_out(controller, clock_name));
+        qdev_connect_gpio_out_named(controller, "mcan-reset", port,
+                                   qdev_get_gpio_in_named(mcan, "reset", 0));
+        sysbus_realize_and_unref(busdev, &error_fatal);
+        sysbus_mmio_map(busdev, 0, base + port * 0x1000);
+        sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(plic, irq));
+        sysbus_connect_irq(busdev, 1, qdev_get_gpio_in(plic, irq + 1));
+    }
     for (unsigned index = 0; index < D33X_GMAC_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("gmac%u", index);
         DeviceState *gmac = qdev_new(TYPE_ARTINCHIP_GMAC);

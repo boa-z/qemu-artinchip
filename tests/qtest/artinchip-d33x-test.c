@@ -6,6 +6,7 @@
 #include "hw/audio/artinchip_codec.h"
 #include "hw/block/w25n01gv.h"
 #include "libqtest.h"
+#include "qobject/qdict.h"
 
 #define MACHINE "-M artinchip-d33x-demo132-nand -bios none"
 #define CMU 0x18020000
@@ -1300,6 +1301,174 @@ static void test_mbox_completion_queue(const void *opaque)
     qtest_quit(qts);
 }
 
+static void test_mcan_frames(void)
+{
+    const hwaddr bases[] = { 0x102c0000, 0x012c0000 };
+    const hwaddr clocks[] = { CMU, PRCM };
+    const unsigned interrupts[] = { 42, 36 };
+    const uint32_t gates = BIT(24) | BIT(21) | BIT(17) | BIT(16);
+    const uint32_t event_and_rx = BIT(12) | BIT(0);
+    QTestState *qts = qtest_init(
+        "-M artinchip-d33x-demo132-nand,canbus0=app,canbus1=app,"
+        "canbus2=rt,canbus3=rt -bios none"
+        " -object can-bus,id=app -object can-bus,id=rt");
+
+    qtest_writel(qts, PRCM + 0xff0, BIT(29) | BIT(28) | 9);
+    qtest_writel(qts, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
+    for (unsigned domain = 0; domain < ARRAY_SIZE(bases); domain++) {
+        hwaddr base = bases[domain];
+        hwaddr ram = base + 0x8000;
+        hwaddr clock = clocks[domain] + 0x450;
+
+        for (unsigned port = 0; port < 2; port++) {
+            hwaddr regs = base + 0x1000 * port;
+            uint32_t partition = 0x1000 * port;
+
+            g_assert_cmphex(qtest_readl(qts, regs), ==, 0);
+            qtest_writel(qts, clock + 4 * port, gates);
+            g_assert_cmphex(qtest_readl(qts, regs), ==, 0x33100000);
+            g_assert_cmphex(qtest_readl(qts, regs + 4), ==, 0x87654321);
+            qtest_writel(qts, regs + 0x18, 3);
+            qtest_writel(qts, regs + 0xbc, 7);
+            qtest_writel(qts, regs + 0xc8, 7);
+            qtest_writel(qts, regs + 0xa0, BIT(16) | partition | 0x100);
+            qtest_writel(qts, regs + 0xc0, BIT(24) | partition | 0x200);
+            qtest_writel(qts, regs + 0xf0, BIT(16) | partition | 0x300);
+            qtest_writel(qts, regs + 0x54, event_and_rx);
+            qtest_writel(qts, regs + 0x58, BIT(12));
+            qtest_writel(qts, regs + 0x5c, 3);
+            qtest_writel(qts, regs + 0x18, 0x303);
+            qtest_writel(qts, regs + 0x18, 0x300);
+        }
+        for (unsigned sender = 0; sender < 2; sender++) {
+            unsigned receiver = 1 - sender;
+            hwaddr tx = base + sender * 0x1000;
+            hwaddr rx = base + receiver * 0x1000;
+            hwaddr tx_data = ram + sender * 0x1000 + 0x200;
+            hwaddr rx_data = ram + receiver * 0x1000 + 0x100;
+            hwaddr event = ram + sender * 0x1000 + 0x300;
+            uint32_t id = sender ? BIT(30) | 0x1234567 : 0x321 << 18;
+            uint32_t format = sender ? 0x003f0000 : 0x00080000;
+            unsigned words = sender ? 16 : 2;
+            unsigned tx_irq = interrupts[domain] + 3 * sender + 1;
+            unsigned rx_irq = interrupts[domain] + 3 * receiver;
+
+            qtest_writel(qts, tx_data, id);
+            qtest_writel(qts, tx_data + 4, 0x5a800000 | format);
+            for (unsigned word = 0; word < words; word++) {
+                qtest_writel(qts, tx_data + 8 + 4 * word, 0xa1b2c300 + word);
+            }
+            qtest_writel(qts, tx + 0xd0, 1);
+            g_assert_cmphex(qtest_readl(qts, tx + 0xd8), ==, 1);
+            g_assert_cmphex(qtest_readl(qts, rx + 0xa4), ==, BIT(24) | 1);
+            g_assert_cmphex(qtest_readl(qts, tx + 0xf4), ==, BIT(24) | 1);
+            g_assert_cmphex(qtest_readl(qts, rx_data), ==, id);
+            g_assert_cmphex(qtest_readl(qts, rx_data + 4), ==,
+                            BIT(31) | format);
+            g_assert_cmphex(qtest_readl(qts, event), ==, id);
+            g_assert_cmphex(qtest_readl(qts, event + 4), ==,
+                            0x5a400000 | format);
+            for (unsigned word = 0; word < words; word++) {
+                g_assert_cmphex(qtest_readl(qts, rx_data + 8 + 4 * word), ==,
+                                0xa1b2c300 + word);
+            }
+            g_assert_true(qtest_readl(qts, PLIC + 0x1004) & BIT(tx_irq - 32));
+            g_assert_true(qtest_readl(qts, PLIC + 0x1004) & BIT(rx_irq - 32));
+            qtest_writel(qts, tx + 0x50, UINT32_MAX);
+            qtest_writel(qts, rx + 0x50, UINT32_MAX);
+            qtest_writel(qts, tx + 0xf8, 0);
+            qtest_writel(qts, rx + 0xa8, 0);
+            g_assert_cmphex(qtest_readl(qts, tx + 0xf4), ==, 0);
+            g_assert_cmphex(qtest_readl(qts, rx + 0xa4), ==, 0);
+        }
+        qtest_writel(qts, base + 0x18, 0x301);
+        qtest_writel(qts, base + 0x18, 0x303);
+        qtest_writel(qts, base + 0xc0, BIT(24) | 0x1ffc);
+        qtest_writel(qts, base + 0x18, 0x300);
+        qtest_writel(qts, base + 0xd0, 1);
+        g_assert_cmphex(qtest_readl(qts, base + 0x50), ==, BIT(17));
+        g_assert_cmphex(qtest_readl(qts, base + 0xd8), ==, 0);
+        qtest_writel(qts, clock, gates & ~BIT(16));
+        g_assert_cmphex(qtest_readl(qts, base), ==, 0);
+        qtest_writel(qts, clock, gates);
+        g_assert_cmphex(qtest_readl(qts, base + 0x50), ==, BIT(17));
+        qtest_writel(qts, clock, 0);
+        qtest_writel(qts, clock, gates);
+        g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 1);
+        g_assert_cmphex(qtest_readl(qts, base + 0x50), ==, 0);
+    }
+    qtest_quit(qts);
+}
+
+#ifndef _WIN32
+static void test_mcan_mbox_migration(void)
+{
+    const char *machine = MACHINE " -global driver=artinchip-mbox-v1.1,"
+                          "property=experimental-replay-completions,value=on";
+    g_autofree char *directory = g_dir_make_tmp("d33x-migrate-XXXXXX", NULL);
+    g_autofree char *socket_path = g_build_filename(directory, "stream", NULL);
+    g_autofree char *uri = g_strdup_printf("unix:%s", socket_path);
+    const hwaddr can = 0x102c0000;
+    const hwaddr ram = 0x102c8000;
+    QTestState *source = qtest_init(machine);
+    QTestState *target = qtest_initf("%s -incoming defer", machine);
+    bool complete = false;
+
+    g_assert_nonnull(directory);
+    qtest_writel(source, MBOX_RT + 0x14, 0x23456789);
+    qtest_writel(source, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
+    qtest_writel(source, CMU + 0x450, BIT(24) | BIT(21) | BIT(17) | BIT(16));
+    qtest_writel(source, can + 0x18, 3);
+    qtest_writel(source, can + 0xa0, BIT(16) | 0x100);
+    qtest_writel(source, can + 0xc0, BIT(24) | 0x200);
+    qtest_writel(source, can + 0xf0, BIT(16) | 0x300);
+    qtest_writel(source, can + 0x18, 0x83);
+    qtest_writel(source, can + 0x10, BIT(4));
+    qtest_writel(source, can + 0x18, 0x80);
+    qtest_writel(source, ram + 0x200, 0x321 << 18);
+    qtest_writel(source, ram + 0x204, 0x00840000);
+    qtest_writel(source, ram + 0x208, 0x76543210);
+    qtest_writel(source, can + 0xd0, 1);
+
+    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
+                             "'arguments':{'uri':%s}}", uri);
+    qtest_qmp_assert_success(source, "{'execute':'migrate',"
+                             "'arguments':{'uri':%s}}", uri);
+    for (unsigned attempt = 0; attempt < 300; attempt++) {
+        QDict *result = qtest_qmp_assert_success_ref(target,
+                                      "{'execute':'query-migrate'}");
+        const char *status = qdict_get_try_str(result, "status");
+
+        g_assert_cmpstr(status, !=, "failed");
+        g_assert_cmpstr(status, !=, "cancelled");
+        complete = g_strcmp0(status, "completed") == 0;
+        qobject_unref(result);
+        if (complete) {
+            break;
+        }
+        g_usleep(50000);
+    }
+    g_assert_true(complete);
+
+    qtest_writel(target, MBOX_APP + 0xc, BIT(11));
+    g_assert_true(qtest_readl(target, MBOX_APP + 0xc) & BIT(11));
+    g_assert_cmphex(qtest_readl(target, MBOX_APP + 0x18), ==, 0x23456789);
+    qtest_writel(target, MBOX_APP + 0xc, BIT(11));
+    g_assert_false(qtest_readl(target, MBOX_APP + 0xc) & BIT(11));
+    g_assert_cmphex(qtest_readl(target, can + 0xa4), ==, BIT(24) | 1);
+    g_assert_cmphex(qtest_readl(target, can + 0xf4), ==, BIT(24) | 1);
+    g_assert_cmphex(qtest_readl(target, ram + 0x108), ==, 0x76543210);
+    qtest_writel(target, can + 0xa8, 0);
+    qtest_writel(target, can + 0xf8, 0);
+    g_assert_cmphex(qtest_readl(target, can + 0xa4), ==, 0);
+    g_assert_cmphex(qtest_readl(target, can + 0xf4), ==, 0);
+    qtest_quit(source);
+    qtest_quit(target);
+    unlink(socket_path);
+    g_assert_cmpint(rmdir(directory), ==, 0);
+}
+#endif
+
 static void test_axicfg(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -2123,7 +2292,10 @@ int main(int argc, char **argv)
     qtest_add_data_func("/artinchip-d33x/mbox-completion-replay",
                         GINT_TO_POINTER(true), test_mbox_completion_queue);
     qtest_add_func("/artinchip-d33x/mcan-message-ram", test_mcan_message_ram);
+    qtest_add_func("/artinchip-d33x/mcan-frames", test_mcan_frames);
 #ifndef _WIN32
+    qtest_add_func("/artinchip-d33x/mcan-mbox-migration",
+                   test_mcan_mbox_migration);
     qtest_add_func("/artinchip-d33x/gmac-packets", test_gmac_packets);
 #endif
     qtest_add_func("/artinchip-d33x/ve-png", test_ve_png);
