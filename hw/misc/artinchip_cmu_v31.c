@@ -56,6 +56,7 @@
     (CMU_PRE | CMU_MODULE | CMU_APB | CMU_AXI | CMU_RESET_N)
 #define CMU_DSI_GATES (CMU_PRE | CMU_MODULE | CMU_APB | CMU_RESET_N)
 #define CMU_DPHY_GATES (CMU_MODULE | CMU_APB | CMU_RESET_N)
+#define CMU_SID 0x904
 #define CMU_I2C0 0x960
 #define CMU_I2C_COUNT 4
 #define PRCM_I2C_COUNT 2
@@ -108,6 +109,8 @@ struct ArtInChipCMUV31State {
     MemoryRegion mmio;
     uint32_t regs[CMU_SIZE / 4];
     Clock *qspi[CMU_QSPI_COUNT];
+    Clock *sid_bus;
+    Clock *sid_module;
     Clock *ddrc;
     Clock *ddr_phy;
     Clock *usb_dev;
@@ -371,6 +374,10 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
         qemu_set_irq(s->qspi_enable[index], (gate & bus_gates) == bus_gates);
         qemu_set_irq(s->qspi_reset[index], !(gate & CMU_RESET_N));
     }
+    clock_update_hz(s->sid_bus, s->regs[CMU_SID / 4] & CMU_APB ?
+                    CMU_HOSC_HZ : 0);
+    clock_update_hz(s->sid_module, s->regs[CMU_SID / 4] & CMU_MODULE ?
+                    CMU_HOSC_HZ : 0);
     qemu_set_irq(s->ddr_apb_reset[0],
                  !(s->regs[CMU_DDR / 4] & CMU_APB_RESET_N));
     qemu_set_irq(s->ddr_apb_reset[1],
@@ -638,7 +645,8 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         (offset >= CMU_XPWM0 && offset <= CMU_XPWM3) ||
         (offset >= CMU_QSPI0 && offset < CMU_QSPI0 + 4 * CMU_QSPI_COUNT) ||
         offset == CMU_SYSCFG ||
-        (!s->rt_domain && (offset == CMU_PWMCS || offset == CMU_AHB_CLOCK ||
+        (!s->rt_domain && (offset == CMU_SID ||
+                           offset == CMU_PWMCS || offset == CMU_AHB_CLOCK ||
                            offset == CMU_MTOP || offset == CMU_GPAI ||
                            offset == CMU_AUDIO || offset == CMU_AUD_SCLK ||
                            offset == CMU_VE || offset == CMU_ARTVG ||
@@ -688,6 +696,8 @@ static void cmu_v31_init(Object *obj)
     s->ddrc = qdev_init_clock_out(dev, "ddrc");
     s->ddr_phy = qdev_init_clock_out(dev, "ddr-phy");
     s->syscfg = qdev_init_clock_out(dev, "syscfg");
+    s->sid_bus = qdev_init_clock_out(dev, "sid-bus");
+    s->sid_module = qdev_init_clock_out(dev, "sid-module");
     s->adcim_bus = qdev_init_clock_out(dev, "adcim-bus");
     s->adcim = qdev_init_clock_out(dev, "adcim");
     s->gpai = qdev_init_clock_out(dev, "gpai");

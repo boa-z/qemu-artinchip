@@ -19,6 +19,7 @@
 #define RT_GPIO 0x01700000
 #define SYSCFG 0x18000000
 #define RTC 0x09030000
+#define SID 0x19010000
 #define GTC 0x09050000
 #define WRI 0x0900f000
 #define WDT 0x19000000
@@ -349,6 +350,43 @@ static void test_qspi_dma(void)
         qtest_writel(qts, clock, gates);
         g_assert_cmphex(qtest_readl(qts, base + 0x04), ==, 0x80);
     }
+    qtest_quit(qts);
+}
+
+static void test_sid_v21(void)
+{
+    const uint32_t feature = 0x13579bdf;
+    const uint32_t timing[] = {
+        0x02020100, 0x01204833, 0x000c2248,
+        0x20010040, 0x32181803, 0x00003312,
+    };
+    QTestState *qts = qtest_init(MACHINE
+                                " -global artinchip-sid.feature-word=0x13579bdf");
+
+    g_assert_cmphex(qtest_readl(qts, SID + 0xfc), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SID + 0x224), ==, 0);
+    qtest_writel(qts, CMU + 0x904, BIT(20));
+    g_assert_cmphex(qtest_readl(qts, SID + 0xfc), ==, 0x201);
+    g_assert_cmphex(qtest_readl(qts, SID + 0x00), ==, 0);
+    for (unsigned index = 0; index < ARRAY_SIZE(timing); index++) {
+        qtest_writel(qts, SID + 0x10 + index * 4, timing[index]);
+        g_assert_cmphex(qtest_readl(qts, SID + 0x10 + index * 4), ==,
+                        timing[index]);
+    }
+    g_assert_cmphex(qtest_readl(qts, SID + 0x224), ==, feature);
+    qtest_writel(qts, CMU + 0x904, BIT(20) | BIT(16));
+    qtest_writel(qts, SID + 0x04, 0x24);
+    qtest_writel(qts, SID + 0x00, 0x0a1c0010);
+    g_assert_cmphex(qtest_readl(qts, SID + 0x00), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SID + 0x0c), ==, feature);
+    qtest_writel(qts, SID + 0x04, 0x124);
+    qtest_writel(qts, SID + 0x00, 0x0a1c0010);
+    g_assert_cmphex(qtest_readl(qts, SID + 0x0c), ==, 0);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, SID + 0xfc), ==, 0);
+    qtest_writel(qts, CMU + 0x904, BIT(20) | BIT(16));
+    g_assert_cmphex(qtest_readl(qts, SID + 0x1c), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SID + 0x224), ==, feature);
     qtest_quit(qts);
 }
 
@@ -1665,6 +1703,8 @@ static void test_peripheral_migration(void)
     bool complete = false;
 
     g_assert_nonnull(directory);
+    qtest_writel(source, CMU + 0x904, BIT(20) | BIT(16));
+    qtest_writel(source, SID + 0x24, 0x3312);
     qtest_writel(source, MBOX_RT + 0x14, 0x23456789);
     qtest_writel(source, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
     qtest_writel(source, CMU + 0x450, BIT(24) | BIT(21) | BIT(17) | BIT(16));
@@ -1714,6 +1754,7 @@ static void test_peripheral_migration(void)
     }
     g_assert_true(complete);
 
+    g_assert_cmphex(qtest_readl(target, SID + 0x24), ==, 0x3312);
     qtest_writel(target, MBOX_APP + 0xc, BIT(11));
     g_assert_true(qtest_readl(target, MBOX_APP + 0xc) & BIT(11));
     g_assert_cmphex(qtest_readl(target, MBOX_APP + 0x18), ==, 0x23456789);
@@ -2558,6 +2599,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/i2c", test_i2c);
     qtest_add_func("/artinchip-d33x/i2c-dma", test_i2c_dma);
     qtest_add_func("/artinchip-d33x/qspi-dma", test_qspi_dma);
+    qtest_add_func("/artinchip-d33x/sid-v21", test_sid_v21);
     for (unsigned index = 0; index < 10; index++) {
         g_autofree char *name = g_strdup_printf("/artinchip-d33x/%suart%u-dma",
                                                index < 8 ? "" : "rt-",

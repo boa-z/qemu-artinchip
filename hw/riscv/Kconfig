@@ -156,6 +156,7 @@ config ARTINCHIP_D33X_DEMO132
     select ARTINCHIP_WRI
     select ARTINCHIP_XPWM
     select ARTINCHIP_EPWM
+    select ARTINCHIP_SID
     select CPU_CLUSTER
     select DEVICE_TREE
     select ARTINCHIP_UART
