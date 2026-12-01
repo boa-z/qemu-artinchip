@@ -18,6 +18,7 @@
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/riscv_clic.h"
 #include "hw/misc/artinchip_adcim.h"
+#include "hw/misc/artinchip_ce.h"
 #include "hw/misc/artinchip_cmu.h"
 #include "hw/misc/artinchip_gpai.h"
 #include "hw/misc/artinchip_psadc.h"
@@ -31,6 +32,7 @@
 #include "hw/rtc/artinchip_rtc.h"
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
+#include "hw/ssi/artinchip_xspi.h"
 #include "hw/timer/artinchip_gtc.h"
 #include "hw/usb/artinchip_udc.h"
 #include "hw/usb/artinchip_usb.h"
@@ -55,11 +57,16 @@
 #define D13X_UART0_DMA 16
 #define D13X_UART_CLK 24000000
 #define D13X_CMU_BASE 0x18020000
+#define D13X_XSPI_BASE 0x10300000
+#define D13X_XSPI_IRQ 49
+#define D13X_DEMO88_PSRAM_ID 0xc98dc98d
 #define D13X_SYSCFG_BASE 0x18000000
 #define D13X_CODEC_BASE 0x18610000
 #define D13X_CODEC_DMA 14
 #define D13X_DMA_BASE 0x10000000
 #define D13X_DMA_IRQ 32
+#define D13X_CE_BASE 0x10020000
+#define D13X_CE_IRQ 33
 #define D13X_USBD_BASE 0x10200000
 #define D13X_USBD_IRQ 34
 #define D13X_USB_HOST_BASE 0x10210000
@@ -132,7 +139,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     DeviceState *gmac;
     DeviceState *display, *lvds, *ge, *ve;
     DeviceState *codec;
-    DeviceState *syscfg, *adcim, *tsen, *psadc, *gpai;
+    DeviceState *syscfg, *adcim, *tsen, *psadc, *gpai, *ce;
     DeviceState *rtc, *wdt, *wri;
     RISCVCPU *cpu;
 
@@ -171,6 +178,39 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(cmu), 0, D13X_CMU_BASE);
+
+    ce = qdev_new(TYPE_ARTINCHIP_CE);
+    object_property_add_child(OBJECT(soc), "ce", OBJECT(ce));
+    qdev_connect_clock_in(ce, "clock", qdev_get_clock_out(cmu, "ce-clock"));
+    qdev_connect_gpio_out_named(cmu, "ce-reset", 0,
+                               qdev_get_gpio_in_named(ce, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(ce), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(ce), 0, D13X_CE_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(ce), 0,
+                       qdev_get_gpio_in(clic, D13X_CE_IRQ));
+
+    if (soc->psram) {
+        DeviceState *xspi = qdev_new(TYPE_ARTINCHIP_XSPI);
+
+        object_property_add_child(OBJECT(soc), "xspi", OBJECT(xspi));
+        object_property_set_link(OBJECT(xspi), "psram", OBJECT(soc->psram),
+                                 &error_abort);
+        qdev_prop_set_uint32(xspi, "device-id", D13X_DEMO88_PSRAM_ID);
+        qdev_connect_clock_in(xspi, "clock",
+                              qdev_get_clock_out(cmu, "xspi-clock"));
+        qdev_connect_clock_in(xspi, "bus-clock",
+                              qdev_get_clock_out(cmu, "xspi-bus-clock"));
+        qdev_connect_gpio_out_named(cmu, "xspi-reset", 0,
+                                   qdev_get_gpio_in_named(xspi, "reset", 0));
+        if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(xspi), errp)) {
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(xspi), 0, D13X_XSPI_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(xspi), 0,
+                           qdev_get_gpio_in(clic, D13X_XSPI_IRQ));
+    }
 
     adcim = qdev_new(TYPE_ARTINCHIP_ADCIM);
     object_property_add_child(OBJECT(soc), "adcim", OBJECT(adcim));

@@ -34,6 +34,31 @@
 #define CLIC_RTC_IP (0x20801000 + 50 * 4)
 #define GTC_CONTROL 0x19050000
 #define GTC_COUNT_LO 0x19050008
+#define CMU_CE 0x18020418
+#define CE_BASE 0x10020000
+#define CE_IRQ_ENABLE (CE_BASE + 0x00)
+#define CE_IRQ_STATUS (CE_BASE + 0x04)
+#define CE_TASK_ADDRESS (CE_BASE + 0x08)
+#define CE_TASK_CONTROL (CE_BASE + 0x0c)
+#define CE_TASK_ERROR (CE_BASE + 0x14)
+#define CLIC_CE_IP (0x20801000 + 33 * 4)
+#define CMU_XSPI 0x1802045c
+#define XSPI_BASE 0x10300000
+#define XSPI_CTL (XSPI_BASE + 0x00)
+#define XSPI_IRQ_ENABLE (XSPI_BASE + 0x20)
+#define XSPI_IRQ_STATUS (XSPI_BASE + 0x24)
+#define XSPI_FIFO_STATUS (XSPI_BASE + 0x2c)
+#define XSPI_START (XSPI_BASE + 0x30)
+#define XSPI_ADDR (XSPI_BASE + 0x34)
+#define XSPI_LUT_LOCK (XSPI_BASE + 0x54)
+#define XSPI_LUT_UPDATE (XSPI_BASE + 0x58)
+#define XSPI_LUT (XSPI_BASE + 0x100)
+#define XSPI_TX (XSPI_BASE + 0x200)
+#define XSPI_RX (XSPI_BASE + 0x300)
+#define XSPI_DONE BIT(12)
+#define XSPI_LUT_ERROR BIT(17)
+#define XSPI_TX_UNDERFLOW BIT(11)
+#define CLIC_XSPI_IP (0x20801000 + 49 * 4)
 #define CMU_QSPI0 0x18020460
 #define QSPI_CFG 0x10400004
 #define QSPI_TCFG 0x10400008
@@ -414,6 +439,158 @@ static void test_syscfg_and_sram(void)
     qtest_writel(qts, CMU_SYSCFG, 0x1000);
     qtest_writel(qts, CMU_SYSCFG, 0x3000);
     g_assert_cmphex(qtest_readl(qts, SYSCFG_USB_REXT), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_ce_aes(void)
+{
+    const uint32_t desc = 0x3013f000;
+    const uint32_t key_addr = desc + 0x100;
+    const uint32_t src = desc + 0x200;
+    const uint32_t dst = desc + 0x300;
+    const uint32_t gates = BIT(13) | BIT(12);
+    const uint8_t key[] = {
+        0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
+        0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c,
+    };
+    const uint8_t plain[] = {
+        0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96,
+        0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a,
+    };
+    const uint8_t cipher[] = {
+        0x3a, 0xd7, 0x7b, 0xb4, 0x0d, 0x7a, 0x36, 0x60,
+        0xa8, 0x9e, 0xca, 0xf3, 0x24, 0x66, 0xef, 0x97,
+    };
+    const uint32_t task[16] = {
+        [0] = cpu_to_le32(BIT(20)),
+        [1] = cpu_to_le32(key_addr),
+        [9] = cpu_to_le32(3),
+        [10] = cpu_to_le32(sizeof(plain)),
+        [11] = cpu_to_le32(src),
+        [12] = cpu_to_le32(sizeof(plain)),
+        [13] = cpu_to_le32(dst),
+        [14] = cpu_to_le32(sizeof(cipher)),
+    };
+    uint8_t actual[sizeof(cipher)];
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+
+    qtest_writel(qts, CMU_CE, gates & ~BIT(12));
+    qtest_writel(qts, CE_IRQ_ENABLE, 1);
+    qtest_writel(qts, CMU_CE, gates);
+    g_assert_cmphex(qtest_readl(qts, CE_IRQ_ENABLE), ==, 0);
+    qtest_memwrite(qts, key_addr, key, sizeof(key));
+    qtest_memwrite(qts, src, plain, sizeof(plain));
+    qtest_memwrite(qts, desc, task, sizeof(task));
+    qtest_writel(qts, CE_IRQ_ENABLE, 1);
+    qtest_writel(qts, CE_TASK_ADDRESS, desc);
+    qtest_writel(qts, CE_TASK_CONTROL, BIT(31));
+    g_assert_cmphex(qtest_readl(qts, CE_TASK_ERROR), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, CE_IRQ_STATUS), ==, 1);
+    qtest_memread(qts, dst, actual, sizeof(actual));
+    g_assert_cmpmem(actual, sizeof(actual), cipher, sizeof(cipher));
+    g_assert_cmphex(qtest_readb(qts, CLIC_CE_IP), ==, 1);
+    qtest_writel(qts, CE_IRQ_STATUS, 1);
+    g_assert_cmphex(qtest_readl(qts, CE_IRQ_STATUS), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_CE_IP), ==, 0);
+
+    qtest_writel(qts, CE_TASK_CONTROL, BIT(31));
+    g_assert_cmphex(qtest_readb(qts, CLIC_CE_IP), ==, 1);
+    qtest_writel(qts, CMU_CE, gates & ~BIT(13));
+    qtest_writel(qts, CMU_CE, gates);
+    g_assert_cmphex(qtest_readl(qts, CE_IRQ_ENABLE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, CE_IRQ_STATUS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, CE_TASK_ADDRESS), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_CE_IP), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_xspi_psram(void)
+{
+    const uint32_t module_reset_n = BIT(13);
+    const uint32_t module_enable = BIT(12) | BIT(8) | module_reset_n;
+    const uint32_t opi_control = 0x1169;
+    const uint32_t read_mode_reg = 0x47404f18;
+    const uint32_t write_mode_reg = 0x47c04f18;
+    const uint32_t write_two_bytes = 0x43005301;
+    const uint32_t normal_read = 0x43035703;
+    const uint32_t ram_data = 0xd133cb88;
+    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor,boot-nor=on,"
+                                 "run-pbp=on -nic none");
+
+    qtest_writel(qts, PSRAM_BASE, ram_data);
+    g_assert_cmphex(qtest_readl(qts, PSRAM_BASE), ==, 0);
+    qtest_writel(qts, CMU_XSPI, module_enable);
+    qtest_writel(qts, XSPI_CTL, opi_control);
+    qtest_writel(qts, XSPI_ADDR, 1);
+    qtest_writel(qts, XSPI_LUT, read_mode_reg);
+    qtest_writel(qts, XSPI_LUT + 4, normal_read);
+    qtest_writel(qts, XSPI_IRQ_ENABLE, XSPI_DONE | XSPI_LUT_ERROR);
+    qtest_writel(qts, CMU_XSPI, BIT(12) | module_reset_n);
+    qtest_writel(qts, XSPI_START, 0);
+    g_assert_cmphex(qtest_readl(qts, XSPI_FIFO_STATUS), ==, 0);
+    qtest_writel(qts, CMU_XSPI, module_enable);
+    qtest_writel(qts, XSPI_START, 0);
+    g_assert_cmphex(qtest_readl(qts, XSPI_FIFO_STATUS) & 0xff, ==, 4);
+    g_assert_cmphex(qtest_readl(qts, XSPI_RX), ==, 0xc98dc98d);
+    g_assert_cmphex(qtest_readl(qts, XSPI_FIFO_STATUS) & 0xff, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, XSPI_IRQ_STATUS) & XSPI_DONE, ==,
+                    XSPI_DONE);
+    g_assert_cmphex(qtest_readb(qts, CLIC_XSPI_IP), ==, 1);
+    qtest_writel(qts, XSPI_IRQ_STATUS, XSPI_DONE);
+    g_assert_cmphex(qtest_readl(qts, XSPI_IRQ_STATUS) & XSPI_DONE, ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_XSPI_IP), ==, 0);
+
+    qtest_writel(qts, XSPI_LUT, 0xfc000000);
+    qtest_writel(qts, XSPI_START, 0);
+    g_assert_cmphex(qtest_readl(qts, XSPI_IRQ_STATUS) & XSPI_LUT_ERROR, ==,
+                    XSPI_LUT_ERROR);
+    g_assert_cmphex(qtest_readb(qts, CLIC_XSPI_IP), ==, 1);
+    qtest_writel(qts, XSPI_IRQ_STATUS, XSPI_LUT_ERROR);
+    g_assert_cmphex(qtest_readl(qts, XSPI_IRQ_STATUS) & XSPI_LUT_ERROR, ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_XSPI_IP), ==, 0);
+
+    qtest_writel(qts, XSPI_ADDR, 0);
+    qtest_writel(qts, XSPI_LUT, write_mode_reg);
+    qtest_writel(qts, XSPI_LUT + 4, write_two_bytes);
+    qtest_writel(qts, XSPI_START, 0);
+    g_assert_cmphex(qtest_readl(qts, XSPI_IRQ_STATUS) & XSPI_TX_UNDERFLOW, ==,
+                    XSPI_TX_UNDERFLOW);
+    g_assert_cmphex(qtest_readb(qts, CLIC_XSPI_IP), ==, 0);
+    qtest_writel(qts, XSPI_IRQ_STATUS, XSPI_TX_UNDERFLOW);
+    qtest_writew(qts, XSPI_TX, 0x19);
+    qtest_writel(qts, XSPI_START, 0);
+    qtest_writel(qts, XSPI_LUT, read_mode_reg);
+    qtest_writel(qts, XSPI_LUT + 4, 0x43045701);
+    qtest_writel(qts, XSPI_START, 0);
+    g_assert_cmphex(qtest_readw(qts, XSPI_RX), ==, 0x19);
+    g_assert_cmphex(qtest_readl(qts, XSPI_IRQ_STATUS) & XSPI_TX_UNDERFLOW,
+                    ==, 0);
+
+    qtest_writel(qts, XSPI_LUT, 0x47804f18);
+    qtest_writel(qts, XSPI_LUT + 4, 0x43025301);
+    qtest_writel(qts, XSPI_LUT + 0x40, 0x47004f18);
+    qtest_writel(qts, XSPI_LUT + 0x44, 0x43065702);
+    qtest_writel(qts, XSPI_CTL, opi_control | BIT(2));
+    g_assert_cmphex(qtest_readl(qts, PSRAM_BASE), ==, 0);
+    qtest_writel(qts, XSPI_LUT_UPDATE, 1);
+    qtest_writel(qts, XSPI_LUT_LOCK, 1);
+    qtest_writel(qts, XSPI_LUT, 0);
+    g_assert_cmphex(qtest_readl(qts, XSPI_LUT), ==, 0x47804f18);
+    g_assert_cmphex(qtest_readl(qts, PSRAM_BASE), ==, 0);
+    qtest_writel(qts, PSRAM_BASE, ram_data);
+    g_assert_cmphex(qtest_readl(qts, PSRAM_BASE), ==, ram_data);
+
+    qtest_writel(qts, CMU_XSPI, module_reset_n);
+    g_assert_cmphex(qtest_readl(qts, PSRAM_BASE), ==, 0);
+    qtest_writel(qts, CMU_XSPI, module_enable);
+    g_assert_cmphex(qtest_readl(qts, PSRAM_BASE), ==, ram_data);
+
+    qtest_writel(qts, CMU_XSPI, module_enable & ~module_reset_n);
+    qtest_writel(qts, CMU_XSPI, module_enable);
+    g_assert_cmphex(qtest_readl(qts, XSPI_CTL), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, XSPI_LUT), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, XSPI_IRQ_STATUS), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, PSRAM_BASE), ==, 0);
     qtest_quit(qts);
 }
 
@@ -1967,6 +2144,8 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/artinchip-demo88/gtc-gate", test_gtc_gate);
     qtest_add_func("/artinchip-demo88/syscfg-and-sram", test_syscfg_and_sram);
+    qtest_add_func("/artinchip-demo88/ce-aes", test_ce_aes);
+    qtest_add_func("/artinchip-demo88/xspi-psram", test_xspi_psram);
     qtest_add_func("/artinchip-demo88/nand-route", test_nand_route);
     qtest_add_func("/artinchip-demo88/dma-fill", test_dma_fill);
     qtest_add_func("/artinchip-demo88/nand-idma", test_nand_idma);

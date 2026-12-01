@@ -62,6 +62,7 @@ config ARTINCHIP_D13X_DEMO88
     depends on RISCV32 && TCG
     select ARTINCHIP_ADCIM
     select ARTINCHIP_CAN
+    select ARTINCHIP_CE
     select ARTINCHIP_CMU
     select ARTINCHIP_CODEC
     select ARTINCHIP_DE
@@ -85,6 +86,7 @@ config ARTINCHIP_D13X_DEMO88
     select ARTINCHIP_VE
     select ARTINCHIP_WDT
     select ARTINCHIP_WRI
+    select ARTINCHIP_XSPI
     select GT911
     select RISCV_CLIC
     select RISCV_ACLINT

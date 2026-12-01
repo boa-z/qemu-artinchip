@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
 #include "qemu/datadir.h"
 #include "qemu/error-report.h"
 #include "qemu/units.h"
@@ -21,6 +22,7 @@ OBJECT_DECLARE_TYPE(ArtInChipDemo88State, ArtInChipDemo88Class,
 #define DEMO88_TOUCH_IRQ 11
 #define DEMO88_NAND_ROM "artinchip-demo88-rom.bin"
 #define D133CBV_NOR_ROM "artinchip-d133cbv-nor-rom.bin"
+#define DEMO88_ROM_RUN_PBP 0x3003fffc
 
 typedef struct ArtInChipDemo88BootConfig {
     const char *machine_desc;
@@ -54,6 +56,7 @@ struct ArtInChipDemo88State {
     MachineState parent_obj;
     ArtInChipD13xState soc;
     bool boot_flash;
+    bool run_pbp;
 };
 
 static void artinchip_demo88_init(MachineState *machine)
@@ -69,6 +72,10 @@ static void artinchip_demo88_init(MachineState *machine)
     }
     if (g_strcmp0(firmware, "none") == 0) {
         firmware = NULL;
+    }
+    if (board->run_pbp && !board->boot_flash) {
+        error_report("run-pbp requires %s=on", bc->boot->property);
+        exit(EXIT_FAILURE);
     }
     if (board->boot_flash) {
         if (firmware || machine->kernel_filename || machine->dtb ||
@@ -88,6 +95,7 @@ static void artinchip_demo88_init(MachineState *machine)
     object_initialize_child(OBJECT(board), "soc", &board->soc,
                             TYPE_ARTINCHIP_D13X_SOC);
     board->soc.gmac0_rtl8201f = bc->boot->gmac0_rtl8201f;
+    board->soc.psram = board->run_pbp ? machine->ram : NULL;
     sysbus_realize(SYS_BUS_DEVICE(&board->soc), &error_fatal);
     touch = i2c_slave_new(TYPE_GT911, 0x5d);
     object_property_add_child(OBJECT(board), "touchscreen", OBJECT(touch));
@@ -115,6 +123,12 @@ static void artinchip_demo88_init(MachineState *machine)
             exit(EXIT_FAILURE);
         }
     }
+    if (board->run_pbp) {
+        const uint32_t run_pbp = cpu_to_le32(1);
+
+        rom_add_blob_fixed("demo88-rom-run-pbp", &run_pbp, sizeof(run_pbp),
+                           DEMO88_ROM_RUN_PBP);
+    }
 }
 
 static bool artinchip_demo88_get_boot_flash(Object *obj, Error **errp)
@@ -126,6 +140,16 @@ static void artinchip_demo88_set_boot_flash(Object *obj, bool enable,
                                           Error **errp)
 {
     ARTINCHIP_DEMO88_MACHINE(obj)->boot_flash = enable;
+}
+
+static bool artinchip_demo88_get_run_pbp(Object *obj, Error **errp)
+{
+    return ARTINCHIP_DEMO88_MACHINE(obj)->run_pbp;
+}
+
+static void artinchip_demo88_set_run_pbp(Object *obj, bool enable, Error **errp)
+{
+    ARTINCHIP_DEMO88_MACHINE(obj)->run_pbp = enable;
 }
 
 static void artinchip_demo88_class_init(ObjectClass *klass, const void *data)
@@ -145,6 +169,11 @@ static void artinchip_demo88_class_init(ObjectClass *klass, const void *data)
     mc->no_floppy = true;
     mc->no_cdrom = true;
     mc->no_parallel = true;
+    object_class_property_add_bool(klass, "run-pbp",
+                                  artinchip_demo88_get_run_pbp,
+                                  artinchip_demo88_set_run_pbp);
+    object_class_property_set_description(klass, "run-pbp",
+                                          "Run the original PBP from flash");
 }
 
 static void artinchip_demo88_flash_class_init(ObjectClass *klass,

@@ -11,3 +11,7 @@ tests_riscv32_system_quick = [
 tests_riscv32_system_thorough = [
   'tuxrun',
 ]
+
+test_riscv32_timeouts = {
+  'artinchip_d13x': 300,
+}

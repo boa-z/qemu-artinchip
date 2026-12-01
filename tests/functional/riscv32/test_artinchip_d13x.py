@@ -42,7 +42,7 @@ class ArtInChipD13x(QemuSystemTest):
         total = sum(word for (word,) in struct.iter_unpack('<I', data))
         return ~total & 0xffffffff
 
-    def _spl_image(self, payload):
+    def _spl_image(self, payload, *, pbp_program=b'', private_data=b''):
         header_size = 256
         load_address = 0x40000000
         payload += bytes(-len(payload) % 4)
@@ -55,14 +55,20 @@ class ArtInChipD13x(QemuSystemTest):
         struct.pack_into('<I', spl, 4, self._checksum(spl))
 
         pbp = bytearray(header_size)
+        if pbp_program:
+            struct.pack_into('<4I', pbp, 0x40,
+                             header_size + len(pbp_program), len(private_data),
+                             header_size, len(pbp_program))
+            pbp += pbp_program + private_data
         struct.pack_into('<4sIII', pbp, 0, b'AIC ', 0, 0x10001, len(pbp))
         struct.pack_into('<I', pbp, 0x50, 2 * header_size)
         struct.pack_into('<I', pbp, 4, self._checksum(pbp))
-        return pbp + bytes(header_size) + spl
+        return pbp.ljust(2 * header_size, b'\x00') + spl
 
-    def _nand_image(self, payload, table_page=0, corrupt_tail=False):
+    def _nand_image(self, payload, table_page=0, corrupt_tail=False,
+                    **resources):
         page_size = 2048
-        image = self._spl_image(payload)
+        image = self._spl_image(payload, **resources)
         self.assertLessEqual(len(image), page_size)
 
         table = bytearray(b'\xff' * page_size)
@@ -88,12 +94,15 @@ class ArtInChipD13x(QemuSystemTest):
             backend.truncate(65536 * (page_size + len(spare)))
         return nand
 
-    def _launch_nand(self, nand):
+    def _launch_nand(self, nand, *, run_pbp=False):
         self.set_machine('artinchip-demo88-nand')
         self.require_accelerator('tcg')
         self.vm.set_console()
-        self.vm.add_args('-accel', 'tcg', '-machine', 'boot-nand=on',
-                         '-drive', f'if=none,id=nand,format=raw,file={nand}',
+        options = 'boot-nand=on,run-pbp=on' if run_pbp else 'boot-nand=on'
+        drive = f'if=none,id=nand,format=raw,snapshot=on,file={nand}'
+        self.vm.add_args('-accel', 'tcg', '-machine', options,
+                         '-audio', 'driver=none', '-nic', 'none',
+                         '-drive', drive,
                          '-device', 'w25n01gv,bus=qspi0,drive=nand')
         self.vm.launch()
 
@@ -127,19 +136,20 @@ class ArtInChipD13x(QemuSystemTest):
         wait_for_console_pattern(self,
                                  'Demo88 boot ROM: invalid NAND image tail')
 
-    def _launch_nor(self, image):
+    def _launch_nor(self, image, *, run_pbp=False):
         backend = self.scratch_file('demo88-nor.raw')
         with open(backend, 'wb') as flash:
             flash.write(image)
             flash.truncate(16 * 1024 * 1024)
-        self._launch_nor_backend(backend)
+        self._launch_nor_backend(backend, run_pbp=run_pbp)
 
-    def _launch_nor_backend(self, backend, *args):
+    def _launch_nor_backend(self, backend, *args, run_pbp=False):
         self.set_machine('artinchip-d133cbv-nor')
         self.require_accelerator('tcg')
         self.vm.set_console()
         drive = f'if=none,id=nor,format=raw,snapshot=on,file={backend}'
-        self.vm.add_args('-accel', 'tcg', '-machine', 'boot-nor=on',
+        options = 'boot-nor=on,run-pbp=on' if run_pbp else 'boot-nor=on'
+        self.vm.add_args('-accel', 'tcg', '-machine', options,
                          '-audio', 'driver=none', '-nic', 'none',
                          '-drive', drive,
                          '-device', 'w25q128,bus=qspi0,drive=nor', *args)
@@ -190,6 +200,81 @@ class ArtInChipD13x(QemuSystemTest):
         image = self._spl_image(bytes(4))
         self._launch_nor(image[:-1] + b'\xff')
         wait_for_console_pattern(self, 'Demo88 boot ROM: invalid SPL image')
+
+    def test_nand_boot_missing_pbp(self):
+        self._launch_nand(self._nand_image(bytes(4)), run_pbp=True)
+        wait_for_console_pattern(self, 'Demo88 boot ROM: invalid PBP resources',
+                                 failure_message='Demo88 boot ROM: SPI NAND SPL')
+
+    def test_nor_boot_missing_pbp(self):
+        self._launch_nor(self._spl_image(bytes(4)), run_pbp=True)
+        wait_for_console_pattern(self, 'Demo88 boot ROM: invalid PBP resources',
+                                 failure_message='Demo88 boot ROM: SPI NOR SPL')
+
+    def _returning_pbp(self):
+        riscv_ret = 0x00008067
+        program = bytearray(struct.pack('<4sII', b'PBP ', 0, riscv_ret))
+        struct.pack_into('<I', program, 4, self._checksum(program))
+        return program
+
+    def test_nor_boot_bad_pbp_private_data(self):
+        private_data = struct.pack('<II', 0x41490006, 12) + bytes(4)
+        image = self._spl_image(bytes(4), pbp_program=self._returning_pbp(),
+                                private_data=private_data)
+        self._launch_nor(image, run_pbp=True)
+        wait_for_console_pattern(self, 'Demo88 boot ROM: invalid PBP resources',
+                                 failure_message='Demo88 boot ROM: SPI NOR PBP')
+
+    def test_nor_boot_bad_pbp_checksum(self):
+        program = self._returning_pbp()
+        program[4] ^= 1
+        private_data = struct.pack('<II', 0x4149ffff, 0)
+        image = self._spl_image(bytes(4), pbp_program=program,
+                                private_data=private_data)
+        self._launch_nor(image, run_pbp=True)
+        wait_for_console_pattern(self, 'Demo88 boot ROM: invalid PBP resources',
+                                 failure_message='Demo88 boot ROM: SPI NOR PBP')
+
+    def test_nand_boot_pbp_without_psram(self):
+        private_data = struct.pack('<II', 0x4149ffff, 0)
+        nand = self._nand_image(bytes(4), pbp_program=self._returning_pbp(),
+                                private_data=private_data)
+        self._launch_nand(nand, run_pbp=True)
+        wait_for_console_pattern(self, 'Demo88 boot ROM: SPI NAND PBP')
+        wait_for_console_pattern(self, 'Demo88 boot ROM: PSRAM XIP is disabled',
+                                 failure_message='Demo88 boot ROM: SPI NAND SPL')
+
+    def _check_vendor_pbp_reset(self, medium, board_marker):
+        for attempt in range(3):
+            if attempt:
+                self.vm.cmd('system_reset')
+            wait_for_console_pattern(self, f'Demo88 boot ROM: SPI {medium} PBP')
+            wait_for_console_pattern(self, 'Pre-Boot Program')
+            wait_for_console_pattern(self, 'Psram_init done.',
+                                     failure_message='Psram_init failed')
+            wait_for_console_pattern(self, 'tinySPL (full)',
+                                     failure_message='Demo88 boot ROM: PBP returned')
+            for marker in ('FDT CRC32 verify OK.',
+                           'Welcome to ArtInChip Luban-Lite',
+                           board_marker, 'aic />'):
+                wait_for_console_pattern(self, marker)
+            exec_command_and_wait_for_pattern(
+                self, 'version', 'Welcome to ArtInChip Luban-Lite')
+            wait_for_console_pattern(self, 'aic />')
+
+    def test_vendor_nor_pbp_reset(self):
+        image = os.environ.get('QEMU_TEST_D133CBV_NOR')
+        if not image:
+            self.skipTest('Set QEMU_TEST_D133CBV_NOR to a stock D133CBV NOR image')
+        self._launch_nor_backend(image, run_pbp=True)
+        self._check_vendor_pbp_reset('NOR', 'Board: demo88-nor')
+
+    def test_vendor_nand_pbp_reset(self):
+        image = os.environ.get('QEMU_TEST_D133CBV_NAND')
+        if not image:
+            self.skipTest('Set QEMU_TEST_D133CBV_NAND to a stock D13x NAND image')
+        self._launch_nand(image, run_pbp=True)
+        self._check_vendor_pbp_reset('NAND', 'Boot device = 5(BD_SPINAND)')
 
     def _check_vendor_nor_shell(self, watchdog=False):
         markers = ['Demo88 boot ROM: SPI NOR SPL', 'tinySPL (full)',
