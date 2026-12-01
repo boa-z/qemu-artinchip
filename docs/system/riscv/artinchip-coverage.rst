@@ -55,8 +55,9 @@ was used. Real-board comparison for these paths remains unverified.
        EPWM capture, clock gating, PLIC, reset and migration.
        PWM, QEP and FAULT missing.
      - Six EPWM and three CAP channels. SDK internal EPWM capture. QTest
-       CAP pad mux and filter, AP XPWM0–7 and RT PWM0–3 waveforms, and
-       GPT0–3 automatic counting. QEP and additional IRQ/DMA routes missing.
+       EPWM up, down and up/down waveforms, CAP pad mux and filter,
+       AP XPWM0–7 and RT PWM0–3 waveforms, and GPT0–3 automatic counting.
+       QEP and additional IRQ/DMA routes missing.
      - Ordinary PWM and PWMCS missing.
      - QTest XPWM0–7 waveform, clock gate, CLIC and reset. XPWM DMA
        and PWMCS missing.
@@ -129,6 +130,12 @@ Its clock IDs only describe GMAC0 and SDMC0/1. The missing clock and
 reset assignments and board pin routes prevent validation of those
 extra instances.
 
+The D21x ordinary PWM at ``0x19240000`` uses PLIC source 90 and CMU
+offset ``0x0990``. Its channel windows begin at offset ``0x300`` and use
+different clock, compare and action registers from PWMCS. The Demo128
+Linux DTS leaves this controller disabled. Driver validation requires an
+enabled device tree or an SDK image with the ordinary PWM test.
+
 The D21x and D13x Luban-Lite Kconfig files select RTP v1.0 and the
 D33x DTSI selects v2.0 (PLIC 149, DMA0 request 79). D12P selects v2.1,
 with MMIO at ``0x18403000`` (CLIC 93, DMA request 49) instead of
@@ -161,7 +168,7 @@ Validation snapshot
 -------------------
 
 * **PASS** RV32 and RV64 system builds and the four board QTest suites.
-  D126, D133CBV, D213 and D33x ran 35, 47, 71 and 71 cases respectively.
+  D126, D133CBV, D213 and D33x ran 35, 47, 71 and 72 cases respectively.
   The tests include functional data transfers, CMU reset and interrupt
   paths. The D33x peripheral migration test covers in-flight GPT and
   other existing device state.
@@ -169,7 +176,7 @@ Validation snapshot
   D126 NOR, D133CBV NOR and NAND with repeat PBP boot, D213 stock Linux
   and RT-Thread NAND, and D33x stock NAND with experimental DDR training.
   The two independent C907FD and E907FD suites ran three additional cases.
-* **PASS** ASan and UBSan ran 222 board QTest cases and two I2S migration
+* **PASS** ASan and UBSan ran 223 board QTest cases and two I2S migration
   cases.
   **SKIP** The two AVC cases requiring libavcodec and libavutil were
   excluded from that build and exercised by the ordinary build.

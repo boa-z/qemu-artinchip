@@ -98,11 +98,10 @@ static bool epwm_bus_enabled(ArtInChipEPWM *s)
 static bool epwm_running(ArtInChipEPWMChannel *channel)
 {
     ArtInChipEPWM *s = channel->parent;
-    unsigned mode = channel->config & EPWM_MODE_MASK;
 
     return clock_is_enabled(s->clock) && s->global_enable &&
            (s->global_clock & s->global_reset & BIT(channel->index)) &&
-           (mode == EPWM_MODE_UP || (s->v10 && mode != EPWM_MODE_STOP));
+           (channel->config & EPWM_MODE_MASK) != EPWM_MODE_STOP;
 }
 
 static void epwm_drive(ArtInChipEPWMChannel *channel)
@@ -427,13 +426,12 @@ static void epwm_write(void *opaque, hwaddr offset, uint64_t value,
         unsigned old_mode = channel->config & EPWM_MODE_MASK;
         unsigned mode = value & EPWM_MODE_MASK;
 
-        if ((value & ~EPWM_CONFIG_MASK) ||
-            (!s->v10 && mode != EPWM_MODE_UP && mode != EPWM_MODE_STOP)) {
+        if (value & ~EPWM_CONFIG_MASK) {
             qemu_log_mask(LOG_UNIMP, "artinchip-epwm: counter mode 0x%"
                           PRIx64 "\n", value);
         }
         channel->config = value & EPWM_CONFIG_MASK;
-        if (s->v10 && mode != old_mode && mode != EPWM_MODE_STOP) {
+        if (mode != old_mode && mode != EPWM_MODE_STOP) {
             channel->descending = mode == EPWM_MODE_DOWN;
         }
         break;
