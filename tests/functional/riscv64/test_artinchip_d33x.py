@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+import gzip
 import os
 from pathlib import Path
 import re
@@ -16,7 +17,7 @@ from qemu_test import (QemuSystemTest, exec_command_and_wait_for_pattern,
 class ArtInChipD33x(QemuSystemTest):
     timeout = 90
 
-    def build_boot_rom(self, hart_test=False, rt_test=False):
+    def build_boot_rom(self, hart_test=False, rt_test=False, nor=False):
         gcc = (os.getenv('QEMU_TEST_RISCV64_GCC') or
                shutil.which('riscv64-unknown-elf-gcc') or
                shutil.which('riscv64-linux-gnu-gcc'))
@@ -228,6 +229,7 @@ park:
         arch = 'rv32i' if rt_test else 'rv64imac'
         abi = 'ilp32' if rt_test else 'lp64'
         subprocess.run([gcc, '-DARTINCHIP_D33X_ROM',
+                        f'-DDEMO88_BOOT_NOR={int(nor)}',
                         f'-march={arch}_zicsr_zifencei',
                         f'-mabi={abi}', '-Os', '-ffreestanding', '-fno-pie',
                         '-fno-stack-protector', '-nostdlib', '-static',
@@ -299,13 +301,48 @@ park:
                          '-device', 'w25n01gv,bus=qspi0,drive=nand', *args)
         self.vm.launch()
 
-    def test_vendor_demo_nand(self):
+    def demo_touch_position(self, x, y, press=False):
+        position = [
+            {'type': 'abs', 'data': {'axis': axis, 'value':
+                                     (point * 32768 + extent - 1) // extent}}
+            for axis, point, extent in (('x', x, 1024), ('y', y, 600))
+        ]
+        if press:
+            position.append(
+                {'type': 'btn', 'data': {'button': 'left', 'down': True}})
+        self.vm.cmd('input-send-event', events=position)
+
+    def demo_touch_press(self, x, y, size):
+        self.vm.cmd('qom-set', path='/machine/soc/touchscreen',
+                    property='contact-size', value=size)
+        self.demo_touch_position(x, y, press=True)
+
+    def demo_touch_release(self):
+        self.vm.cmd('input-send-event', events=[
+            {'type': 'btn', 'data': {'button': 'left', 'down': False}},
+        ])
+
+    def check_demo_calibration_scanout(self):
+        frame = Path(self.scratch_file('demo-calibration.ppm'))
+        header = b'P6\n1024 600\n255\n'
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            self.vm.cmd('screendump', filename=str(frame))
+            image = frame.read_bytes()
+            if (image.startswith(header) and
+                    len(image) == len(header) + 1024 * 600 * 3 and
+                    any(image[len(header):])):
+                return
+            time.sleep(0.1)
+        self.fail('Demo NAND calibration did not produce visible RGB pixels')
+
+    def boot_vendor_demo_nand(self, *args):
         image = os.getenv('QEMU_TEST_D33X_DEMO_NAND')
         if not image:
             self.skipTest('Set QEMU_TEST_D33X_DEMO_NAND to a Demo NAND backend')
         self.launch_with_nand(image, self.build_boot_rom(), '-global',
                               'artinchip-d33x-ddr.'
-                              'experimental-demo132-training=on',
+                              'experimental-demo132-training=on', *args,
                               machine='artinchip-d33x-demo', console_index=1)
         for marker in ('DRAM SIZE: 256 MB', 'DDR3 initialized', 'U-Boot SPL'):
             wait_for_console_pattern(self, marker,
@@ -317,6 +354,155 @@ park:
                        'VFS: Mounted root (ubifs filesystem)',
                        'Starting test_lvgl: xres = 1024, yres = 600'):
             wait_for_console_pattern(self, marker)
+        self.check_demo_calibration_scanout()
+        for index, (x, y, marker) in enumerate((
+                (50, 50, 'Top left : X'),
+                (974, 50, 'Top right : X'),
+                (974, 550, 'Bot right : X'),
+                (50, 550, 'Bot left : X'),
+                (512, 300, 'Center : X'))):
+            self.demo_touch_press(x, y, 16 + index * 3)
+            self.demo_touch_release()
+            wait_for_console_pattern(self, marker)
+
+        wait_for_console_pattern(self, '[aic@] #')
+
+    def test_vendor_demo_nand(self):
+        card = Path(self.scratch_file('demo-sd.raw'))
+        with card.open('wb') as image:
+            image.write(b'aic-sdmc1-source')
+            image.truncate(16 << 20)
+        self.boot_vendor_demo_nand(
+            '-drive', f'if=none,id=card,format=raw,snapshot=on,file={card}',
+            '-device', 'sd-card,bus=sdmc1,drive=card')
+        exec_command_and_wait_for_pattern(
+            self, 'test -s /etc/pointercal && '
+            'pid=$(cat /var/run/test_lvgl.pid) && '
+            'test "$(cat /proc/$pid/comm)" = test_lvgl '
+            '&& printf "AIC_%s_%s\\n" LVGL RUNNING', 'AIC_LVGL_RUNNING')
+        exec_command_and_wait_for_pattern(
+            self, 'test "$(dd if=/dev/mmcblk0 bs=16 count=1 2>/dev/null)" '
+            '= aic-sdmc1-source && '
+            'printf aic-sdmc1-write! | '
+            'dd of=/dev/mmcblk0 bs=16 seek=32 conv=notrunc 2>/dev/null && '
+            'printf "AIC_%s_%s\\n" SDMC WRITTEN', 'AIC_SDMC_WRITTEN')
+        exec_command_and_wait_for_pattern(
+            self, 'echo demo-nand > /etc/.qemu-reboot && sync && '
+            'printf "AIC_%s_%s\\n" NAND SYNCED', 'AIC_NAND_SYNCED')
+        self.vm.cmd('system_reset')
+        wait_for_console_pattern(self, 'DRAM SIZE: 256 MB')
+        wait_for_console_pattern(self, '[aic@] #',
+                                 failure_message='xres = 1024, yres = 600')
+        exec_command_and_wait_for_pattern(
+            self, 'test -s /etc/pointercal && '
+            'test "$(cat /etc/.qemu-reboot)" = demo-nand && '
+            'printf "AIC_%s_%s\\n" NAND PERSISTED', 'AIC_NAND_PERSISTED')
+        exec_command_and_wait_for_pattern(
+            self, 'test "$(dd if=/dev/mmcblk0 bs=16 skip=32 count=1 '
+            '2>/dev/null)" = aic-sdmc1-write! && '
+            'printf "AIC_%s_%s\\n" SDMC PERSISTED', 'AIC_SDMC_PERSISTED')
+        with card.open('rb') as image:
+            image.seek(512)
+            self.assertEqual(image.read(16), bytes(16))
+
+    def test_vendor_demo_nor(self):
+        image = os.getenv('QEMU_TEST_D33X_DEMO_NOR')
+        if not image:
+            self.skipTest('Set QEMU_TEST_D33X_DEMO_NOR to a Demo NOR backend')
+        self.set_machine('artinchip-d33x-demo')
+        self.require_accelerator('tcg')
+        self.vm.set_console(console_index=1)
+        self.vm.add_args('-bios', self.build_boot_rom(nor=True), '-global',
+                         'artinchip-d33x-ddr.'
+                         'experimental-demo132-training=on', '-drive',
+                         f'if=none,id=nor,format=raw,snapshot=on,file={image}',
+                         '-device', 'w25q256,bus=qspi0,drive=nor')
+        self.vm.launch()
+        for marker in ('DRAM SIZE: 256 MB', 'PBP return', 'U-Boot SPL',
+                       '[SPL]: Boot device = 4(BD_SPINOR)',
+                       'Jumping to U-Boot via RISC-V OpenSBI',
+                       'SF: Detected w25q256'):
+            wait_for_console_pattern(self, marker)
+        wait_for_console_pattern(self, 'Starting kernel',
+                                 failure_message='IDMA timeout')
+        for marker in ('Brought up 1 node, 2 CPUs',
+                       'VFS: Mounted root (jffs2 filesystem)', '[aic@] #'):
+            wait_for_console_pattern(self, marker)
+        exec_command_and_wait_for_pattern(
+            self, 'echo demo-nor > /etc/.qemu-reboot && sync && '
+            'printf "AIC_%s_%s\\n" NOR SYNCED', 'AIC_NOR_SYNCED')
+        self.vm.cmd('system_reset')
+        wait_for_console_pattern(self, 'DRAM SIZE: 256 MB')
+        wait_for_console_pattern(self, '[aic@] #',
+                                 failure_message='IDMA timeout')
+        exec_command_and_wait_for_pattern(
+            self, 'test "$(cat /etc/.qemu-reboot)" = demo-nor && '
+            'printf "AIC_%s_%s\\n" NOR PERSISTED', 'AIC_NOR_PERSISTED')
+
+    def test_vendor_demo_nand_lvgl(self):
+        module = os.getenv('QEMU_TEST_D33X_ARTVG_MODULE')
+        if not module:
+            self.skipTest('Set QEMU_TEST_D33X_ARTVG_MODULE to an SDK module')
+        payload = gzip.compress(Path(module).read_bytes(), mtime=0)
+        self.boot_vendor_demo_nand('-global',
+                                  'artinchip-artvg.experimental-affine-clip=on')
+        exec_command_and_wait_for_pattern(
+            self, '/etc/init.d/S05lvgl stop; test ! -e /dev/artvg && '
+            'test -S /tmp/mpp_disp_server.sock && '
+            'old_tty=$(stty -g) && stty raw -echo && '
+            'printf "AIC_%s_%s\\n" MODULE READY && '
+            f'dd bs=1 count={len(payload)} of=/tmp/artvg.ko.gz; '
+            'stty "$old_tty"; gzip -dc /tmp/artvg.ko.gz > /tmp/artvg.ko && '
+            'insmod /tmp/artvg.ko && test -c /dev/artvg && '
+            'printf "AIC_%s_%s\\n" MODULE LOADED', 'AIC_MODULE_READY')
+        self.vm.console_socket.sendall(payload)
+        wait_for_console_pattern(self, 'AIC_MODULE_LOADED',
+                                 failure_message='insmod:')
+        exec_command_and_wait_for_pattern(
+            self, '/etc/init.d/S05lvgl start && '
+            'test -S /tmp/mpp_disp_server.sock && '
+            'printf "AIC_%s_%s\\n" LVGL RESTARTED', 'AIC_LVGL_RESTARTED')
+
+        frame = Path(self.scratch_file('demo-lvgl.ppm'))
+        header = b'P6\n1024 600\n255\n'
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            self.vm.cmd('screendump', filename=str(frame))
+            image = frame.read_bytes()
+            if (image.startswith(header) and
+                    len(image) == len(header) + 1024 * 600 * 3):
+                pixels = image[len(header):]
+                colors = {pixels[index:index + 3]
+                          for index in range(0, len(pixels), 3 * 16)}
+                if len(colors) >= 128 and self.demo_selected_tab(pixels, 0):
+                    break
+            time.sleep(0.25)
+        else:
+            self.fail('LVGL did not show its Meter page through MPP IPC')
+
+        self.demo_touch_press(880, 315, 34)
+        for x in range(840, 79, -40):
+            time.sleep(0.06)
+            self.demo_touch_position(x, 315)
+        self.demo_touch_release()
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            self.vm.cmd('screendump', filename=str(frame))
+            image = frame.read_bytes()
+            if image.startswith(header):
+                if self.demo_selected_tab(image[len(header):], 1):
+                    return
+            time.sleep(0.25)
+        self.fail('LVGL did not select its second page after a GT911 swipe')
+
+    @staticmethod
+    def demo_selected_tab(pixels, tab):
+        first = (562 * 1024 + 464) * 3
+        second = first + 32 * 3
+        indicators = (pixels[first:first + 3], pixels[second:second + 3])
+        return (all(len(indicator) == 3 for indicator in indicators) and
+                all(channel >= 240 for channel in indicators[tab]) and
+                all(70 <= channel <= 95 for channel in indicators[1 - tab]))
 
     def test_vendor_nand_pbp2(self):
         image = os.getenv('QEMU_TEST_D33X_NAND')
