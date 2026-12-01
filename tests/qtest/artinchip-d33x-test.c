@@ -1314,9 +1314,12 @@ static void test_i2c(void)
 
 static void test_uart_dma(gconstpointer opaque)
 {
-    bool rt = GPOINTER_TO_UINT(opaque);
-    const uint32_t uart = rt ? RT_UART0 : AP_UART0;
-    const unsigned port = rt ? 8 : 37;
+    unsigned instance = GPOINTER_TO_UINT(opaque);
+    bool rt = instance >= 8;
+    unsigned index = rt ? instance - 8 : instance;
+    const uint32_t uart = (rt ? RT_UART0 : AP_UART0) + index * 0x1000;
+    const unsigned port = (rt ? 8 : 37) + index;
+    const unsigned irq = (rt ? 22 : 120) + index;
     const hwaddr tx_desc = SRAM + 0x200;
     const hwaddr rx_desc = SRAM + 0x220;
     const uint32_t payload = 0x193a5b7c;
@@ -1353,6 +1356,12 @@ static void test_uart_dma(gconstpointer opaque)
     g_assert_cmphex(qtest_readl(qts, DMA0 + 0xa0), ==, 0);
     g_assert_cmphex(qtest_readl(qts, DMA0 + 0x40), ==, 0x707);
     g_assert_true(qtest_readl(qts, PLIC + 0x1008) & BIT(0));
+    qtest_writel(qts, uart + 0x04, BIT(0));
+    qtest_writel(qts, uart, 0x63);
+    qtest_clock_step(qts, 1000000);
+    g_assert_true(qtest_readl(qts, PLIC + 0x1000 + irq / 32 * 4) &
+                  BIT(irq % 32));
+    g_assert_cmphex(qtest_readl(qts, uart), ==, 0x63);
     qtest_quit(qts);
 }
 
@@ -2549,10 +2558,13 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/i2c", test_i2c);
     qtest_add_func("/artinchip-d33x/i2c-dma", test_i2c_dma);
     qtest_add_func("/artinchip-d33x/qspi-dma", test_qspi_dma);
-    qtest_add_data_func("/artinchip-d33x/uart0-dma", GUINT_TO_POINTER(0),
-                        test_uart_dma);
-    qtest_add_data_func("/artinchip-d33x/rt-uart0-dma", GUINT_TO_POINTER(1),
-                        test_uart_dma);
+    for (unsigned index = 0; index < 10; index++) {
+        g_autofree char *name = g_strdup_printf("/artinchip-d33x/%suart%u-dma",
+                                               index < 8 ? "" : "rt-",
+                                               index < 8 ? index : index - 8);
+
+        qtest_add_data_func(name, GUINT_TO_POINTER(index), test_uart_dma);
+    }
     qtest_add_func("/artinchip-d33x/gpai", test_gpai);
     qtest_add_func("/artinchip-d33x/codec", test_codec);
     qtest_add_func("/artinchip-d33x/codec-dma-playback",

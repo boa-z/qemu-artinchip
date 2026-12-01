@@ -64,6 +64,9 @@
 #define D33X_RT_UART0_BASE 0x08710000
 #define D33X_RT_UART0_IRQ 22
 #define D33X_RT_UART0_DMA 8
+#define D33X_UART_COUNT 8
+#define D33X_RT_UART_COUNT 2
+#define D33X_UART_STRIDE 0x1000
 #define D33X_UART_CLOCK_HZ 60000000
 #define D33X_QSPI0_BASE 0x10400000
 #define D33X_QSPI0_IRQ 80
@@ -144,23 +147,35 @@
 static void artinchip_d33x_uart(ArtInChipD33xState *soc, DeviceState *intc,
                                DeviceState *dma, bool rt)
 {
-    DeviceState *uart = qdev_new(TYPE_ARTINCHIP_UART);
     hwaddr base = rt ? D33X_RT_UART0_BASE : D33X_UART0_BASE;
     unsigned irq = rt ? D33X_RT_UART0_IRQ : D33X_UART0_IRQ;
     unsigned port = rt ? D33X_RT_UART0_DMA : D33X_UART0_DMA;
+    unsigned count = rt ? D33X_RT_UART_COUNT : D33X_UART_COUNT;
 
-    object_property_add_child(OBJECT(soc), rt ? "rt-uart0" : "uart0",
-                              OBJECT(uart));
-    qdev_prop_set_chr(uart, "chardev", serial_hd(rt));
-    qdev_prop_set_uint32(uart, "baudbase", D33X_UART_CLOCK_HZ / 16);
-    sysbus_realize_and_unref(SYS_BUS_DEVICE(uart), &error_fatal);
-    sysbus_mmio_map(SYS_BUS_DEVICE(uart), 0, base);
-    sysbus_connect_irq(SYS_BUS_DEVICE(uart), 0, qdev_get_gpio_in(intc, irq));
-    artinchip_dma_set_port(dma, port, base, base);
-    qdev_connect_gpio_out_named(uart, "rx-request", 0,
-                               qdev_get_gpio_in_named(dma, "rx-request", port));
-    qdev_connect_gpio_out_named(uart, "tx-request", 0,
-                               qdev_get_gpio_in_named(dma, "tx-request", port));
+    for (unsigned index = 0; index < count; index++) {
+        g_autofree char *name = g_strdup_printf("%suart%u", rt ? "rt-" : "",
+                                               index);
+        DeviceState *uart = qdev_new(TYPE_ARTINCHIP_UART);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(uart);
+        hwaddr address = base + index * D33X_UART_STRIDE;
+        unsigned request = port + index;
+        unsigned backend = rt ? (index ? D33X_UART_COUNT + index : 1) :
+                                (index ? index + 1 : 0);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(uart));
+        qdev_prop_set_chr(uart, "chardev", serial_hd(backend));
+        qdev_prop_set_uint32(uart, "baudbase", D33X_UART_CLOCK_HZ / 16);
+        sysbus_realize_and_unref(busdev, &error_fatal);
+        sysbus_mmio_map(busdev, 0, address);
+        sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(intc, irq + index));
+        artinchip_dma_set_port(dma, request, address, address);
+        qdev_connect_gpio_out_named(uart, "rx-request", 0,
+                                   qdev_get_gpio_in_named(dma, "rx-request",
+                                                          request));
+        qdev_connect_gpio_out_named(uart, "tx-request", 0,
+                                   qdev_get_gpio_in_named(dma, "tx-request",
+                                                          request));
+    }
 }
 
 static DeviceState *artinchip_d33x_gpio(ArtInChipD33xState *soc,

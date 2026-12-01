@@ -70,12 +70,15 @@ interrupt through the PLIC. CPU and other bus masters are outside the
 accounting model.
 AXICFG v2.1 stores the documented read and write QoS selections and values
 for each master port. AXI arbitration and bandwidth limiting are pending.
-The application UART0 and RT UART0 use the ArtInChip UART model at the
-60 MHz rate in the SDK device tree. RT UART0 uses the second serial
-backend. Both connect to DMA0, through request ports 37 and 8 respectively.
-QTest verifies that paired TX and RX descriptors wait for the handshake
-register and carry bytes through the UART loopback into DDR. UART clock
-and reset controls remain pending.
+The eight application UARTs and two RT UARTs use the ArtInChip UART model
+at the 60 MHz rate in the SDK device tree. Serial backends are assigned in
+the order UART0, RT UART0, UART1 through UART7, and RT UART1. DMA0 uses
+request ports 37 through 44 and 8 through 9 respectively. RT UARTs route
+interrupts to the E907 CLIC when the experimental RT core is enabled and
+to the PLIC for Linux-only operation. QTest verifies that each UART's
+paired TX and RX descriptors wait for the handshake register and carry
+bytes through internal loopback into DDR. It also checks the PLIC receive
+interrupt. UART clock and reset controls remain pending.
 USB Host0 and Host1 share the ArtInChip EHCI/OHCI wrapper and use the CMU
 gates and the SYSCFG USB PLL. SYSCFG selects the DRD role for port 0.
 The Demo132 SDK device tree disables both hosts. In a diagnostic copy
