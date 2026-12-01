@@ -2684,6 +2684,7 @@ static void test_peripheral_migration(void)
     QTestState *source = qtest_init(machine);
     QTestState *target = qtest_initf("%s -incoming defer", machine);
     int64_t source_time;
+    int64_t de_start;
     bool complete = false;
 
     g_assert_nonnull(directory);
@@ -2769,11 +2770,21 @@ static void test_peripheral_migration(void)
     qtest_writel(source, CAP + 0x130, (200 << 8) | 6);
     qtest_writel(source, CAP + 0x11c, BIT(4));
     qtest_set_irq_in(source, "/machine/soc/gpio", "pin-in", 4 * 32 + 5, 1);
-    qtest_clock_step(source, 4500);
+    de_start = qtest_clock_step(source, 4500);
     g_assert_cmpuint(qtest_readl(source, gpt + 0x10), ==, 4);
     qtest_writel(source, gpt_clock, BIT(24));
     g_assert_cmphex(qtest_readl(source, EPWM + 0x60), ==, 0);
     g_assert_cmphex(qtest_readl(source, CAP + 0x124), ==, 0);
+    qtest_writel(source, CMU + 0xfa0, BIT(16) | BIT(18) | (3 << 8));
+    qtest_writel(source, CMU + 0x220, BIT(17) | 1);
+    qtest_writel(source, CMU + 0x224, 1);
+    qtest_writel(source, CMU + 0x8c0,
+                 BIT(16) | BIT(17) | BIT(20) | BIT(22) | BIT(24));
+    qtest_writel(source, DE, 1);
+    qtest_writel(source, DE + 0x10110, 3 << 16);
+    qtest_writel(source, DE + 0x1010c, 2);
+    qtest_writel(source, DE + 0x10100, 1);
+    g_assert_cmphex(qtest_readl(source, DE + 0x10108), ==, 0);
 
     qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
                              "'arguments':{'uri':%s}}", uri);
@@ -2873,6 +2884,10 @@ static void test_peripheral_migration(void)
     g_assert_true(qtest_readl(target, PLIC + 0x1008) & BIT(0));
     qtest_writel(target, DMA0 + 0x48, 7u << 24);
     g_assert_cmphex(qtest_readl(target, DMA0 + 0x48), ==, 0);
+    qtest_clock_set(target, de_start + 499999);
+    g_assert_cmphex(qtest_readl(target, DE + 0x10108), ==, 0);
+    qtest_clock_step(target, 1);
+    g_assert_cmphex(qtest_readl(target, DE + 0x10108), ==, BIT(1));
     qtest_quit(source);
     qtest_quit(target);
     unlink(socket_path);
@@ -3232,9 +3247,11 @@ static void artvg_complete(QTestState *qts, unsigned status)
     g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, 0);
 }
 
-static void test_artvg(void)
+static void test_artvg(const void *opaque)
 {
-    QTestState *qts = qtest_init(MACHINE);
+    bool affine_clip = GPOINTER_TO_INT(opaque);
+    QTestState *qts = qtest_init(affine_clip ? MACHINE
+        " -global artinchip-artvg.experimental-affine-clip=on" : MACHINE);
     const uint32_t output = DDR + 0x1000;
     const uint32_t input = DDR + 0x2000;
     const uint32_t lut = DDR + 0x3000;
@@ -3278,6 +3295,10 @@ static void test_artvg(void)
     };
     const uint32_t affine_outside[] = {
         0x00600004, 0x1fffff00,
+        0x00d00005, 0,
+    };
+    const uint32_t affine_partial[] = {
+        0x0058000c, 0x10000, 0, 0x1fffff00,
         0x00d00005, 0,
     };
     const uint32_t affine_pad[] = {
@@ -3395,8 +3416,18 @@ static void test_artvg(void)
     g_assert_cmphex(qtest_readl(qts, output + 20), ==, 0xff000006);
     g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xff000004);
     artvg_submit(qts, affine_outside, ARRAY_SIZE(affine_outside), 0);
-    artvg_complete(qts, 2);
+    artvg_complete(qts, affine_clip ? 1 : 2);
     g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff000003);
+    if (affine_clip) {
+        qtest_writel(qts, output + 8, 0x5a5a5a5a);
+        qtest_writel(qts, output + 24, 0x5a5a5a5a);
+        artvg_submit(qts, affine_partial, ARRAY_SIZE(affine_partial), 0);
+        artvg_complete(qts, 1);
+        g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff000003);
+        g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff000001);
+        g_assert_cmphex(qtest_readl(qts, output + 20), ==, 0xff000006);
+        g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xff000004);
+    }
     artvg_submit(qts, affine_pad, ARRAY_SIZE(affine_pad), 0);
     artvg_complete(qts, 1);
     g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff123456);
@@ -3560,24 +3591,32 @@ static void test_demo_rgb_scanout(void)
     qtest_writel(qts, DE + 0x1028, 8);
     qtest_writel(qts, DE + 0x1060, frame);
     qtest_writel(qts, DE + 0x10110, 1);
+    qtest_writel(qts, DE + 0x1010c, 0x1fff);
     qtest_writel(qts, DE + 0x10130, BIT(0));
     qtest_writel(qts, DE + 0x28, BIT(31));
     qtest_clock_step(qts, 1000000);
     g_assert_cmphex(qtest_readl(qts, DE + 0x28), ==, BIT(31));
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10130), ==, BIT(0));
     qtest_writel(qts, DE + 0x10100, 1);
     qtest_clock_step(qts, 1000000);
     g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(4) | 1);
     g_assert_cmphex(qtest_readl(qts, DE + 0x28), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10130), ==, 0);
 #ifdef CONFIG_PIXMAN
     static const uint8_t pixels[] = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 };
     static const uint8_t dark[] = { 0, 0, 0, 0, 0, 0 };
     de_check_image(qts, pixels);
 #endif
     qtest_writel(qts, DE + 0x10108, BIT(4) | 1);
-    qtest_writel(qts, DE + 0x10130, 0);
     qtest_writel(qts, DE + 0x28, BIT(31));
     qtest_clock_step(qts, 1000000);
     g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(5) | 1);
+    qtest_writel(qts, DE + 0x10108, BIT(5) | 1);
+    qtest_writel(qts, DE + 0x10130, BIT(0));
+    qtest_writel(qts, DE + 0x28, BIT(31));
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(4) | 1);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10130), ==, 0);
     qtest_writel(qts, CMU + 0x880, lcd_gate & ~BIT(17));
 #ifdef CONFIG_PIXMAN
     de_check_image(qts, dark);
@@ -3585,6 +3624,50 @@ static void test_demo_rgb_scanout(void)
     qtest_writel(qts, CMU + 0x880, lcd_gate & ~BIT(24));
     qtest_writel(qts, CMU + 0x880, lcd_gate);
     g_assert_cmphex(qtest_readl(qts, RGB0), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_de_line_interrupt(void)
+{
+    QTestState *qts = qtest_init(DEMO_MACHINE " -bios none");
+    const uint32_t gate = BIT(16) | BIT(17) | BIT(20) | BIT(22) | BIT(24);
+
+    qtest_writel(qts, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
+    qtest_writel(qts, CMU + 0xfa0, BIT(16) | BIT(18) | (3 << 8));
+    qtest_writel(qts, CMU + 0x220, BIT(17) | 1);
+    qtest_writel(qts, CMU + 0x224, 1);
+    qtest_writel(qts, CMU + 0x8c0, gate);
+    qtest_writel(qts, PLIC + DE_PORT0_IRQ * 4, 1);
+    qtest_writel(qts, PLIC + 0x2010, BIT(DE_PORT0_IRQ % 32));
+    qtest_writel(qts, DE, 1);
+    qtest_writel(qts, DE + 0x10110, 3 << 16);
+    qtest_writel(qts, DE + 0x1010c, 2);
+    qtest_writel(qts, DE + 0x10100, 1);
+    qtest_clock_step(qts, 499999);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, 0);
+    qtest_clock_step(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(1));
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, 0);
+
+    qtest_writel(qts, DE + 0x10104, BIT(1));
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, DE_PORT0_IRQ);
+    qtest_writel(qts, DE + 0x10108, BIT(1));
+    qtest_writel(qts, PLIC + 0x200004, DE_PORT0_IRQ);
+    qtest_clock_step(qts, 500000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(0));
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, 0);
+
+    qtest_writel(qts, DE + 0x10108, BIT(0));
+    qtest_writel(qts, DE + 0x1010c, 0);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, BIT(1) | BIT(0));
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, DE_PORT0_IRQ);
+    qtest_writel(qts, CMU + 0x8c0, gate & ~BIT(24));
+    qtest_writel(qts, CMU + 0x8c0, gate);
+    qtest_writel(qts, PLIC + 0x200004, DE_PORT0_IRQ);
+    qtest_clock_step(qts, 2000000);
+    g_assert_cmphex(qtest_readl(qts, DE + 0x10108), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, 0);
     qtest_quit(qts);
 }
 
@@ -3871,8 +3954,12 @@ int main(int argc, char **argv)
 #ifdef CONFIG_ARTINCHIP_VE_AVC
     qtest_add_func("/artinchip-d33x/ve-avc", test_ve_avc);
 #endif
-    qtest_add_func("/artinchip-d33x/artvg", test_artvg);
+    qtest_add_data_func("/artinchip-d33x/artvg", GINT_TO_POINTER(false),
+                        test_artvg);
+    qtest_add_data_func("/artinchip-d33x/artvg-affine-clip",
+                        GINT_TO_POINTER(true), test_artvg);
     qtest_add_func("/artinchip-d33x/de-page-flip", test_de_page_flip);
+    qtest_add_func("/artinchip-d33x/de-line-interrupt", test_de_line_interrupt);
     qtest_add_func("/artinchip-d33x/demo/rgb-scanout", test_demo_rgb_scanout);
     qtest_add_data_func("/artinchip-d33x/demo/ddr-256m", GUINT_TO_POINTER(256),
                         test_demo_ddr);
