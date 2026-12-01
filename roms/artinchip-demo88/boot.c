@@ -44,6 +44,41 @@
 #define WRI_DDR_SIZE 0x0900f10c
 #define DDR_MB_BYTES (1024 * 1024)
 #define D33X_NOR_SPL_BYTES (256 * 1024)
+#define D33X_MMC_SPL_BYTES (256 * 1024)
+#define MMC_SECTOR_BYTES 512
+#define D33X_MMC_SPL_LBA (0x4400 / MMC_SECTOR_BYTES)
+#define CMU_SDMC0 0x18020470
+#define SDMC0 0x10440000
+#define SDMC_BLOCKS (SDMC0 + 0x00)
+#define SDMC_BLKSIZE (SDMC0 + 0x04)
+#define SDMC_ARG (SDMC0 + 0x08)
+#define SDMC_CMD (SDMC0 + 0x0c)
+#define SDMC_RESP (SDMC0 + 0x10)
+#define SDMC_TIMEOUT (SDMC0 + 0x20)
+#define SDMC_STATUS (SDMC0 + 0x2c)
+#define SDMC_CONTROL (SDMC0 + 0x30)
+#define SDMC_CLK (SDMC0 + 0x34)
+#define SDMC_IRQ (SDMC0 + 0x44)
+#define SDMC_FIFO (SDMC0 + 0x200)
+#define SDMC_START (1U << 31)
+#define SDMC_HOLD (1U << 29)
+#define SDMC_UPDATE_CLOCK (1U << 21)
+#define SDMC_INIT (1U << 15)
+#define SDMC_WAIT_DATA (1U << 13)
+#define SDMC_DATA (1U << 9)
+#define SDMC_RESP_CRC (1U << 8)
+#define SDMC_RESP_LONG (1U << 7)
+#define SDMC_RESP_SHORT (1U << 6)
+#define SDMC_CMD_DONE (1U << 2)
+#define SDMC_DATA_DONE (1U << 3)
+#define SDMC_FIFO_EMPTY (1U << 2)
+#define SDMC_IRQ_ERRORS 0xbfc2
+#define EMMC_OCR_READY (1U << 31)
+#define EMMC_OCR_SECTORS (1U << 30)
+#define EMMC_OCR_VOLTAGE 0x00ff8080
+#define EMMC_RCA (1U << 16)
+#define EMMC_R1_ERRORS 0xfdff0000
+#define BOOT_SDMC0 0x11
 #elif defined(ARTINCHIP_D126_ROM)
 #define PSRAM_BASE 0x40000000
 #define PSRAM_END 0x41000000
@@ -99,6 +134,14 @@
 #define DEMO88_BOOT_NOR 0
 #endif
 
+#ifndef DEMO88_BOOT_MMC
+#define DEMO88_BOOT_MMC 0
+#endif
+
+#if DEMO88_BOOT_MMC && (!defined(ARTINCHIP_D33X_ROM) || DEMO88_BOOT_NOR)
+#error "The MMC ROM is only available for D33x and cannot be combined with NOR"
+#endif
+
 #define MMIO32(address) (*(volatile uint32_t *)(address))
 #define MMIO8(address) (*(volatile uint8_t *)(address))
 
@@ -150,7 +193,7 @@ static void boot_print(const char *message)
     }
 }
 
-static bool spi_wait(uintptr_t address, uint32_t mask, bool nonzero)
+static bool wait_bit(uintptr_t address, uint32_t mask, bool nonzero)
 {
     for (unsigned retry = 0; retry < POLL_LIMIT; retry++) {
         if (!!(MMIO32(address) & mask) == nonzero) {
@@ -171,12 +214,12 @@ static bool spi_transfer(uint32_t command, unsigned send, uint8_t *data,
         command >>= 8;
     }
     for (unsigned index = 0; index < receive; index++) {
-        if (!spi_wait(QSPI_FSTS, 0xff, true)) {
+        if (!wait_bit(QSPI_FSTS, 0xff, true)) {
             return false;
         }
         data[index] = MMIO8(QSPI_RXD);
     }
-    return spi_wait(QSPI_TCFG, QSPI_START, false);
+    return wait_bit(QSPI_TCFG, QSPI_START, false);
 }
 
 static bool nor_read(uint32_t address, void *data, size_t length)
@@ -295,9 +338,13 @@ static void start_spl(const ImageHeader *spl, uint32_t boot_source)
         destination[offset] = ((const uint8_t *)spl)[offset];
     }
 #if defined(ARTINCHIP_D33X_ROM)
-    boot_print(boot_source == BOOT_SPI0_NOR ?
-               "D33x boot ROM: SPI NOR SPL\r\n" :
-               "D33x boot ROM: SPI NAND SPL\r\n");
+    if (boot_source == BOOT_SDMC0) {
+        boot_print("D33x boot ROM: MMC SPL\r\n");
+    } else {
+        boot_print(boot_source == BOOT_SPI0_NOR ?
+                   "D33x boot ROM: SPI NOR SPL\r\n" :
+                   "D33x boot ROM: SPI NAND SPL\r\n");
+    }
 #elif defined(ARTINCHIP_D126_ROM)
     boot_print("D126 boot ROM: SPI NOR SPL\r\n");
 #else
@@ -312,8 +359,107 @@ static void start_spl(const ImageHeader *spl, uint32_t boot_source)
 }
 
 #ifdef ARTINCHIP_D33X_ROM
-static bool d33x_read_image(const NandPageTable *table, size_t length,
-                           size_t offset, void *target, size_t size)
+static bool d33x_mmc_wait(uint32_t done)
+{
+    for (unsigned retry = 0; retry < POLL_LIMIT; retry++) {
+        uint32_t status = MMIO32(SDMC_IRQ);
+
+        if (status & SDMC_IRQ_ERRORS) {
+            return false;
+        }
+        if (status & done) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool d33x_mmc_command(uint32_t command, uint32_t arg)
+{
+    MMIO32(SDMC_IRQ) = UINT32_MAX;
+    MMIO32(SDMC_ARG) = arg;
+    MMIO32(SDMC_CMD) = SDMC_START | SDMC_HOLD | SDMC_WAIT_DATA | command;
+    return d33x_mmc_wait(SDMC_CMD_DONE);
+}
+
+static bool d33x_mmc_init(void)
+{
+    uint32_t response = SDMC_RESP_SHORT | SDMC_RESP_CRC;
+
+    MMIO32(CMU_SDMC0) = 0x01230007;
+    MMIO32(SDMC_CONTROL) = 7;
+    if (!wait_bit(SDMC_CONTROL, 7, false)) {
+        return false;
+    }
+    MMIO32(SDMC_TIMEOUT) = UINT32_MAX;
+    MMIO32(SDMC_CLK) = (150U << 8) | 1;
+    MMIO32(SDMC_CMD) = SDMC_START | SDMC_WAIT_DATA | SDMC_UPDATE_CLOCK;
+    if (!wait_bit(SDMC_CMD, SDMC_START, false) ||
+        !d33x_mmc_command(SDMC_INIT, 0)) {
+        return false;
+    }
+    for (unsigned retry = 0; retry < POLL_LIMIT; retry++) {
+        uint32_t ocr;
+
+        if (!d33x_mmc_command(1 | SDMC_RESP_SHORT,
+                             EMMC_OCR_SECTORS | EMMC_OCR_VOLTAGE)) {
+            return false;
+        }
+        ocr = MMIO32(SDMC_RESP);
+        if (ocr & EMMC_OCR_READY) {
+            return (ocr & EMMC_OCR_SECTORS) &&
+                   d33x_mmc_command(2 | response | SDMC_RESP_LONG, 0) &&
+                   d33x_mmc_command(3 | response, EMMC_RCA) &&
+                   !(MMIO32(SDMC_RESP) & EMMC_R1_ERRORS) &&
+                   d33x_mmc_command(7 | response, EMMC_RCA) &&
+                   !(MMIO32(SDMC_RESP) & EMMC_R1_ERRORS);
+        }
+    }
+    return false;
+}
+
+static bool d33x_mmc_read(size_t offset, void *target, size_t size)
+{
+    uint32_t *sector = (uint32_t *)IMAGE_BUFFER_ADDR;
+    uint8_t *out = target;
+
+    MMIO32(SDMC_BLOCKS) = 1;
+    MMIO32(SDMC_BLKSIZE) = MMC_SECTOR_BYTES;
+    while (size) {
+        unsigned column = offset % MMC_SECTOR_BYTES;
+        size_t count = MMC_SECTOR_BYTES - column;
+        uint32_t lba = D33X_MMC_SPL_LBA + offset / MMC_SECTOR_BYTES;
+
+        if (!d33x_mmc_command(17 | SDMC_RESP_SHORT | SDMC_RESP_CRC |
+                             SDMC_DATA, lba) ||
+            (MMIO32(SDMC_RESP) & EMMC_R1_ERRORS)) {
+            return false;
+        }
+        for (unsigned word = 0; word < MMC_SECTOR_BYTES / 4; word++) {
+            if (!wait_bit(SDMC_STATUS, SDMC_FIFO_EMPTY, false)) {
+                return false;
+            }
+            sector[word] = MMIO32(SDMC_FIFO);
+        }
+        if (!d33x_mmc_wait(SDMC_DATA_DONE)) {
+            return false;
+        }
+        if (count > size) {
+            count = size;
+        }
+        for (size_t byte = 0; byte < count; byte++) {
+            out[byte] = ((uint8_t *)sector)[column + byte];
+        }
+        out += count;
+        offset += count;
+        size -= count;
+    }
+    return true;
+}
+
+static bool d33x_read_image(uint32_t boot_source, const NandPageTable *table,
+                           size_t length, size_t offset, void *target,
+                           size_t size)
 {
     uint8_t *page = (uint8_t *)IMAGE_BUFFER_ADDR;
     uint8_t *out = target;
@@ -321,7 +467,11 @@ static bool d33x_read_image(const NandPageTable *table, size_t length,
     if (offset > length || size > length - offset) {
         return false;
     }
-    if (!table) {
+    if (boot_source == BOOT_SDMC0) {
+        return length <= D33X_MMC_SPL_BYTES &&
+               d33x_mmc_read(offset, target, size);
+    }
+    if (boot_source == BOOT_SPI0_NOR) {
         return length <= D33X_NOR_SPL_BYTES && nor_read(offset, target, size);
     }
     if ((length + NAND_PAGE_BYTES - 1) / NAND_PAGE_BYTES !=
@@ -362,20 +512,24 @@ static bool d33x_read_image(const NandPageTable *table, size_t length,
     return true;
 }
 
-static bool d33x_read_resource(const NandPageTable *table, size_t length,
-                              size_t offset, size_t size, size_t capacity,
-                              uint32_t *resource, uint32_t magic)
+static bool d33x_read_resource(uint32_t boot_source, const NandPageTable *table,
+                              size_t length, size_t offset, size_t size,
+                              size_t capacity, uint32_t *resource,
+                              uint32_t magic)
 {
     return size > AUX_HEADER_LEN && size <= capacity && !(size & 3) &&
-           d33x_read_image(table, length, offset, resource, size) &&
+           d33x_read_image(boot_source, table, length, offset, resource,
+                           size) &&
            resource[0] == magic && resource[2] == BOOT_HEADER_VERSION &&
            resource[3] == size && checksum(resource, size) == UINT32_MAX;
 }
 
-static void d33x_spi_boot(bool nor)
+static void d33x_boot(uint32_t boot_source)
 {
-    NandPageTable *table = nor ? NULL : (NandPageTable *)PAGE_TABLE_ADDR;
-    uint32_t boot_source = nor ? BOOT_SPI0_NOR : BOOT_SPI0_NAND;
+    bool mmc = boot_source == BOOT_SDMC0;
+    bool nor = boot_source == BOOT_SPI0_NOR;
+    NandPageTable *table = boot_source == BOOT_SPI0_NAND ?
+                           (NandPageTable *)PAGE_TABLE_ADDR : NULL;
     ImageHeader header;
     uint32_t *pbp = (uint32_t *)(PBP_ENTRY - AUX_HEADER_LEN);
     uint32_t *private = (uint32_t *)PRIVATE_ADDR;
@@ -395,13 +549,21 @@ static void d33x_spi_boot(bool nor)
 
     MMIO32(CMU_PLL_FRA0) |= 1U << 16;
     MMIO32(CMU_PLL_FRA0_STATUS) = 0x0c;
-    if (!spi_wait(CMU_PLL_FRA0_STATUS, 0x10, true)) {
-        boot_print("D33x boot ROM: QSPI PLL did not lock\r\n");
+    if (!wait_bit(CMU_PLL_FRA0_STATUS, 0x10, true)) {
+        boot_print(mmc ? "D33x boot ROM: MMC PLL did not lock\r\n" :
+                         "D33x boot ROM: QSPI PLL did not lock\r\n");
         return;
     }
     MMIO32(CMU_PLL_FRA0) |= 1U << 18;
-    MMIO32(CMU_QSPI0) = 0x01230007;
-    MMIO32(QSPI_CFG) = 0x83;
+    if (mmc) {
+        if (!d33x_mmc_init() || !d33x_mmc_read(0, &header, sizeof(header))) {
+            boot_print("D33x boot ROM: unreadable MMC SPL header\r\n");
+            return;
+        }
+    } else {
+        MMIO32(CMU_QSPI0) = 0x01230007;
+        MMIO32(QSPI_CFG) = 0x83;
+    }
     if (table) {
         if (!nand_read_table(table) || table->magic != TABLE_MAGIC ||
             table->page_bytes != NAND_PAGE_BYTES || table->page_count < 2 ||
@@ -415,7 +577,7 @@ static void d33x_spi_boot(bool nor)
             boot_print("D33x boot ROM: unreadable SPL header\r\n");
             return;
         }
-    } else if (!nor_read(0, &header, sizeof(header))) {
+    } else if (nor && !nor_read(0, &header, sizeof(header))) {
         boot_print("D33x boot ROM: unreadable NOR SPL header\r\n");
         return;
     }
@@ -428,18 +590,23 @@ static void d33x_spi_boot(bool nor)
         header.pbp_offset > header.image_len ||
         header.pbp_len > header.image_len - header.pbp_offset ||
         header.private_offset < header.pbp_offset + header.pbp_len ||
-        !d33x_read_resource(table, header.image_len, header.pbp_offset,
-                            header.pbp_len, 0x8400, pbp, PBP_MAGIC) ||
-        !d33x_read_resource(table, header.image_len, header.private_offset,
-                            header.private_len, 0x800, private,
-                            PRIVATE_MAGIC)) {
+        !d33x_read_resource(boot_source, table, header.image_len,
+                            header.pbp_offset, header.pbp_len, 0x8400, pbp,
+                            PBP_MAGIC) ||
+        !d33x_read_resource(boot_source, table, header.image_len,
+                            header.private_offset, header.private_len, 0x800,
+                            private, PRIVATE_MAGIC)) {
         boot_print("D33x boot ROM: invalid PBP2 or private data\r\n");
         return;
     }
     MMIO32(WRI_BOOT_INFO) = boot_source & 0xf;
     MMIO32(WRI_DDR_SIZE) = 0;
-    boot_print(nor ? "D33x boot ROM: SPI NOR PBP2\r\n" :
-                     "D33x boot ROM: SPI NAND PBP2\r\n");
+    if (mmc) {
+        boot_print("D33x boot ROM: MMC PBP2\r\n");
+    } else {
+        boot_print(nor ? "D33x boot ROM: SPI NOR PBP2\r\n" :
+                         "D33x boot ROM: SPI NAND PBP2\r\n");
+    }
     asm volatile ("fence.i" : : : "memory");
     init_ddr(boot_source, private);
 
@@ -452,11 +619,16 @@ static void d33x_spi_boot(bool nor)
     image = (ImageHeader *)(uintptr_t)header.load_address;
     if (header.load_address >= ddr_end ||
         header.image_len > ddr_end - header.load_address ||
-        !d33x_read_image(table, header.image_len, 0, image, header.image_len) ||
+        !d33x_read_image(boot_source, table, header.image_len, 0, image,
+                         header.image_len) ||
         !spl_valid(image, header.image_len, ddr_end) ||
         image->load_address != (uintptr_t)image) {
-        boot_print(nor ? "D33x boot ROM: invalid NOR SPL\r\n" :
-                         "D33x boot ROM: invalid NAND SPL\r\n");
+        if (mmc) {
+            boot_print("D33x boot ROM: invalid MMC SPL\r\n");
+        } else {
+            boot_print(nor ? "D33x boot ROM: invalid NOR SPL\r\n" :
+                             "D33x boot ROM: invalid NAND SPL\r\n");
+        }
         return;
     }
     start_spl(image, boot_source);
@@ -832,7 +1004,8 @@ static void nor_boot(uint8_t *buffer, bool run_pbp)
 void demo88_boot(void)
 {
 #if defined(ARTINCHIP_D33X_ROM)
-    d33x_spi_boot(DEMO88_BOOT_NOR);
+    d33x_boot(DEMO88_BOOT_MMC ? BOOT_SDMC0 :
+              DEMO88_BOOT_NOR ? BOOT_SPI0_NOR : BOOT_SPI0_NAND);
 #elif defined(ARTINCHIP_D126_ROM)
     ImageHeader *header = (ImageHeader *)IMAGE_BUFFER_ADDR;
     uint32_t *private = (uint32_t *)PRIVATE_ADDR;
