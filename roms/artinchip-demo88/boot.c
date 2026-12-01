@@ -43,6 +43,7 @@
 #define WRI_BOOT_INFO 0x0900f100
 #define WRI_DDR_SIZE 0x0900f10c
 #define DDR_MB_BYTES (1024 * 1024)
+#define D33X_NOR_SPL_BYTES (256 * 1024)
 #elif defined(ARTINCHIP_D126_ROM)
 #define PSRAM_BASE 0x40000000
 #define PSRAM_END 0x41000000
@@ -178,6 +179,14 @@ static bool spi_transfer(uint32_t command, unsigned send, uint8_t *data,
     return spi_wait(QSPI_TCFG, QSPI_START, false);
 }
 
+static bool nor_read(uint32_t address, void *data, size_t length)
+{
+    uint32_t command = 0x03 | (address >> 16) << 8 |
+                       ((address >> 8) & 0xff) << 16 | (address & 0xff) << 24;
+
+    return spi_transfer(command, 4, data, length);
+}
+
 static bool nand_cache_page(uint32_t page)
 {
     uint32_t command = 0x13 | (page & 0xff) << 24 | (page >> 8) << 16;
@@ -286,7 +295,9 @@ static void start_spl(const ImageHeader *spl, uint32_t boot_source)
         destination[offset] = ((const uint8_t *)spl)[offset];
     }
 #if defined(ARTINCHIP_D33X_ROM)
-    boot_print("D33x boot ROM: SPI NAND SPL\r\n");
+    boot_print(boot_source == BOOT_SPI0_NOR ?
+               "D33x boot ROM: SPI NOR SPL\r\n" :
+               "D33x boot ROM: SPI NAND SPL\r\n");
 #elif defined(ARTINCHIP_D126_ROM)
     boot_print("D126 boot ROM: SPI NOR SPL\r\n");
 #else
@@ -307,8 +318,13 @@ static bool d33x_read_image(const NandPageTable *table, size_t length,
     uint8_t *page = (uint8_t *)IMAGE_BUFFER_ADDR;
     uint8_t *out = target;
 
-    if (offset > length || size > length - offset ||
-        (length + NAND_PAGE_BYTES - 1) / NAND_PAGE_BYTES !=
+    if (offset > length || size > length - offset) {
+        return false;
+    }
+    if (!table) {
+        return length <= D33X_NOR_SPL_BYTES && nor_read(offset, target, size);
+    }
+    if ((length + NAND_PAGE_BYTES - 1) / NAND_PAGE_BYTES !=
         table->page_count - 1) {
         return false;
     }
@@ -356,9 +372,10 @@ static bool d33x_read_resource(const NandPageTable *table, size_t length,
            resource[3] == size && checksum(resource, size) == UINT32_MAX;
 }
 
-static void d33x_nand_boot(void)
+static void d33x_spi_boot(bool nor)
 {
-    NandPageTable *table = (NandPageTable *)PAGE_TABLE_ADDR;
+    NandPageTable *table = nor ? NULL : (NandPageTable *)PAGE_TABLE_ADDR;
+    uint32_t boot_source = nor ? BOOT_SPI0_NOR : BOOT_SPI0_NAND;
     ImageHeader header;
     uint32_t *pbp = (uint32_t *)(PBP_ENTRY - AUX_HEADER_LEN);
     uint32_t *private = (uint32_t *)PRIVATE_ADDR;
@@ -385,16 +402,21 @@ static void d33x_nand_boot(void)
     MMIO32(CMU_PLL_FRA0) |= 1U << 18;
     MMIO32(CMU_QSPI0) = 0x01230007;
     MMIO32(QSPI_CFG) = 0x83;
-    if (!nand_read_table(table) || table->magic != TABLE_MAGIC ||
-        table->page_bytes != NAND_PAGE_BYTES || table->page_count < 2 ||
-        table->page_count > 2 * PAGE_TABLE_ENTRIES ||
-        checksum(table, NAND_PAGE_BYTES) != UINT32_MAX) {
-        boot_print("D33x boot ROM: invalid NAND page table\r\n");
-        return;
-    }
-    if (!nand_cache_page(table->entries[1].first) ||
-        !nand_read_cache(0, &header, sizeof(header))) {
-        boot_print("D33x boot ROM: unreadable SPL header\r\n");
+    if (table) {
+        if (!nand_read_table(table) || table->magic != TABLE_MAGIC ||
+            table->page_bytes != NAND_PAGE_BYTES || table->page_count < 2 ||
+            table->page_count > 2 * PAGE_TABLE_ENTRIES ||
+            checksum(table, NAND_PAGE_BYTES) != UINT32_MAX) {
+            boot_print("D33x boot ROM: invalid NAND page table\r\n");
+            return;
+        }
+        if (!nand_cache_page(table->entries[1].first) ||
+            !nand_read_cache(0, &header, sizeof(header))) {
+            boot_print("D33x boot ROM: unreadable SPL header\r\n");
+            return;
+        }
+    } else if (!nor_read(0, &header, sizeof(header))) {
+        boot_print("D33x boot ROM: unreadable NOR SPL header\r\n");
         return;
     }
     if (header.magic != BOOT_MAGIC || header.version != BOOT_HEADER_VERSION ||
@@ -414,11 +436,12 @@ static void d33x_nand_boot(void)
         boot_print("D33x boot ROM: invalid PBP2 or private data\r\n");
         return;
     }
-    MMIO32(WRI_BOOT_INFO) = BOOT_SPI0_NAND & 0xf;
+    MMIO32(WRI_BOOT_INFO) = boot_source & 0xf;
     MMIO32(WRI_DDR_SIZE) = 0;
-    boot_print("D33x boot ROM: SPI NAND PBP2\r\n");
+    boot_print(nor ? "D33x boot ROM: SPI NOR PBP2\r\n" :
+                     "D33x boot ROM: SPI NAND PBP2\r\n");
     asm volatile ("fence.i" : : : "memory");
-    init_ddr(BOOT_SPI0_NAND, private);
+    init_ddr(boot_source, private);
 
     ddr_mb = MMIO32(WRI_DDR_SIZE);
     if (!ddr_mb || ddr_mb > board_mb) {
@@ -432,10 +455,11 @@ static void d33x_nand_boot(void)
         !d33x_read_image(table, header.image_len, 0, image, header.image_len) ||
         !spl_valid(image, header.image_len, ddr_end) ||
         image->load_address != (uintptr_t)image) {
-        boot_print("D33x boot ROM: invalid NAND SPL\r\n");
+        boot_print(nor ? "D33x boot ROM: invalid NOR SPL\r\n" :
+                         "D33x boot ROM: invalid NAND SPL\r\n");
         return;
     }
-    start_spl(image, BOOT_SPI0_NAND);
+    start_spl(image, boot_source);
 }
 #else
 #ifndef ARTINCHIP_D126_ROM
@@ -755,14 +779,6 @@ static void nand_boot(uint8_t *buffer, bool run_pbp)
                   last_checksum);
 }
 
-static bool nor_read(uint32_t address, void *data, size_t length)
-{
-    uint32_t command = 0x03 | (address >> 16) << 8 |
-                       ((address >> 8) & 0xff) << 16 | (address & 0xff) << 24;
-
-    return spi_transfer(command, 4, data, length);
-}
-
 static bool nor_read_image(uint32_t offset, uint8_t *buffer)
 {
     const ImageHeader *image = (const ImageHeader *)buffer;
@@ -816,7 +832,7 @@ static void nor_boot(uint8_t *buffer, bool run_pbp)
 void demo88_boot(void)
 {
 #if defined(ARTINCHIP_D33X_ROM)
-    d33x_nand_boot();
+    d33x_spi_boot(DEMO88_BOOT_NOR);
 #elif defined(ARTINCHIP_D126_ROM)
     ImageHeader *header = (ImageHeader *)IMAGE_BUFFER_ADDR;
     uint32_t *private = (uint32_t *)PRIVATE_ADDR;
