@@ -4,6 +4,7 @@
 #include "qemu/units.h"
 #include "qapi/error.h"
 #include "hw/audio/artinchip_codec.h"
+#include "hw/audio/artinchip_i2s.h"
 #include "hw/char/artinchip_uart.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
@@ -80,6 +81,10 @@
 #define D33X_QSPI_STRIDE 0x1000
 #define D33X_RT_SPI_BASE 0x01400000
 #define D33X_RT_SPI_DMA 20
+#define D33X_I2S_BASE 0x18600000
+#define D33X_I2S_COUNT 3
+#define D33X_I2S_IRQ 112
+#define D33X_I2S_DMA 113
 #define D33X_MBOX_APP_BASE 0x104f0000
 #define D33X_MBOX_RT_BASE 0x104f1000
 #define D33X_MBOX_APP_IRQ 88
@@ -310,6 +315,38 @@ static void artinchip_d33x_qspi(ArtInChipD33xState *soc, DeviceState *cmu,
         qdev_connect_gpio_out_named(qspi, "tx-request", 0,
                                    qdev_get_gpio_in_named(dma, "tx-request",
                                                           port));
+    }
+}
+
+static void artinchip_d33x_i2s(ArtInChipD33xState *soc, DeviceState *cmu,
+                              DeviceState *plic, DeviceState *dma)
+{
+    for (unsigned index = 0; index < D33X_I2S_COUNT; index++) {
+        DeviceState *i2s = qdev_new(TYPE_ARTINCHIP_I2S);
+        g_autofree char *name = g_strdup_printf("i2s%u", index);
+        g_autofree char *bus = g_strdup_printf("%s-bus", name);
+        g_autofree char *module = g_strdup_printf("%s-module", name);
+        hwaddr base = D33X_I2S_BASE + index * 0x1000;
+        unsigned port = D33X_I2S_DMA + index;
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(i2s));
+        qdev_connect_clock_in(i2s, "bus-clock", qdev_get_clock_out(cmu, bus));
+        qdev_connect_clock_in(i2s, "module-clock",
+                              qdev_get_clock_out(cmu, module));
+        qdev_connect_gpio_out_named(cmu, "i2s-reset", index,
+                                   qdev_get_gpio_in_named(i2s, "reset", 0));
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(i2s), &error_fatal);
+        sysbus_mmio_map(SYS_BUS_DEVICE(i2s), 0, base);
+        sysbus_connect_irq(SYS_BUS_DEVICE(i2s), 0,
+                           qdev_get_gpio_in(plic, D33X_I2S_IRQ + index));
+        artinchip_dma_set_port(dma, port, base + ARTINCHIP_I2S_RX_DATA,
+                              base + ARTINCHIP_I2S_TX_DATA);
+        qdev_connect_gpio_out_named(i2s, "tx-request", 0,
+                                    qdev_get_gpio_in_named(dma, "tx-request",
+                                                           port));
+        qdev_connect_gpio_out_named(i2s, "rx-request", 0,
+                                    qdev_get_gpio_in_named(dma, "rx-request",
+                                                           port));
     }
 }
 
@@ -752,6 +789,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
             artinchip_d33x_qspi(soc, prcm, plic, dma, true);
         }
         if (index == 0) {
+            artinchip_d33x_i2s(soc, cmu, plic, dma);
             artinchip_d33x_qspi(soc, cmu, plic, dma, false);
             artinchip_d33x_uart(soc, plic, dma, cmu, false);
             artinchip_d33x_uart(soc, rt_clic ?: plic, dma, prcm, true);

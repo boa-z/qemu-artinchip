@@ -144,6 +144,7 @@ config ARTINCHIP_D33X_DEMO132
     select ARTINCHIP_GTC
     select ARTINCHIP_AXICFG
     select ARTINCHIP_I2C
+    select ARTINCHIP_I2S
     select ARTINCHIP_MTOP
     select ARTINCHIP_MBOX
     select BOSCH_MCAN
