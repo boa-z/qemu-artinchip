@@ -60,6 +60,8 @@ static const CMUClock clocks[] = {
     { "pwmcs", 0x814, CMU_AHB | CMU_RESET_N, .ahb1 = true },
     { "i2s0-bus", 0x820, CMU_APB },
     { "i2s0-module", 0x820, CMU_PRE | CMU_MODULE, CMU_PLL_FRA1, 6 },
+    { "codec-bus", 0x830, CMU_APB },
+    { "codec-module", 0x830, CMU_PRE | CMU_MODULE, CMU_PLL_FRA1, 6 },
     { "gpio", 0x83c, CMU_AHB },
     { "uart0", 0x840, CMU_PRE | CMU_MODULE | CMU_APB, 4, 6 },
     { "uart1", 0x844, CMU_PRE | CMU_MODULE | CMU_APB, 4, 6 },

@@ -3,6 +3,7 @@
 #include "qemu/osdep.h"
 #include "qemu/units.h"
 #include "qapi/error.h"
+#include "hw/audio/artinchip_codec.h"
 #include "hw/audio/artinchip_i2s.h"
 #include "hw/char/artinchip_uart.h"
 #include "hw/core/qdev-clock.h"
@@ -61,6 +62,8 @@
 #define D12P_I2S0_BASE 0x18600000
 #define D12P_I2S0_IRQ 52
 #define D12P_I2S0_DMA 34
+#define D12P_CODEC_BASE 0x18610000
+#define D12P_CODEC_DMA 35
 #define D12P_XPWM0_BASE 0x110c0000
 #define D12P_XPWM0_IRQ 96
 #define D12P_XPWM_COUNT 8
@@ -93,6 +96,7 @@ static const D12PPeripheral peripherals[] = {
     { "tsen", TYPE_ARTINCHIP_TSEN, 0x18402000, 94, 1, "clock" },
     { "rtp", TYPE_ARTINCHIP_RTP, 0x18403000, 93, 1, "clock" },
     { "i2s0", TYPE_ARTINCHIP_I2S, D12P_I2S0_BASE, D12P_I2S0_IRQ, 1 },
+    { "codec", TYPE_ARTINCHIP_CODEC, D12P_CODEC_BASE, 0, 0 },
     { "i2c0", TYPE_ARTINCHIP_I2C, 0x18720000, 126, 1, "clock" },
     { "i2c1", TYPE_ARTINCHIP_I2C, 0x18721000, 127, 1, "clock" },
     { "dsi", TYPE_ARTINCHIP_DSI, 0x18820000, 56, 1, "clock" },
@@ -337,6 +341,12 @@ static void d12p_realize(DeviceState *dev, Error **errp)
             soc_clock(cmu, "i2s0-module", device, "module-clock");
             soc_connect(cmu, "i2s0-bus-reset", device, "reset", 0);
             break;
+        case D12P_CODEC_BASE:
+            qdev_prop_set_bit(device, "v11", true);
+            soc_clock(cmu, "codec-bus", device, "bus-clock");
+            soc_clock(cmu, "codec-module", device, "module-clock");
+            soc_connect(cmu, "codec-bus-reset", device, "reset", 0);
+            break;
         case 0x18a00000:
             soc_clock(cmu, "pixel", device, "pixel-clock");
             break;
@@ -375,6 +385,15 @@ static void d12p_realize(DeviceState *dev, Error **errp)
     soc_dma_port(soc_child(soc, "i2s0"), dma, D12P_I2S0_DMA,
                  D12P_I2S0_BASE + ARTINCHIP_I2S_RX_DATA,
                  D12P_I2S0_BASE + ARTINCHIP_I2S_TX_DATA);
+    artinchip_dma_set_port(dma, D12P_CODEC_DMA,
+                          D12P_CODEC_BASE + ARTINCHIP_CODEC_DMIC_DATA,
+                          D12P_CODEC_BASE + ARTINCHIP_CODEC_TX_DATA);
+    soc_connect(soc_child(soc, "codec"), "dma-request", dma, "tx-request",
+                D12P_CODEC_DMA);
+    qdev_connect_gpio_out_named(soc_child(soc, "codec"), "dma-request",
+                                ARTINCHIP_CODEC_DMIC_DRQ,
+                                qdev_get_gpio_in_named(dma, "rx-request",
+                                                       D12P_CODEC_DMA));
     for (unsigned index = 0; index < D12P_UART_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("uart%u", index);
         g_autofree char *reset = g_strdup_printf("%s-reset", name);
