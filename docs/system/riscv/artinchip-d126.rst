@@ -109,6 +109,8 @@ Model coverage
    * - I2S0
      - PCM loopback through DMA request 34. QTest compares sample words
        and exercises CMU v3.2 gating, reset and CLIC source 52.
+       The I2S migration QTest verifies ordered reception of two PCM
+       words queued before migration while the frame timer is pending.
      - External audio, the I2C1 JY6311 and the on-chip codec remain open.
    * - GPIO, PINMUX, I2C
      - PF.0 backlight, GT911 initialization, and host touch coordinates
