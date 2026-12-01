@@ -81,6 +81,7 @@ static const CMUClock clocks[] = {
     { "adcim-bus", 0x9a0, CMU_APB },
     { "adcim", 0x9a0, CMU_PRE | CMU_MODULE | CMU_APB, 4, 6 },
     { "gpai", 0x9a4, CMU_APB },
+    { "rtp", 0x9a8, CMU_APB, .ahb1 = true },
     { "tsen", 0x9ac, CMU_APB },
     { "xpwm4", 0x9c0, CMU_AHB, .ahb1 = true },
     { "xpwm5", 0x9c4, CMU_AHB, .ahb1 = true },

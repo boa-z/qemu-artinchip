@@ -11,3 +11,4 @@ system_ss.add(when: 'CONFIG_VIRTIO_INPUT_HOST', if_true: files('virtio-input-hos
 
 system_ss.add(when: 'CONFIG_LASIPS2', if_true: files('lasips2.c'))
 system_ss.add(when: 'CONFIG_GT911', if_true: files('gt911.c'))
+system_ss.add(when: 'CONFIG_ARTINCHIP_RTP', if_true: files('artinchip_rtp.c'))

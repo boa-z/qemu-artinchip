@@ -24,6 +24,7 @@
 #include "hw/intc/sifive_plic.h"
 #include "hw/misc/artinchip_adcim.h"
 #include "hw/misc/artinchip_gpai.h"
+#include "hw/input/artinchip_rtp.h"
 #include "hw/misc/artinchip_tsen.h"
 #include "hw/misc/artinchip_axicfg.h"
 #include "hw/misc/artinchip_ce.h"
@@ -445,6 +446,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *ddr = qdev_new(TYPE_ARTINCHIP_D33X_DDR);
     DeviceState *adcim = qdev_new(TYPE_ARTINCHIP_ADCIM);
     DeviceState *gpai = qdev_new(TYPE_ARTINCHIP_GPAI);
+    DeviceState *rtp;
     DeviceState *tsen = qdev_new(TYPE_ARTINCHIP_TSEN);
     DeviceState *codec = qdev_new(TYPE_ARTINCHIP_CODEC);
     DeviceState *ve = qdev_new(TYPE_ARTINCHIP_VE);
@@ -603,6 +605,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(gpai), 0, D33X_GPAI_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(gpai), 0,
                        qdev_get_gpio_in(plic, D33X_GPAI_IRQ));
+    rtp = artinchip_rtp_create(OBJECT(soc), cmu, "rtp", plic, 149,
+                              0x19252000, 0x200, &error_fatal);
 
     object_property_add_child(OBJECT(soc), "tsen", OBJECT(tsen));
     qdev_prop_set_bit(tsen, "v121", true);
@@ -811,6 +815,9 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
             artinchip_d33x_uart(soc, plic, dma, cmu, false);
             artinchip_d33x_uart(soc, rt_clic ?: plic, dma, prcm, true);
             artinchip_d33x_gpai_dma(gpai, dma);
+            artinchip_dma_set_port(dma, 79, 0x19252000 + ARTINCHIP_RTP_DATA, 0);
+            qdev_connect_gpio_out_named(rtp, "rx-request", 0,
+                qdev_get_gpio_in_named(dma, "rx-request", 79));
             artinchip_dma_set_port(dma, D33X_CODEC_DMA,
                                   D33X_CODEC_BASE + ARTINCHIP_CODEC_DMIC_DATA,
                                   D33X_CODEC_BASE + ARTINCHIP_CODEC_TX_DATA);

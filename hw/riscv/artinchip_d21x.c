@@ -21,6 +21,7 @@
 #include "hw/intc/sifive_plic.h"
 #include "hw/misc/artinchip_adcim.h"
 #include "hw/misc/artinchip_gpai.h"
+#include "hw/input/artinchip_rtp.h"
 #include "hw/misc/artinchip_ce.h"
 #include "hw/misc/artinchip_cmu.h"
 #include "hw/misc/artinchip_psadc.h"
@@ -434,6 +435,10 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(gpai), 0, D21X_GPAI_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(gpai), 0,
                        qdev_get_gpio_in(plic, D21X_GPAI_IRQ));
+    if (!artinchip_rtp_create(OBJECT(soc), cmu, "rtp-clock", plic, 93,
+                             0x19252000, 0x100, errp)) {
+        return;
+    }
 
     tsen = qdev_new(TYPE_ARTINCHIP_TSEN);
     object_property_add_child(OBJECT(soc), "tsen", OBJECT(tsen));
