@@ -44,6 +44,18 @@ board parameters are a QEMU-specific interface. The external DDR mapping
 has QTest coverage through 2 GiB. Boot validation uses the original 128 MiB
 and 256 MiB DDR3 images with the explicit training replay. That replay and
 the downstream development commits remain separate from upstream submissions.
+The local ARTVG affine clipping experiment uses SDK command batches to test
+source cropping without background fill. Its silicon behavior still needs
+a reference capture. The DE v2.0 line compare is a separate change based
+on the SDK driver's line-event ioctl and timing interrupt handler. The
+GT911 contact-size property and its migration state are independent of
+both display changes and the D33x board binding.
+The D33x SoC uses the existing level-sensitive PLIC mode, which matches
+the SDK SDMC1 interrupt binding and permits a pending data interrupt to
+be delivered after completion of the previous interrupt.
+The shared D33x NOR ROM transport and the QSPI v3.4 bulk receive DMA
+change are separate local experiments. The NOR test starts the original
+SPL and verifies the U-Boot kernel read and Linux JFFS2 through QSPI0.
 
 ## Imported community patches
 

@@ -36,7 +36,8 @@ was used. Real-board comparison for these paths remains unverified.
    * - Flash and SD
      - QSPI0–3 and SDMC0–2. SDK QSPI0 NAND and SDMC1 FS I/O.
      - QSPI0–3, RT SPI and SDMC0–2. QTest flash FIFO DMA on both
-       domains. RT SPI CPU interrupt routing is unverified.
+       domains and QSPI0 NOR IDMA. Stock Demo NAND Linux reads and
+       writes SDMC1. RT SPI CPU interrupt routing is unverified.
      - SDK QSPI0 NAND/NOR. QTest QSPI0–3 FIFO DMA and SDMC0/1.
        SDMC2 wiring is unverified.
      - SDK QSPI0 NOR and SDMC1 file I/O. QTest QSPI0–5 FIFO DMA,
@@ -83,7 +84,8 @@ was used. Real-board comparison for these paths remains unverified.
      - QTest DE/LVDS, GE and DVP. SDK LVDS framebuffer. LCD RGB/DBI
        and MIPI DSI/CSI missing.
      - SDK ARTVG, DE Port 0, DSI0/D-PHY0 and EK79007AD. Demo LCD0
-       24-bit RGB QTest scanout and SDK DRM framebuffer registration.
+       24-bit RGB QTest scanout and visible SDK touch calibration.
+       Stock Demo LVGL output remains black after calibration.
        Port 1, DSI1/D-PHY1, LCD1, DBI, LVDS TX/RX, CSI, DSI RX, DVP,
        DIT and TVE missing.
      - QTest DE/LVDS, GE and DVP v1.1 pixel DMA. LCD RGB/DBI and MIPI
@@ -171,25 +173,37 @@ Validation snapshot
 -------------------
 
 * **PASS** RV32 and RV64 system builds and the four board QTest suites.
-  D126, D133CBV, D213 and D33x ran 35, 47, 72 and 76 cases respectively.
+  D126, D133CBV, D213 and D33x ran 35, 47, 72 and 79 cases respectively.
   The tests include functional data transfers, CMU reset and interrupt
   paths. The D33x peripheral migration test covers in-flight GPT and
   other existing device state.
-* **PASS** The four board functional suites ran 37 cases, including stock
+* **PASS** The four board functional suites ran 39 cases, including stock
   D126 NOR, D133CBV NOR and NAND with repeat PBP boot, D213 stock Linux
   and RT-Thread NAND, and stock D33x Demo132 and Demo NAND with
-  experimental DDR training. The Demo case runs through the SDK's touch
-  calibration prompt. Demo Shell and visible LVGL output remain pending.
-  The two independent C907FD and E907FD suites ran three additional cases.
-* **PASS** ASan and UBSan ran 224 board QTest cases and two I2S migration
+  experimental DDR training. The Demo case verifies visible touch calibration,
+  Linux shell, stock LVGL process startup and UBIFS persistence across a QMP
+  reset. It also verifies stock Linux reads and writes over SDMC1 and reads
+  the written pattern back after reset. Visible stock LVGL output remains
+  pending. With the experimental NOR ROM selection, the stock Demo NOR
+  case verifies a Linux shell and JFFS2 readback after a QMP reset.
+  Three CPU functional cases ran separately from the board cases.
+* **PASS** ASan and UBSan ran 231 board QTest cases and two I2S migration
   cases.
   **SKIP** The two AVC cases requiring libavcodec and libavutil were
   excluded from that build and exercised by the ordinary build.
+  **TIMEOUT** The instrumented firmware runs on all four boards exceeded
+  their functional test time limits.
 * **PASS** D126 and D133CBV I2S0 migration QTests restored two pending
   PCM words and a frame timer. Both words reached the target receive FIFO
   in order. D133CBV also retained its audio divider.
 * **SKIP** Physical-board comparisons, stock firmware data transfers on
   the new QSPI buses, I2S nodes and DVP, and D126 XPWM pad waveforms.
+* **FAIL** Demo NAND stock LVGL reports that ``/dev/artvg`` is missing.
+  **PASS** In a separate diagnostic, the SDK module loaded from a guest
+  temporary filesystem and the explicit ARTVG clipping option let LVGL
+  render. With DE line events enabled by the SDK driver, the standard MPP
+  IPC server presented the Meter page at 1024×600. A GT911 swipe changed
+  the selected page, verified from the resulting scanout pixels.
 
 From a build directory configured for both RISC-V system targets, run::
 
