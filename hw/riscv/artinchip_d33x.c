@@ -31,6 +31,7 @@
 #include "hw/misc/artinchip_wri.h"
 #include "hw/net/artinchip_gmac.h"
 #include "hw/net/bosch_mcan.h"
+#include "hw/nvram/artinchip_sid.h"
 #include "hw/riscv/artinchip_d33x.h"
 #include "hw/riscv/riscv_thead_sysmap.h"
 #include "hw/rtc/artinchip_rtc.h"
@@ -82,6 +83,7 @@
 #define D33X_DMA0_IRQ 64
 #define D33X_RT_DMA_BASE 0x01000000
 #define D33X_RT_DMA_IRQ 16
+#define D33X_SID_BASE 0x19010000
 #define D33X_SDMC0_BASE 0x10440000
 #define D33X_SDMC_STRIDE 0x10000
 #define D33X_SDMC_COUNT 3
@@ -339,6 +341,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *plic;
     DeviceState *cmu = qdev_new(TYPE_ARTINCHIP_CMU_V31);
+    DeviceState *sid = qdev_new(TYPE_ARTINCHIP_SID);
     DeviceState *epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
     DeviceState *axicfg = qdev_new(TYPE_ARTINCHIP_AXICFG);
     DeviceState *mtop = qdev_new(TYPE_ARTINCHIP_MTOP);
@@ -602,6 +605,14 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(SYS_BUS_DEVICE(mbox), 1,
                            qdev_get_gpio_in(rt_clic, D33X_MBOX_RT_IRQ));
     }
+
+    object_property_add_child(OBJECT(soc), "sid", OBJECT(sid));
+    qdev_prop_set_bit(sid, "v21", true);
+    qdev_connect_clock_in(sid, "bus-clock", qdev_get_clock_out(cmu, "sid-bus"));
+    qdev_connect_clock_in(sid, "module-clock",
+                          qdev_get_clock_out(cmu, "sid-module"));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(sid), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(sid), 0, D33X_SID_BASE);
 
     for (unsigned index = 0; index < 3; index++) {
         DeviceState *dma = qdev_new(TYPE_ARTINCHIP_DMA);

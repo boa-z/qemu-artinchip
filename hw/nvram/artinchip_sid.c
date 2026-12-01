@@ -14,7 +14,9 @@
 #define SID_WRITE_DATA    0x008
 #define SID_READ_DATA     0x00c
 #define SID_TIMING        0x010
+#define SID_V21_TIMINGS   6
 #define SID_PACKAGE_ID    0x01c
+#define SID_VERSION       0x0fc
 #define SID_SHADOW        0x200
 #define SID_BANK_SIZE     0x100
 #define SID_FEATURE       0x024
@@ -33,6 +35,7 @@ struct ArtInChipSIDState {
     MemoryRegion mmio;
     Clock *bus_clock;
     Clock *module_clock;
+    bool v21;
     uint32_t feature_word;
     uint32_t boot_config_word;
     uint32_t security_word;
@@ -40,6 +43,7 @@ struct ArtInChipSIDState {
     uint32_t address;
     uint32_t read_data;
     uint32_t timing;
+    uint32_t timing_v21[SID_V21_TIMINGS - 1];
 };
 
 static uint32_t artinchip_sid_fuse_word(ArtInChipSIDState *s, unsigned offset)
@@ -60,21 +64,27 @@ static uint64_t artinchip_sid_read(void *opaque, hwaddr offset, unsigned size)
 {
     ArtInChipSIDState *s = opaque;
 
-    if (offset == SID_PACKAGE_ID) {
+    if (!s->v21 && offset == SID_PACKAGE_ID) {
         return s->package_id;
     }
     if (!clock_is_enabled(s->bus_clock)) {
         return 0;
     }
+    if (s->v21 && offset > SID_TIMING &&
+        offset < SID_TIMING + 4 * SID_V21_TIMINGS) {
+        return s->timing_v21[(offset - SID_TIMING) / 4 - 1];
+    }
     switch (offset) {
     case SID_CONTROL:
-        return SID_IDLE;
+        return s->v21 ? 0 : SID_IDLE;
     case SID_ADDRESS:
         return s->address;
     case SID_READ_DATA:
         return s->read_data;
     case SID_TIMING:
         return s->timing;
+    case SID_VERSION:
+        return s->v21 ? 0x201 : 0;
     case SID_SHADOW ... SID_SHADOW + SID_BANK_SIZE - 1:
         return artinchip_sid_fuse_word(s, offset - SID_SHADOW);
     default:
@@ -91,6 +101,11 @@ static MemTxResult artinchip_sid_write(void *opaque, hwaddr offset,
     ArtInChipSIDState *s = opaque;
 
     if (!clock_is_enabled(s->bus_clock)) {
+        return MEMTX_OK;
+    }
+    if (s->v21 && offset > SID_TIMING &&
+        offset < SID_TIMING + 4 * SID_V21_TIMINGS) {
+        s->timing_v21[(offset - SID_TIMING) / 4 - 1] = value;
         return MEMTX_OK;
     }
     switch (offset) {
@@ -116,6 +131,7 @@ static MemTxResult artinchip_sid_write(void *opaque, hwaddr offset,
         break;
     case SID_READ_DATA:
     case SID_PACKAGE_ID:
+    case SID_VERSION:
     case SID_SHADOW ... SID_SHADOW + SID_BANK_SIZE - 1:
         break;
     case SID_WRITE_DATA:
@@ -157,7 +173,27 @@ static void artinchip_sid_reset(Object *obj, ResetType type)
     s->address = 0;
     s->read_data = 0;
     s->timing = 0;
+    memset(s->timing_v21, 0, sizeof(s->timing_v21));
 }
+
+static bool artinchip_sid_v21_needed(void *opaque)
+{
+    ArtInChipSIDState *s = opaque;
+
+    return s->v21;
+}
+
+static const VMStateDescription vmstate_artinchip_sid_v21 = {
+    .name = TYPE_ARTINCHIP_SID "/v21",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_sid_v21_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_ARRAY(timing_v21, ArtInChipSIDState,
+                             SID_V21_TIMINGS - 1),
+        VMSTATE_END_OF_LIST()
+    },
+};
 
 static const VMStateDescription vmstate_artinchip_sid = {
     .name = TYPE_ARTINCHIP_SID,
@@ -174,9 +210,14 @@ static const VMStateDescription vmstate_artinchip_sid = {
         VMSTATE_UINT32_EQUAL_V(security_word, ArtInChipSIDState, 2),
         VMSTATE_END_OF_LIST()
     },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_artinchip_sid_v21,
+        NULL
+    },
 };
 
 static const Property artinchip_sid_properties[] = {
+    DEFINE_PROP_BOOL("v21", ArtInChipSIDState, v21, false),
     DEFINE_PROP_UINT32("package-id", ArtInChipSIDState, package_id, 0),
     DEFINE_PROP_UINT32("feature-word", ArtInChipSIDState, feature_word, 0),
     DEFINE_PROP_UINT32("boot-config-word", ArtInChipSIDState,

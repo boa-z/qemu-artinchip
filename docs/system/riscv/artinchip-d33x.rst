@@ -79,6 +79,11 @@ to the PLIC for Linux-only operation. QTest verifies that each UART's
 paired TX and RX descriptors wait for the handshake register and carry
 bytes through internal loopback into DDR. It also checks the PLIC receive
 interrupt. UART clock and reset controls remain pending.
+The SID v2.1 exposes the eFuse shadow to Linux NVMEM and supports the
+U-Boot read command and six timing registers. The CMU controls its bus
+and module clocks. The virtual fuses default to blank and can be seeded
+with the SID model's properties for testing. Fuse programming and
+board-specific fuse contents are outside the model.
 USB Host0 and Host1 share the ArtInChip EHCI/OHCI wrapper and use the CMU
 gates and the SYSCFG USB PLL. SYSCFG selects the DRD role for port 0.
 The Demo132 SDK device tree disables both hosts. In a diagnostic copy
