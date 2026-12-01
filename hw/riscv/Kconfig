@@ -129,6 +129,7 @@ config ARTINCHIP_D33X_DEMO132
     default y
     depends on RISCV64 && TCG
     select ARTINCHIP_ADCIM
+    select ARTINCHIP_CE
     select ARTINCHIP_CMU_V31
     select ARTINCHIP_CODEC
     select ARTINCHIP_DMA

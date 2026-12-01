@@ -51,6 +51,8 @@
 #define EPWM 0x11200000
 #define EPWM_GLOBAL 0x1120f000
 #define DMA0 0x10000000
+#define CE 0x10020000
+#define CE_IRQ 67
 #define RT_DMA 0x01000000
 #define DDR 0x40000000
 #define RT_UART0 0x08710000
@@ -350,6 +352,102 @@ static void test_qspi_dma(void)
         qtest_writel(qts, clock, gates);
         g_assert_cmphex(qtest_readl(qts, base + 0x04), ==, 0x80);
     }
+    qtest_quit(qts);
+}
+
+static void test_ce_aes(void)
+{
+    const unsigned gates = BIT(24) | BIT(22) | BIT(21) | BIT(17) | BIT(16);
+    const unsigned pending = PLIC + 0x1000 + CE_IRQ / 32 * 4;
+    const unsigned enable = PLIC + 0x2000 + CE_IRQ / 32 * 4;
+    const unsigned claim = PLIC + 0x200004;
+    const uint32_t desc = DDR + 0x1000;
+    const uint32_t key_addr = desc + 0x100;
+    const uint32_t src = desc + 0x200;
+    const uint32_t dst = desc + 0x300;
+    const uint32_t counter_in = desc + 0x400;
+    const uint32_t counter_out = desc + 0x500;
+    const uint8_t key[] = {
+        0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
+        0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c,
+    };
+    const uint8_t plain[] = {
+        0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96,
+        0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a,
+    };
+    const uint8_t cipher[] = {
+        0x3a, 0xd7, 0x7b, 0xb4, 0x0d, 0x7a, 0x36, 0x60,
+        0xa8, 0x9e, 0xca, 0xf3, 0x24, 0x66, 0xef, 0x97,
+    };
+    const uint8_t ctr_cipher[] = {
+        0x87, 0x4d, 0x61, 0x91, 0xb6, 0x20, 0xe3, 0x26,
+        0x1b, 0xef, 0x68, 0x64, 0x99, 0x0d, 0xb6, 0xce,
+    };
+    const uint8_t counter[] = {
+        0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7,
+        0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
+    };
+    uint8_t next_counter[sizeof(counter)];
+    const uint32_t task[] = {
+        [0] = cpu_to_le32(BIT(20)), [1] = cpu_to_le32(key_addr),
+        [9] = cpu_to_le32(3), [10] = cpu_to_le32(sizeof(plain)),
+        [11] = cpu_to_le32(src), [12] = cpu_to_le32(sizeof(plain)),
+        [13] = cpu_to_le32(dst), [14] = cpu_to_le32(sizeof(plain)), [15] = 0,
+    };
+    uint8_t actual[sizeof(cipher)];
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
+    qtest_writel(qts, CMU + 0x418, gates & ~BIT(22));
+    qtest_writel(qts, CE, 1);
+    g_assert_cmphex(qtest_readl(qts, CE), ==, 0);
+    qtest_writel(qts, CMU + 0x418, gates);
+    qtest_writel(qts, PLIC + CE_IRQ * 4, 1);
+    qtest_writel(qts, enable, BIT(CE_IRQ % 32));
+    qtest_memwrite(qts, key_addr, key, sizeof(key));
+    qtest_memwrite(qts, src, plain, sizeof(plain));
+    qtest_memwrite(qts, desc, task, sizeof(task));
+    qtest_writel(qts, CE, 1);
+    qtest_writel(qts, CE + 8, desc);
+    qtest_writel(qts, CE + 12, BIT(31));
+    g_assert_cmphex(qtest_readl(qts, CE + 20), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, CE + 4), ==, 1);
+    qtest_memread(qts, dst, actual, sizeof(actual));
+    g_assert_cmpmem(actual, sizeof(actual), cipher, sizeof(cipher));
+    g_assert_true(qtest_readl(qts, pending) & BIT(CE_IRQ % 32));
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, CE_IRQ);
+    qtest_writel(qts, CE + 4, 1);
+    qtest_writel(qts, claim, CE_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+
+    qtest_memwrite(qts, counter_in, counter, sizeof(counter));
+    qtest_writel(qts, desc, BIT(20) | 2);
+    qtest_writel(qts, desc + 8, counter_in);
+    qtest_writel(qts, desc + 12, counter_out);
+    qtest_writel(qts, CE + 12, BIT(31) | 2);
+    g_assert_cmphex(qtest_readl(qts, CE + 20), ==, 0);
+    qtest_memread(qts, dst, actual, sizeof(actual));
+    g_assert_cmpmem(actual, sizeof(actual), ctr_cipher, sizeof(ctr_cipher));
+    memcpy(next_counter, counter, sizeof(counter));
+    next_counter[14] = 0xff;
+    next_counter[15] = 0;
+    qtest_memread(qts, counter_out, actual, sizeof(actual));
+    g_assert_cmpmem(actual, sizeof(actual), next_counter, sizeof(next_counter));
+    qtest_memread(qts, counter_in, actual, sizeof(actual));
+    g_assert_cmpmem(actual, sizeof(actual), counter, sizeof(counter));
+
+    qtest_writel(qts, CE + 12, BIT(31) | 0x03);
+    g_assert_cmphex(qtest_readl(qts, CE + 20), ==, 1);
+    qtest_memread(qts, dst, actual, sizeof(actual));
+    g_assert_cmpmem(actual, sizeof(actual), ctr_cipher, sizeof(ctr_cipher));
+    qtest_writel(qts, CE + 8, desc + 4);
+    qtest_writel(qts, CE + 12, BIT(31));
+    g_assert_cmphex(qtest_readl(qts, CE + 20), ==, 8);
+    qtest_writel(qts, CMU + 0x418, gates & ~BIT(24));
+    qtest_writel(qts, CMU + 0x418, gates);
+    g_assert_cmphex(qtest_readl(qts, CE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, CE + 4), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, CE + 20), ==, 0);
     qtest_quit(qts);
 }
 
@@ -1703,10 +1801,15 @@ static void test_peripheral_migration(void)
     bool complete = false;
 
     g_assert_nonnull(directory);
+    qtest_writel(source, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
+    qtest_writel(source, CMU + 0x418,
+                 BIT(24) | BIT(22) | BIT(21) | BIT(17) | BIT(16));
+    qtest_writel(source, CE + 8, DDR + 4);
+    qtest_writel(source, CE + 12, BIT(31));
+    g_assert_cmphex(qtest_readl(source, CE + 20), ==, 8);
     qtest_writel(source, CMU + 0x904, BIT(20) | BIT(16));
     qtest_writel(source, SID + 0x24, 0x3312);
     qtest_writel(source, MBOX_RT + 0x14, 0x23456789);
-    qtest_writel(source, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
     qtest_writel(source, CMU + 0x450, BIT(24) | BIT(21) | BIT(17) | BIT(16));
     qtest_writel(source, can + 0x18, 3);
     qtest_writel(source, can + 0xa0, BIT(16) | 0x100);
@@ -1754,6 +1857,9 @@ static void test_peripheral_migration(void)
     }
     g_assert_true(complete);
 
+    g_assert_cmphex(qtest_readl(target, CE + 8), ==, DDR + 4);
+    g_assert_cmphex(qtest_readl(target, CE + 4), ==, 1);
+    g_assert_cmphex(qtest_readl(target, CE + 20), ==, 8);
     g_assert_cmphex(qtest_readl(target, SID + 0x24), ==, 0x3312);
     qtest_writel(target, MBOX_APP + 0xc, BIT(11));
     g_assert_true(qtest_readl(target, MBOX_APP + 0xc) & BIT(11));
@@ -2600,6 +2706,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/i2c-dma", test_i2c_dma);
     qtest_add_func("/artinchip-d33x/qspi-dma", test_qspi_dma);
     qtest_add_func("/artinchip-d33x/sid-v21", test_sid_v21);
+    qtest_add_func("/artinchip-d33x/ce-aes", test_ce_aes);
     for (unsigned index = 0; index < 10; index++) {
         g_autofree char *name = g_strdup_printf("/artinchip-d33x/%suart%u-dma",
                                                index < 8 ? "" : "rt-",
