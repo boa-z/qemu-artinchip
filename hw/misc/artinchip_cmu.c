@@ -11,8 +11,10 @@
 #include "migration/vmstate.h"
 
 #define CMU_PLL_INT1    0x004
+#define CMU_PLL_FRA0    0x020
 #define CMU_PLL_FRA1    0x024
 #define CMU_PLL_FRA2    0x028
+#define CMU_PLL_FRA0_CFG 0x060
 #define CMU_PLL_FRA1_CFG 0x064
 #define CMU_PLL_FRA2_CFG 0x068
 #define CMU_PLL_FRA1_SDM 0x084
@@ -28,6 +30,7 @@
 #define CMU_USB_PHY1    0x434
 #define CMU_GMAC0       0x440
 #define CMU_GMAC1       0x444
+#define CMU_XSPI        0x45c
 #define CMU_QSPI0       0x460
 #define CMU_QSPI3       0x46c
 #define CMU_SDMC0       0x470
@@ -85,6 +88,8 @@
 #define CMU_DDR_PHY_APB_CLOCK_ENABLE BIT(14)
 #define CMU_DDR_PHY_APB_RESET_N BIT(15)
 #define CMU_PLL_INT1_INDEX 1
+#define CMU_PLL_FRA0_INDEX 2
+#define CMU_PLL_FRA0_CFG_INDEX 5
 #define CMU_PLL_COMMON_INDEX 7
 
 static const struct {
@@ -94,10 +99,10 @@ static const struct {
 } cmu_boot_registers[] = {
     { 0x000, 0x88001400, 0x9f1dff31 },
     [CMU_PLL_INT1_INDEX] = { CMU_PLL_INT1, 0x88003100, 0x9f1dff31 },
-    { 0x020, 0x88002900, 0x9f1dff31 },
+    [CMU_PLL_FRA0_INDEX] = { CMU_PLL_FRA0, 0x88002900, 0x9f1dff31 },
     { 0x040, 0x240c4040, 0x773f7f7f },
     { 0x044, 0x240c4040, 0x773f7f7f },
-    { 0x060, 0, 0x0111ffff },
+    [CMU_PLL_FRA0_CFG_INDEX] = { CMU_PLL_FRA0_CFG, 0, 0x0111ffff },
     { 0x080, 0, 0xfff7ffff },
     [CMU_PLL_COMMON_INDEX] = { 0x0a0, 0x80000009, 0x8000000f },
     { 0x100, 0, 0x0000011f },
@@ -142,7 +147,10 @@ struct ArtInChipCMUState {
     Clock *can_clock[2];
     Clock *sdmc_clock[3];
     Clock *qspi_clock[ARTINCHIP_D21X_QSPI_COUNT];
+    Clock *xspi_clock;
+    Clock *xspi_bus_clock;
     qemu_irq gtc_reset;
+    qemu_irq xspi_reset;
     qemu_irq rtc_bus_enable;
     qemu_irq ddrc_apb_clock_enable;
     qemu_irq ddrc_apb_reset;
@@ -209,7 +217,42 @@ struct ArtInChipCMUState {
     uint32_t pll_fra2_cfg;
     uint32_t pll_fra2_sdm;
     uint32_t qspi[ARTINCHIP_D21X_QSPI_COUNT];
+    uint32_t xspi;
 };
+
+static void artinchip_cmu_update_xspi(ArtInChipCMUState *s)
+{
+    uint32_t pll = s->boot_registers[CMU_PLL_FRA0_INDEX];
+    uint32_t frac = s->boot_registers[CMU_PLL_FRA0_CFG_INDEX];
+    uint32_t power = s->boot_registers[CMU_PLL_COMMON_INDEX];
+    const uint32_t enabled = CMU_PLL_REG_GATE | CMU_PLL_ENABLE | CMU_PLL_SYS_OUT;
+    uint64_t rate = 24000000;
+
+    if (pll & CMU_PLL_OUT) {
+        if ((pll & enabled) == enabled &&
+            (power & CMU_PLL_POWER) == CMU_PLL_POWER) {
+            unsigned multiplier = extract32(pll, 8, 8) + 1;
+            unsigned divisor = extract32(pll, 0, 1) + 1;
+
+            if (pll & CMU_PLL_FACTOR_M_ENABLE) {
+                divisor *= extract32(pll, 4, 2) + 1;
+            }
+            rate = rate * multiplier / divisor;
+            if (frac & CMU_PLL_FRAC_ENABLE) {
+                rate += 24000000ULL * (frac & CMU_PLL_FRAC_MASK) /
+                        (divisor * CMU_PLL_FRAC_MASK);
+            }
+        } else {
+            rate = 0;
+        }
+    }
+    rate /= extract32(s->xspi, 0, 5) + 1;
+    clock_update_hz(s->xspi_bus_clock,
+                    (s->xspi & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
+    clock_update(s->xspi_clock,
+                 (s->xspi & CMU_MOD_MASK) == CMU_MOD_MASK ?
+                 CLOCK_PERIOD_FROM_HZ(rate) : 0);
+}
 
 static void artinchip_cmu_update_qspi(ArtInChipCMUState *s, unsigned index)
 {
@@ -388,6 +431,8 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
         return s->usb_phy[(offset - CMU_USB_PHY0) / 4];
     case CMU_GMAC0 ... CMU_GMAC1:
         return s->gmac[(offset - CMU_GMAC0) / 4];
+    case CMU_XSPI:
+        return s->xspi;
     case CMU_QSPI0 ... CMU_QSPI3:
         return s->qspi[(offset - CMU_QSPI0) / 4];
     case CMU_SDMC0 ... CMU_SDMC2:
@@ -565,6 +610,14 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
         }
         break;
     }
+    case CMU_XSPI:
+        old = s->xspi;
+        s->xspi = value & CMU_QSPI_MASK;
+        artinchip_cmu_update_xspi(s);
+        if ((old & CMU_RESET_N) && !(s->xspi & CMU_RESET_N)) {
+            qemu_irq_pulse(s->xspi_reset);
+        }
+        break;
     case CMU_QSPI0 ... CMU_QSPI3: {
         unsigned index = (offset - CMU_QSPI0) / 4;
 
@@ -736,6 +789,10 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
                 if (offset == CMU_PLL_INT1) {
                     artinchip_cmu_update_pwmcs(s);
                 }
+                if (offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0_CFG ||
+                    index == CMU_PLL_COMMON_INDEX) {
+                    artinchip_cmu_update_xspi(s);
+                }
                 return;
             }
         }
@@ -761,6 +818,9 @@ static void artinchip_cmu_init(Object *obj)
 
     s->dma_clock = qdev_init_clock_out(DEVICE(s), "dma-clock");
     s->ce_clock = qdev_init_clock_out(DEVICE(s), "ce-clock");
+    s->xspi_clock = qdev_init_clock_out(DEVICE(s), "xspi-clock");
+    s->xspi_bus_clock = qdev_init_clock_out(DEVICE(s), "xspi-bus-clock");
+    qdev_init_gpio_out_named(DEVICE(s), &s->xspi_reset, "xspi-reset", 1);
     s->dvp_clock = qdev_init_clock_out(DEVICE(s), "dvp-clock");
     s->usbd_clock = qdev_init_clock_out(DEVICE(s), "usbd-clock");
     qdev_init_gpio_out_named(DEVICE(s), &s->dvp_reset, "dvp-reset", 1);
@@ -892,6 +952,8 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     for (size_t index = 0; index < ARRAY_SIZE(cmu_boot_registers); index++) {
         s->boot_registers[index] = cmu_boot_registers[index].reset;
     }
+    s->xspi = 0;
+    artinchip_cmu_update_xspi(s);
     s->pwmcs = 0;
     artinchip_cmu_update_pwmcs(s);
     memset(s->i2s, 0, sizeof(s->i2s));
@@ -951,6 +1013,7 @@ static int artinchip_cmu_post_load(void *opaque, int version_id)
     ArtInChipCMUState *s = opaque;
 
     artinchip_cmu_update_ddr(s);
+    artinchip_cmu_update_xspi(s);
     qemu_set_irq(s->rtc_bus_enable, s->rtc != 0);
     for (unsigned index = 0; index < ARTINCHIP_D21X_QSPI_COUNT; index++) {
         clock_set_hz(s->qspi_clock[index],
@@ -995,6 +1058,24 @@ static const VMStateDescription vmstate_artinchip_cmu_pwmcs = {
         VMSTATE_UINT32(pwmcs, ArtInChipCMUState),
         VMSTATE_CLOCK(pwmcs_bus_clock, ArtInChipCMUState),
         VMSTATE_CLOCK(pwmcs_module_clock, ArtInChipCMUState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static bool artinchip_cmu_xspi_needed(void *opaque)
+{
+    ArtInChipCMUState *s = opaque;
+
+    return s->xspi != 0;
+}
+
+static const VMStateDescription vmstate_artinchip_cmu_xspi = {
+    .name = TYPE_ARTINCHIP_CMU "/xspi",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_cmu_xspi_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(xspi, ArtInChipCMUState),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -1081,6 +1162,7 @@ static const VMStateDescription vmstate_artinchip_cmu = {
     .subsections = (const VMStateDescription * const []) {
         &vmstate_artinchip_cmu_gpai,
         &vmstate_artinchip_cmu_pwmcs,
+        &vmstate_artinchip_cmu_xspi,
         NULL
     },
 };
