@@ -144,6 +144,10 @@ config BOSCH_MCAN
     bool
     select CAN_BUS
 
+config ARTINCHIP_CANFD_V10
+    bool
+    select CAN_BUS
+
 config ARTINCHIP_GMAC
     bool
 

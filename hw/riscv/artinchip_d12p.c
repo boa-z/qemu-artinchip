@@ -26,6 +26,7 @@
 #include "hw/misc/artinchip_syscfg.h"
 #include "hw/misc/artinchip_tsen.h"
 #include "hw/misc/artinchip_wri.h"
+#include "hw/net/bosch_mcan.h"
 #include "hw/nvram/artinchip_sid.h"
 #include "hw/riscv/artinchip_d12p.h"
 #include "hw/rtc/artinchip_rtc.h"
@@ -39,8 +40,13 @@
 #include "hw/usb/artinchip_usb.h"
 #include "hw/watchdog/artinchip_wdt.h"
 #include "migration/vmstate.h"
+#include "net/can_emu.h"
 #include "system/address-spaces.h"
+#include "system/qtest.h"
 
+#define D12P_CANFD0_BASE 0x102c0000
+#define D12P_CANFD0_IRQ 106
+#define TYPE_D12P_CANFD "artinchip-canfd-v10"
 #define D12P_BROM_BASE 0x30000000
 #define D12P_SRAM_BASE 0x30040000
 #define D12P_UART0_BASE 0x18710000
@@ -76,6 +82,7 @@ static const D12PPeripheral peripherals[] = {
     { "dma", TYPE_ARTINCHIP_DMA, 0x10000000, 32, 1, "clock" },
     { "udc", TYPE_ARTINCHIP_UDC, 0x10200000, 34, 1, "clock" },
     { "usbh0", TYPE_ARTINCHIP_USB_HOST, 0x10210000, 35, 2, "host-clock" },
+    { "canfd0", TYPE_D12P_CANFD, D12P_CANFD0_BASE, D12P_CANFD0_IRQ, 1, "clock" },
     { "xspi", TYPE_ARTINCHIP_XSPI, 0x10300000, 0, 0, "clock" },
     { "sdmc0", TYPE_ARTINCHIP_SDMC, 0x10440000, 38, 1, "clock" },
     { "sdmc1", TYPE_ARTINCHIP_SDMC, 0x10450000, 39, 1, "clock" },
@@ -107,6 +114,25 @@ static DeviceState *soc_device(ArtInChipD12PState *soc, const char *name,
 
     object_property_add_child(OBJECT(soc), name, OBJECT(device));
     return device;
+}
+
+static void canfd_qtest_peer(ArtInChipD12PState *soc, Object *bus)
+{
+    DeviceState *peer = soc_device(soc, "canfd-peer", TYPE_BOSCH_MCAN);
+    SysBusDevice *sysbus = SYS_BUS_DEVICE(peer);
+    MemoryRegion *message_ram = g_new0(MemoryRegion, 1);
+    Clock *clock = clock_new(OBJECT(peer), "test-clock");
+
+    memory_region_init_ram(message_ram, OBJECT(peer), "canfd-peer-ram",
+                           0x1000, &error_abort);
+    memory_region_add_subregion(get_system_memory(), 0x27001000, message_ram);
+    object_property_set_link(OBJECT(peer), "message-ram", OBJECT(message_ram),
+                             &error_abort);
+    object_property_set_link(OBJECT(peer), "canbus", bus, &error_abort);
+    clock_set_hz(clock, 24000000);
+    qdev_connect_clock_in(peer, "clock", clock);
+    sysbus_realize_and_unref(sysbus, &error_abort);
+    sysbus_mmio_map(sysbus, 0, 0x27000000);
 }
 
 static DeviceState *soc_child(ArtInChipD12PState *soc, const char *name)
@@ -267,6 +293,22 @@ static void d12p_realize(DeviceState *dev, Error **errp)
         case 0x10000000:
             qdev_prop_set_bit(device, "v30", true);
             break;
+        case D12P_CANFD0_BASE: {
+            Object *test_bus = qtest_enabled() ?
+                object_resolve_path_type("/objects/canfd-test",
+                                         TYPE_CAN_BUS, NULL) : NULL;
+            Object *bus = test_bus ?: object_resolve_path_type(
+                "/objects/canfd0", TYPE_CAN_BUS, NULL);
+
+            if (bus) {
+                object_property_set_link(OBJECT(device), "canbus", bus,
+                                         &error_abort);
+            }
+            if (test_bus) {
+                canfd_qtest_peer(soc, test_bus);
+            }
+            break;
+        }
         case 0x10300000:
             object_property_set_link(OBJECT(device), "psram",
                                      OBJECT(soc->psram), &error_abort);

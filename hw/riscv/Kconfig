@@ -107,6 +107,8 @@ config ARTINCHIP_D126
     select ARTINCHIP_ADCIM
     select ARTINCHIP_CAP
     select ARTINCHIP_CMU_V32
+    select ARTINCHIP_CANFD_V10
+    select BOSCH_MCAN
     select ARTINCHIP_DE
     select ARTINCHIP_DMA
     select ARTINCHIP_DSI

@@ -42,6 +42,7 @@ static const CMUClock clocks[] = {
     { "udc", 0x41c, CMU_AHB },
     { "usbh0", 0x420, CMU_AHB },
     { "usbphy0", 0x430, CMU_MODULE },
+    { "canfd0", 0x450, CMU_PRE | CMU_MODULE | CMU_AHB, 4, 6 },
     { "xspi", 0x45c, CMU_PRE | CMU_MODULE | CMU_AHB | CMU_AXI, 0x20, 4 },
     { "qspi0", 0x460, CMU_PRE | CMU_MODULE | CMU_AHB | CMU_AXI, 0x20, 4 },
     { "qspi1", 0x464, CMU_PRE | CMU_MODULE | CMU_AHB | CMU_AXI, 0x20, 4 },
