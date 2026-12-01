@@ -69,16 +69,22 @@ was used. Real-board comparison for these paths remains unverified.
        EPWM up, down and up/down waveforms, CAP pad mux and filter,
        AP XPWM0–7 and RT PWM0–3 waveforms, and GPT0–3 automatic counting.
        QEP and additional IRQ/DMA routes missing.
-     - Ordinary PWM and PWMCS missing.
-     - QTest XPWM0–7 waveform, clock gate, CLIC and reset. XPWM DMA
-       and PWMCS missing.
+     - Six CAP v1.1 inputs from GPIO. QTest edge filtering, pad routing
+       and migration. Ordinary PWM and the rest of PWMCS are missing.
+     - QTest XPWM0–7 waveform, clock gate, CLIC and reset. Two CAP v1.2
+       channels with separate CLIC interrupts and filtered-edge migration.
+       XPWM DMA and the rest of PWMCS are missing.
    * - ADC and sensors
      - ADCIM, TSEN, PSADC and GPAI. SDK PSADC and GPAI samples. GPAI
-       uses a diagnostic DTB. QTest GPAI conversion and IRQ. RTP missing.
+       uses a diagnostic DTB. QTest GPAI conversion and IRQ. RTP v1.0
+       sampling, FIFO, IRQ and migration.
      - ADCIM, GPAI FIFO DMA and THS thresholds. SDK GPAI and THS reads.
-       RTP and additional hardware triggers missing.
-     - ADCIM, GPAI, PSADC and TSEN. SDK ADC reads. RTP missing.
-     - ADCIM, GPAI and TSEN. RTP and additional DMA routes missing.
+       RTP v2.0 sampling, FIFO, IRQ, DMA and migration. Additional
+       hardware triggers are missing.
+     - ADCIM, GPAI, PSADC and TSEN. SDK ADC reads. RTP v1.0 sampling,
+       FIFO, IRQ and migration.
+     - ADCIM, GPAI and TSEN. RTP v2.1 sampling, FIFO, IRQ, DMA and
+       migration. Additional hardware triggers are missing.
    * - Audio
      - I2S0/1 partial. Codec data path and DMA.
      - SDK codec playback. QTest ADC and DMIC DMA and I2S0–2 PCM
@@ -87,7 +93,8 @@ was used. Real-board comparison for these paths remains unverified.
        clock gating, CLIC and reset. I2S1 clock, reset and pin routing
        remain unverified.
      - QTest I2S0 PCM DMA loopback, clock gating, CLIC and reset.
-       On-chip audio and the board's JY6311 codec are missing.
+       On-chip codec playback over DMA, verified against a host WAV
+       capture. Board JY6311 and SDK playback remain unverified.
    * - Display and input
      - QTest DE/LVDS, GE and DVP. SDK LVDS framebuffer. LCD RGB/DBI
        and MIPI DSI/CSI missing.
@@ -97,11 +104,13 @@ was used. Real-board comparison for these paths remains unverified.
        and experimental clipping. The stock NAND build omits the driver.
        Stock Demo MMC draws LVGL pixels with its built-in ARTVG driver
        and experimental clipping. Its kernel omits the GT9XX driver.
-       Port 1, DSI1/D-PHY1, LCD1, DBI, LVDS TX/RX, CSI, DSI RX, DVP,
-       DIT and TVE missing.
+       QTest DVP v2.1 NV12 capture DMA and idle migration. Port 1,
+       DSI1/D-PHY1, LCD1, DBI, LVDS TX/RX, CSI, DSI RX, DIT and TVE
+       are missing.
      - QTest DE/LVDS, GE and DVP v1.1 pixel DMA. LCD RGB/DBI and MIPI
        DSI/CSI missing.
-     - DE/GE and MIPI DSI. LCD RGB/DBI and DVP missing.
+     - DE/GE and MIPI DSI. QTest DVP v2.2 NV12 capture DMA and idle
+       migration. LCD RGB/DBI is missing.
    * - Video engine
      - Partial VE JPEG and AVC. General H.264 coverage is incomplete.
      - VE v5.1 SDK PNG, JPEG and selected AVC streams through MPP, with
@@ -113,10 +122,13 @@ was used. Real-board comparison for these paths remains unverified.
      - GMAC0/1, two classic CAN controllers, USB host and UDC. SDK GMAC0
        networking. CIR and PBUS missing.
      - Three GMACs, four M_CAN instances, USB host and UDC. QTest CAN FD.
-       RT M_CAN CLIC and DMA routes incomplete. PBUS and RT CIR missing.
+       QTest DMU PIO transmit in both domains and migration between
+       payload writes. DMU receive, CLIC and DMA routes are incomplete.
+       PBUS and RT CIR are missing.
      - GMAC0, two classic CAN controllers, USB host and UDC. GMAC1, CIR
        and PBUS missing.
-     - USB host and UDC. CAN FD and CIR missing.
+     - USB host and UDC. CAN FD v1.0 TX/RX, filtering and CLIC covered
+       by QTest. SDK CAN FD, DMA and CIR remain open.
    * - System and security
      - DMA and CE data paths, SID, CMU. MTOP and SPI ENC missing.
      - DMA0/1 and RT DMA, AXICFG register state, MTOP DMA accounting,
@@ -181,6 +193,22 @@ D12P CAN FD uses a byte-addressed command and interrupt block at offsets
 interface differs from the D33x Bosch M_CAN and its Message RAM. The
 Luban-Lite D12P headers assign CAN FD CLIC source 106 and DMA request 30.
 
+The capture tests use a synthetic UYVY source and verify exact NV12
+bytes in guest memory, frame buffer changes, error IRQ and reset.
+The DVP v2.1 model uses separate luma and chroma addresses. The DVP
+v2.2 path derives the chroma address from the single NV12 buffer.
+SDK camera capture and migration with an active video input backend
+remain unverified.
+
+The standalone RTP and D126 codec QTests use the same build directory
+as the Meson QTests. From the QEMU source directory run::
+
+    python3 tests/qtest/artinchip_rtp.py /path/to/build --migration
+    python3 tests/qtest/artinchip_codec.py /path/to/build
+
+The D126 codec test checks 64 stereo PCM frames on the WAV backend,
+in addition to clock gating, reset and DMA completion and error IRQs.
+
 Validation snapshot
 -------------------
 
@@ -188,7 +216,8 @@ Validation snapshot
   D126, D133CBV, D213 and D33x ran 35, 47, 72 and 79 cases respectively.
   The tests include functional data transfers, CMU reset and interrupt
   paths. The D33x peripheral migration test covers in-flight GPT and
-  other existing device state.
+  other existing device state. The capture, CAN and I2S migration
+  suites ran 13 more cases. The standalone RTP and codec tests passed.
 * **PASS** The four board functional suites ran 47 cases, including stock
   D126 NOR, D133CBV NOR and NAND with repeat PBP boot, D213 stock Linux
   and RT-Thread NAND, and stock D33x Demo132 NAND, Demo NAND, Demo NOR,
