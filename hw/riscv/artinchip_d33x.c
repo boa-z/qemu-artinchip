@@ -134,6 +134,7 @@
 #define D33X_RT_I2C_DMA 6
 #define D33X_EPWM_BASE 0x11200000
 #define D33X_EPWM_GLOBAL_BASE 0x1120f000
+#define D33X_EPWM_IRQ 51
 #define D33X_CAP_BASE 0x11201000
 #define D33X_CAP_IRQ 52
 #define D33X_RTC_BASE 0x09030000
@@ -623,6 +624,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_realize_and_unref(SYS_BUS_DEVICE(epwm), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 0, D33X_EPWM_BASE);
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 1, D33X_EPWM_GLOBAL_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(epwm), 0,
+                       qdev_get_gpio_in(plic, D33X_EPWM_IRQ));
 
     object_property_add_child(OBJECT(soc), "cap", OBJECT(cap));
     qdev_connect_clock_in(cap, "clock", qdev_get_clock_out(cmu, "pwmcs"));

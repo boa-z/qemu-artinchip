@@ -70,6 +70,11 @@ interrupt through the PLIC. CPU and other bus masters are outside the
 accounting model.
 AXICFG v2.1 stores the documented read and write QoS selections and values
 for each master port. AXI arbitration and bandwidth limiting are pending.
+EPWM counter zero, period and compare A/B events can raise PLIC interrupt
+51 through the programmable event divisor. The shared PWMCS status page
+reports the pending channel and the per-channel clear register acknowledges
+the event. ADC conversion routes and extended trigger sources are pending.
+
 PWMCS CAP exposes three capture channels at ``0x11201000``, shared PWMCS
 clock and reset controls, and PLIC interrupt 52. The model captures up to
 four successive edges, with independent polarity and counter reset on
