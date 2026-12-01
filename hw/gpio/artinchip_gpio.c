@@ -28,7 +28,6 @@
 #define GPIO_GPIO_FUNC   1
 #define GPIO_PULL_SHIFT  8
 #define GPIO_PULL_UP     3
-#define GPIO_MUX_SINKS   3
 
 enum {
     GPIO_FALLING,
@@ -62,8 +61,7 @@ struct ArtInChipGPIOState {
     qemu_irq irqs[GPIO_BANKS];
     qemu_irq pins[GPIO_BANKS * GPIO_PINS];
     qemu_irq pin_drive[GPIO_BANKS * GPIO_PINS];
-    ArtInChipGPIOMuxRoute routes[GPIO_MUX_SINKS];
-    unsigned num_routes;
+    GArray *routes;
     bool contiguous_banks;
 };
 
@@ -83,8 +81,9 @@ static bool gpio_input_level(const ArtInChipGPIOBank *bank, unsigned int pin)
 
 static void gpio_update_mux_inputs(ArtInChipGPIOState *s)
 {
-    for (unsigned index = 0; index < s->num_routes; index++) {
-        const ArtInChipGPIOMuxRoute *route = &s->routes[index];
+    for (unsigned index = 0; index < s->routes->len; index++) {
+        const ArtInChipGPIOMuxRoute *route =
+            &g_array_index(s->routes, ArtInChipGPIOMuxRoute, index);
         bool level = false;
 
         for (size_t input = 0; input < route->count; input++) {
@@ -103,9 +102,9 @@ void artinchip_gpio_connect_mux_input(DeviceState *dev, qemu_irq sink,
                                     size_t count)
 {
     ArtInChipGPIOState *s = ARTINCHIP_GPIO(dev);
+    ArtInChipGPIOMuxRoute route = { pins, count, sink };
 
-    assert(s->num_routes < ARRAY_SIZE(s->routes));
-    s->routes[s->num_routes++] = (ArtInChipGPIOMuxRoute) { pins, count, sink };
+    g_array_append_val(s->routes, route);
 }
 
 static uint32_t gpio_irq_status(const ArtInChipGPIOBank *bank)
@@ -276,6 +275,7 @@ static void artinchip_gpio_init(Object *obj)
     ArtInChipGPIOState *s = ARTINCHIP_GPIO(obj);
     SysBusDevice *sbd = SYS_BUS_DEVICE(s);
 
+    s->routes = g_array_new(false, false, sizeof(ArtInChipGPIOMuxRoute));
     memory_region_init_io(&s->iomem, obj, &artinchip_gpio_ops, s,
                           TYPE_ARTINCHIP_GPIO, GPIO_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
@@ -288,6 +288,13 @@ static void artinchip_gpio_init(Object *obj)
                              GPIO_BANKS * GPIO_PINS);
     qdev_init_gpio_out_named(DEVICE(s), s->pin_drive, "pin-drive",
                              GPIO_BANKS * GPIO_PINS);
+}
+
+static void artinchip_gpio_finalize(Object *obj)
+{
+    ArtInChipGPIOState *s = ARTINCHIP_GPIO(obj);
+
+    g_array_unref(s->routes);
 }
 
 static void artinchip_gpio_reset(Object *obj, ResetType type)
@@ -377,6 +384,7 @@ static const TypeInfo artinchip_gpio_types[] = {
         .parent = TYPE_SYS_BUS_DEVICE,
         .instance_size = sizeof(ArtInChipGPIOState),
         .instance_init = artinchip_gpio_init,
+        .instance_finalize = artinchip_gpio_finalize,
         .class_init = artinchip_gpio_class_init,
     },
 };

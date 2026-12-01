@@ -2,6 +2,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
+#include "qemu/log.h"
 #include "qemu/timer.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
@@ -9,6 +10,7 @@
 #include "hw/core/sysbus.h"
 #include "hw/timer/artinchip_cap.h"
 #include "migration/vmstate.h"
+#include "qapi/error.h"
 
 #define CAP_STRIDE        0x100
 #define CAP_COUNT         0x00
@@ -28,7 +30,8 @@
 #define CAP_GLOBAL_IRQ    0x0c
 #define CAP_GLOBAL_CLOCK  0x24
 #define CAP_GLOBAL_RESET  0x34
-#define CAP_CHANNEL_MASK  MAKE_64BIT_MASK(0, ARTINCHIP_CAP_CHANNELS)
+#define CAP_V11_CHANNELS  6
+#define CAP_V12_CHANNELS  2
 #define CAP_EVENT_FLAGS   0x1e
 #define CAP_LATCH_ENABLE  BIT(8)
 #define CAP_PWM_MODE      BIT(9)
@@ -80,18 +83,42 @@ struct ArtInChipCAPState {
     Clock *clock;
     Clock *bus_clock;
     bool v10;
-    qemu_irq irq;
+    bool v11;
+    bool v12;
+    qemu_irq irq[CAP_V12_CHANNELS];
     uint16_t epwm_levels;
     uint8_t pin_levels;
     uint8_t enabled;
     uint8_t released;
-    ArtInChipCAPChannel channels[ARTINCHIP_CAP_CHANNELS];
-    ArtInChipCAPFilter filters[ARTINCHIP_CAP_CHANNELS];
+    ArtInChipCAPChannel channels[CAP_V11_CHANNELS];
+    ArtInChipCAPFilter filters[CAP_V11_CHANNELS];
 };
+
+static unsigned cap_channel_count(const ArtInChipCAPState *s)
+{
+    if (s->v11) {
+        return CAP_V11_CHANNELS;
+    }
+    if (s->v12) {
+        return CAP_V12_CHANNELS;
+    }
+    return ARTINCHIP_CAP_CHANNELS;
+}
+
+static uint8_t cap_channel_mask(const ArtInChipCAPState *s)
+{
+    return MAKE_64BIT_MASK(0, cap_channel_count(s));
+}
+
+static bool cap_has_separate_bus_clock(const ArtInChipCAPState *s)
+{
+    return s->v10 || s->v11;
+}
 
 static bool cap_bus_enabled(ArtInChipCAPState *s)
 {
-    return clock_is_enabled(s->v10 ? s->bus_clock : s->clock);
+    return clock_is_enabled(cap_has_separate_bus_clock(s) ? s->bus_clock :
+                            s->clock);
 }
 
 static bool cap_running(ArtInChipCAPState *s, unsigned index)
@@ -146,7 +173,7 @@ static void cap_snapshot(ArtInChipCAPState *s)
 {
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
-    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+    for (unsigned index = 0; index < cap_channel_count(s); index++) {
         ArtInChipCAPChannel *channel = &s->channels[index];
 
         channel->count = cap_count(s, index, now);
@@ -158,7 +185,7 @@ static unsigned cap_irq_status(ArtInChipCAPState *s)
 {
     unsigned pending = 0;
 
-    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+    for (unsigned index = 0; index < cap_channel_count(s); index++) {
         ArtInChipCAPChannel *channel = &s->channels[index];
 
         if (channel->flags & channel->enable) {
@@ -170,7 +197,15 @@ static unsigned cap_irq_status(ArtInChipCAPState *s)
 
 static void cap_update_irq(ArtInChipCAPState *s)
 {
-    qemu_set_irq(s->irq, clock_is_enabled(s->clock) && cap_irq_status(s));
+    unsigned pending = clock_is_enabled(s->clock) ? cap_irq_status(s) : 0;
+
+    if (s->v12) {
+        for (unsigned index = 0; index < CAP_V12_CHANNELS; index++) {
+            qemu_set_irq(s->irq[index], !!(pending & BIT(index)));
+        }
+    } else {
+        qemu_set_irq(s->irq[0], !!pending);
+    }
 }
 
 static void cap_clock_change(void *opaque, ClockEvent event)
@@ -180,7 +215,7 @@ static void cap_clock_change(void *opaque, ClockEvent event)
     if (event == ClockPreUpdate) {
         cap_snapshot(s);
     } else {
-        for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+        for (unsigned index = 0; index < cap_channel_count(s); index++) {
             cap_filter_reset(s, index);
         }
         cap_update_irq(s);
@@ -328,7 +363,7 @@ static void cap_epwm_input(void *opaque, int input, int level)
     if (!changed) {
         return;
     }
-    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+    for (unsigned index = 0; index < cap_channel_count(s); index++) {
         if (s->channels[index].source == source) {
             cap_signal_changed(s, index, level);
         }
@@ -341,7 +376,7 @@ static uint64_t cap_read(void *opaque, hwaddr offset, unsigned size)
     unsigned index = offset / CAP_STRIDE;
     ArtInChipCAPChannel *channel;
 
-    if (!cap_bus_enabled(s) || index >= ARTINCHIP_CAP_CHANNELS ||
+    if (!cap_bus_enabled(s) || index >= cap_channel_count(s) ||
         !(s->released & BIT(index))) {
         return 0;
     }
@@ -364,9 +399,14 @@ static uint64_t cap_read(void *opaque, hwaddr offset, unsigned size)
     case CAP_IN_FLT:
         return s->filters[index].config;
     case CAP_SOURCE:
-        return channel->source | (s->v10 ? 0 : channel->next_event << 16);
+        return channel->source |
+               (s->v10 || s->v11 || s->v12 ? 0 : channel->next_event << 16);
     case CAP_VERSION:
-        return s->v10 ? 0x100 : 0x230;
+        if (s->v12) {
+            qemu_log_mask(LOG_UNIMP, "artinchip-cap: v1.2 version value unknown\n");
+            return 0;
+        }
+        return s->v10 || s->v11 ? 0x100 : 0x230;
     default:
         return 0;
     }
@@ -379,7 +419,7 @@ static void cap_write(void *opaque, hwaddr offset, uint64_t value,
     unsigned index = offset / CAP_STRIDE;
     ArtInChipCAPChannel *channel;
 
-    if (!cap_bus_enabled(s) || index >= ARTINCHIP_CAP_CHANNELS ||
+    if (!cap_bus_enabled(s) || index >= cap_channel_count(s) ||
         !(s->released & BIT(index))) {
         return;
     }
@@ -429,7 +469,7 @@ static void cap_write(void *opaque, hwaddr offset, uint64_t value,
         }
         break;
     case CAP_SOURCE:
-        channel->source = s->v10 ? value & 0x1f : value;
+        channel->source = s->v10 || s->v11 || s->v12 ? value & 0x1f : value;
         channel->edges = 0;
         cap_filter_reset(s, index);
         break;
@@ -443,7 +483,7 @@ static void cap_set_enabled(ArtInChipCAPState *s, uint8_t enabled)
         return;
     }
     cap_snapshot(s);
-    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+    for (unsigned index = 0; index < cap_channel_count(s); index++) {
         if ((s->enabled ^ enabled) & BIT(index)) {
             cap_filter_reset(s, index);
         }
@@ -487,12 +527,12 @@ static void cap_global_write(void *opaque, hwaddr offset, uint64_t value,
         return;
     }
     if (offset == CAP_GLOBAL_CLOCK) {
-        cap_set_enabled(s, value & CAP_CHANNEL_MASK);
+        cap_set_enabled(s, value & cap_channel_mask(s));
         return;
     } else if (offset == CAP_GLOBAL_RESET) {
         cap_snapshot(s);
-        s->released = value & CAP_CHANNEL_MASK;
-        for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+        s->released = value & cap_channel_mask(s);
+        for (unsigned index = 0; index < cap_channel_count(s); index++) {
             if (!(s->released & BIT(index))) {
                 memset(&s->channels[index], 0, sizeof(s->channels[index]));
                 s->filters[index].config = 0;
@@ -522,12 +562,12 @@ static void cap_reset(Object *obj, ResetType type)
     ArtInChipCAPState *s = ARTINCHIP_CAP(obj);
 
     memset(s->channels, 0, sizeof(s->channels));
-    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+    for (unsigned index = 0; index < cap_channel_count(s); index++) {
         s->filters[index].config = 0;
         cap_filter_reset(s, index);
     }
     s->enabled = 0;
-    s->released = CAP_CHANNEL_MASK;
+    s->released = cap_channel_mask(s);
     cap_update_irq(s);
 }
 
@@ -544,7 +584,24 @@ static void cap_realize(DeviceState *dev, Error **errp)
         CAP_GLOBAL_IRQ, CAP_GLOBAL_CLOCK, CAP_GLOBAL_RESET,
     };
     ArtInChipCAPState *s = ARTINCHIP_CAP(dev);
-    size_t count = s->v10 ? 1 : ARRAY_SIZE(global_offsets);
+    size_t count = s->v10 ? 1 : s->v11 || s->v12 ? 2 :
+                               ARRAY_SIZE(global_offsets);
+
+    if (s->v10 + s->v11 + s->v12 > 1) {
+        error_setg(errp, "artinchip-cap: select a single hardware version");
+        return;
+    }
+
+    qdev_init_gpio_in_named(dev, cap_clock_enable, "clock-enable",
+                           cap_channel_count(s));
+    qdev_init_gpio_in_named(dev, cap_pin_input, "capture-in",
+                           cap_channel_count(s));
+    for (unsigned index = 0; index < (s->v12 ? CAP_V12_CHANNELS : 1); index++) {
+        sysbus_init_irq(SYS_BUS_DEVICE(dev), &s->irq[index]);
+    }
+    if (s->v12) {
+        memory_region_set_size(&s->mmio, CAP_V12_CHANNELS * CAP_STRIDE);
+    }
 
     for (unsigned index = 0; index < count; index++) {
         hwaddr offset = global_offsets[index];
@@ -566,7 +623,7 @@ static void cap_init(Object *obj)
     s->clock = qdev_init_clock_in(dev, "clock", cap_clock_change, s,
                                  ClockPreUpdate | ClockUpdate);
     s->bus_clock = qdev_init_clock_in(dev, "bus-clock", NULL, NULL, 0);
-    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+    for (unsigned index = 0; index < ARRAY_SIZE(s->filters); index++) {
         ArtInChipCAPFilter *filter = &s->filters[index];
 
         filter->owner = s;
@@ -575,10 +632,6 @@ static void cap_init(Object *obj)
                       filter);
     }
     qdev_init_gpio_in_named(dev, cap_reset_in, "reset", 1);
-    qdev_init_gpio_in_named(dev, cap_clock_enable, "clock-enable",
-                           ARTINCHIP_CAP_CHANNELS);
-    qdev_init_gpio_in_named(dev, cap_pin_input, "capture-in",
-                           ARTINCHIP_CAP_CHANNELS);
     qdev_init_gpio_in_named(dev, cap_epwm_input, "epwm-in",
                            ARTINCHIP_CAP_EPWM_INPUTS);
     memory_region_init_io(&s->mmio, obj, &cap_ops, s, "artinchip-cap", 0x600);
@@ -587,14 +640,13 @@ static void cap_init(Object *obj)
                           "artinchip-cap-global-regs", 0x1000);
     sysbus_init_mmio(busdev, &s->mmio);
     sysbus_init_mmio(busdev, &s->global);
-    sysbus_init_irq(busdev, &s->irq);
 }
 
 static void cap_finalize(Object *obj)
 {
     ArtInChipCAPState *s = ARTINCHIP_CAP(obj);
 
-    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+    for (unsigned index = 0; index < ARRAY_SIZE(s->filters); index++) {
         timer_deinit(&s->filters[index].timer);
     }
 }
@@ -603,7 +655,7 @@ static int cap_post_load(void *opaque, int version_id)
 {
     ArtInChipCAPState *s = opaque;
 
-    for (unsigned index = 0; index < ARTINCHIP_CAP_CHANNELS; index++) {
+    for (unsigned index = 0; index < cap_channel_count(s); index++) {
         ArtInChipCAPFilter *filter = &s->filters[index];
 
         if (s->channels[index].next_event >= 4 || filter->phase >= 510 ||
@@ -663,7 +715,7 @@ static bool cap_v10_needed(void *opaque)
 {
     ArtInChipCAPState *s = opaque;
 
-    return s->v10;
+    return cap_has_separate_bus_clock(s);
 }
 
 static const VMStateDescription vmstate_cap_v10 = {
@@ -678,6 +730,49 @@ static const VMStateDescription vmstate_cap_v10 = {
     },
 };
 
+static bool cap_extra_channels_needed(void *opaque)
+{
+    ArtInChipCAPState *s = opaque;
+
+    return s->v11;
+}
+
+static const VMStateDescription vmstate_cap_extra_channels = {
+    .name = TYPE_ARTINCHIP_CAP "/extra-channels",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = cap_extra_channels_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_STRUCT_SUB_ARRAY(channels, ArtInChipCAPState,
+                                 ARTINCHIP_CAP_CHANNELS,
+                                 CAP_V11_CHANNELS - ARTINCHIP_CAP_CHANNELS, 1,
+                                 vmstate_cap_channel, ArtInChipCAPChannel),
+        VMSTATE_STRUCT_SUB_ARRAY(filters, ArtInChipCAPState,
+                                 ARTINCHIP_CAP_CHANNELS,
+                                 CAP_V11_CHANNELS - ARTINCHIP_CAP_CHANNELS, 1,
+                                 vmstate_cap_filter, ArtInChipCAPFilter),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static bool cap_v12_needed(void *opaque)
+{
+    ArtInChipCAPState *s = opaque;
+
+    return s->v12;
+}
+
+static const VMStateDescription vmstate_cap_v12 = {
+    .name = TYPE_ARTINCHIP_CAP "/v1.2",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = cap_v12_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_CLOCK(clock, ArtInChipCAPState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_cap = {
     .name = TYPE_ARTINCHIP_CAP,
     .version_id = 2,
@@ -688,22 +783,26 @@ static const VMStateDescription vmstate_cap = {
         VMSTATE_UINT8(pin_levels, ArtInChipCAPState),
         VMSTATE_UINT8(enabled, ArtInChipCAPState),
         VMSTATE_UINT8(released, ArtInChipCAPState),
-        VMSTATE_STRUCT_ARRAY(channels, ArtInChipCAPState,
-                             ARTINCHIP_CAP_CHANNELS, 1,
-                             vmstate_cap_channel, ArtInChipCAPChannel),
-        VMSTATE_STRUCT_ARRAY(filters, ArtInChipCAPState,
-                             ARTINCHIP_CAP_CHANNELS, 2,
-                             vmstate_cap_filter, ArtInChipCAPFilter),
+        VMSTATE_STRUCT_SUB_ARRAY(channels, ArtInChipCAPState, 0,
+                                 ARTINCHIP_CAP_CHANNELS, 1,
+                                 vmstate_cap_channel, ArtInChipCAPChannel),
+        VMSTATE_STRUCT_SUB_ARRAY(filters, ArtInChipCAPState, 0,
+                                 ARTINCHIP_CAP_CHANNELS, 2,
+                                 vmstate_cap_filter, ArtInChipCAPFilter),
         VMSTATE_END_OF_LIST()
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_cap_v10,
+        &vmstate_cap_extra_channels,
+        &vmstate_cap_v12,
         NULL,
     },
 };
 
 static const Property cap_properties[] = {
     DEFINE_PROP_BOOL("v1-0", ArtInChipCAPState, v10, false),
+    DEFINE_PROP_BOOL("v1-1", ArtInChipCAPState, v11, false),
+    DEFINE_PROP_BOOL("v1-2", ArtInChipCAPState, v12, false),
 };
 
 static void cap_class_init(ObjectClass *klass, const void *data)

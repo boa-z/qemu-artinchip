@@ -32,6 +32,7 @@
 #include "hw/ssi/artinchip_qspi.h"
 #include "hw/ssi/artinchip_xspi.h"
 #include "hw/timer/artinchip_gtc.h"
+#include "hw/timer/artinchip_cap.h"
 #include "hw/timer/artinchip_xpwm.h"
 #include "hw/usb/artinchip_udc.h"
 #include "hw/usb/artinchip_usb.h"
@@ -56,6 +57,10 @@
 #define D12P_XPWM0_BASE 0x110c0000
 #define D12P_XPWM0_IRQ 96
 #define D12P_XPWM_COUNT 8
+#define D12P_CAP0_BASE 0x11041000
+#define D12P_PWMCS_GLOBAL 0x1104f000
+#define D12P_CAP0_IRQ 113
+#define D12P_CAP_COUNT 2
 
 typedef struct D12PPeripheral {
     const char *name;
@@ -187,6 +192,7 @@ static void d12p_realize(DeviceState *dev, Error **errp)
     ArtInChipD12PState *soc = ARTINCHIP_D12P_SOC(dev);
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *clic, *coret, *cmu, *dma, *role;
+    DeviceState *cap;
     RISCVCPU *cpu;
 
     clic = soc_device(soc, "clic", TYPE_RISCV_CLIC);
@@ -222,6 +228,20 @@ static void d12p_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(cmu), 0, 0x18020000);
+
+    cap = soc_device(soc, "cap", TYPE_ARTINCHIP_CAP);
+    qdev_prop_set_bit(cap, "v1-2", true);
+    soc_clock(cmu, "pwmcs", cap, "clock");
+    soc_connect(cmu, "pwmcs-reset", cap, "reset", 0);
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(cap), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(cap), 0, D12P_CAP0_BASE);
+    sysbus_mmio_map(SYS_BUS_DEVICE(cap), 1, D12P_PWMCS_GLOBAL);
+    for (unsigned index = 0; index < D12P_CAP_COUNT; index++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(cap), index,
+                          qdev_get_gpio_in(clic, D12P_CAP0_IRQ + index));
+    }
 
     for (unsigned index = 0; index < ARRAY_SIZE(peripherals); index++) {
         const D12PPeripheral *p = &peripherals[index];

@@ -36,6 +36,7 @@
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
 #include "hw/ssi/artinchip_xspi.h"
+#include "hw/timer/artinchip_cap.h"
 #include "hw/timer/artinchip_gtc.h"
 #include "hw/usb/artinchip_udc.h"
 #include "hw/usb/artinchip_usb.h"
@@ -145,6 +146,11 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *clic, *coret;
     DeviceState *cmu, *gtc, *gpio, *sid;
+    DeviceState *cap;
+    static const ArtInChipGPIOInputMux cap_pins[][1] = {
+        { { 2, 6, 3 } }, { { 2, 7, 3 } }, { { 2, 8, 3 } },
+        { { 2, 9, 3 } }, { { 2, 10, 3 } }, { { 2, 11, 3 } },
+    };
     DeviceState *dma, *i2s, *udc, *usb_role;
     const hwaddr i2s_base = 0x18600000;
     const unsigned i2s_port = 12;
@@ -186,6 +192,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
 
     cmu = qdev_new(TYPE_ARTINCHIP_CMU);
     qdev_prop_set_bit(cmu, "d13x-audio-clock", true);
+    qdev_prop_set_bit(cmu, "pwmcs-v1-1", true);
     object_property_add_child(OBJECT(soc), "cmu", OBJECT(cmu));
     if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(cmu), errp)) {
         return;
@@ -587,6 +594,27 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     for (unsigned bank = 0; bank < D13X_GPIO_IRQ_BANKS; bank++) {
         sysbus_connect_irq(SYS_BUS_DEVICE(gpio), bank,
                            qdev_get_gpio_in(clic, D13X_GPIO_IRQ + bank));
+    }
+
+    cap = qdev_new(TYPE_ARTINCHIP_CAP);
+    object_property_add_child(OBJECT(soc), "cap", OBJECT(cap));
+    qdev_prop_set_bit(cap, "v1-1", true);
+    qdev_connect_clock_in(cap, "bus-clock",
+                         qdev_get_clock_out(cmu, "pwmcs-bus-clock"));
+    qdev_connect_clock_in(cap, "clock",
+                         qdev_get_clock_out(cmu, "pwmcs-module-clock"));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(cap), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(cap), 0, 0x18201000);
+    sysbus_mmio_map(SYS_BUS_DEVICE(cap), 1, 0x1820f000);
+    sysbus_connect_irq(SYS_BUS_DEVICE(cap), 0, qdev_get_gpio_in(clic, 26));
+    qdev_connect_gpio_out_named(cmu, "pwmcs-reset", 0,
+                               qdev_get_gpio_in_named(cap, "reset", 0));
+    for (unsigned channel = 0; channel < ARRAY_SIZE(cap_pins); channel++) {
+        artinchip_gpio_connect_mux_input(
+            gpio, qdev_get_gpio_in_named(cap, "capture-in", channel),
+            cap_pins[channel], ARRAY_SIZE(cap_pins[channel]));
     }
 
     sid = qdev_new(TYPE_ARTINCHIP_SID);
