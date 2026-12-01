@@ -20,6 +20,7 @@
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/sifive_plic.h"
 #include "hw/misc/artinchip_adcim.h"
+#include "hw/misc/artinchip_gpai.h"
 #include "hw/misc/artinchip_ce.h"
 #include "hw/misc/artinchip_cmu.h"
 #include "hw/misc/artinchip_psadc.h"
@@ -101,6 +102,8 @@
 #define D21X_CAN_STRIDE     0x1000
 #define D21X_CAN_IRQ        88
 #define D21X_ADCIM_BASE     0x19250000
+#define D21X_GPAI_BASE      0x19251000
+#define D21X_GPAI_IRQ       92
 #define D21X_TSEN_BASE      0x19253000
 #define D21X_TSEN_IRQ       94
 #define D21X_PLIC_PRIORITIES 31
@@ -145,6 +148,7 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     DeviceState *sid;
     DeviceState *rtc;
     DeviceState *adcim;
+    DeviceState *gpai;
     DeviceState *tsen;
     DeviceState *psadc;
     DeviceState *dvp;
@@ -373,6 +377,18 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(adcim), 0, D21X_ADCIM_BASE);
+
+    gpai = qdev_new(TYPE_ARTINCHIP_GPAI);
+    object_property_add_child(OBJECT(soc), "gpai", OBJECT(gpai));
+    qdev_connect_clock_in(gpai, "clock", qdev_get_clock_out(cmu, "gpai-clock"));
+    qdev_connect_gpio_out_named(cmu, "gpai-reset", 0,
+                               qdev_get_gpio_in_named(gpai, "reset", 0));
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(gpai), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(gpai), 0, D21X_GPAI_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(gpai), 0,
+                       qdev_get_gpio_in(plic, D21X_GPAI_IRQ));
 
     tsen = qdev_new(TYPE_ARTINCHIP_TSEN);
     object_property_add_child(OBJECT(soc), "tsen", OBJECT(tsen));

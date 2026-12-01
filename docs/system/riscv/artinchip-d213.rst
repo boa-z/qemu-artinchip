@@ -944,6 +944,13 @@ the software test coverage. Every row is pending physical board comparison.
        keys, secure SRAM and eFuse access remain open. The register
        reference is the `D21x CE register guide
        <https://aicdoc.artinchip.com/topics/ic/ce/ce-register-d21x.html>`__.
+   * - GPAI
+     - Partially implemented
+     - GPAI v1.0 at ``0x19251000`` shares the ArtInChip eight-channel model,
+       with PLIC source 92 and CMU register ``0x9a4``. QTest verifies a
+       channel 7 conversion and FIFO sample, completion interrupt and
+       acknowledgement, clock gating and reset. The CMU currently supplies a
+       fixed 24 MHz proxy for APB1. The stock Demo128 device tree disables GPAI.
    * - Power System ADC
      - Partially implemented
      - PSADC v1.0 at ``0x18210000`` uses PLIC source 28, DMA ports 4 and
