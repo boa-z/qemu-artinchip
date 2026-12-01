@@ -59,6 +59,12 @@
 #define DMA_V30_LINK_ID  0xa1c86688
 #define DMA_V30_LINK_END 0xfffffffc
 #define DMA_V30_ADDR_ERR BIT(4)
+#define DMA_V3_RD_AHB_ERR BIT(5)
+#define DMA_V3_WR_AHB_ERR BIT(6)
+#define DMA_V3_WR_AXI_ERR BIT(7)
+#define DMA_V3_ERRORS    (DMA_IRQ_ERROR | DMA_V30_ADDR_ERR | \
+                          DMA_V3_RD_AHB_ERR | DMA_V3_WR_AHB_ERR | \
+                          DMA_V3_WR_AXI_ERR)
 #define DMA_V30_MEMORY   2
 #define DMA_V30_FILL     3
 #define DMA_V30_CH_FILL_VALUE 0x18
@@ -66,7 +72,6 @@
 #define DMA_V32_CH_END \
     (DMA_CH_BASE + DMA_V32_CH_COUNT * DMA_V30_CH_STRIDE - 1)
 #define DMA_IRQ_GROUP_SIZE 4
-#define DMA_V32_IRQ_MASK 0x3f3f3f3f
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipDMAState, ARTINCHIP_DMA)
 
@@ -307,8 +312,8 @@ static bool artinchip_dma_port_ready(ArtInChipDMAState *s,
             s->ports[extract32(ch->config, 16, port_bits)].tx_request);
 }
 
-static bool artinchip_dma_copy(ArtInChipDMAState *s, ArtInChipDMAChannel *ch,
-                              unsigned count)
+static unsigned artinchip_dma_copy(ArtInChipDMAState *s,
+                                  ArtInChipDMAChannel *ch, unsigned count)
 {
     bool source_ram = !(ch->mode & DMA_SRC_REQUEST);
     bool dest_ram = !(ch->mode & DMA_DST_REQUEST);
@@ -318,10 +323,11 @@ static bool artinchip_dma_copy(ArtInChipDMAState *s, ArtInChipDMAChannel *ch,
                          1 << extract32(ch->config, 9, 2) : count;
     unsigned write_size = dest_ram && dest_fixed ?
                           1 << extract32(ch->config, 25, 2) : count;
+    unsigned address_error = s->v30 ? DMA_V30_ADDR_ERR : DMA_IRQ_ERROR;
     uint8_t buffer[DMA_MAX_CHUNK];
 
     if (dest_ram && !artinchip_dma_ram(ch->dst, write_size, true)) {
-        return false;
+        return address_error;
     }
     if (ch->fill) {
         uint32_t pattern = cpu_to_le32(ch->fill_value);
@@ -331,10 +337,12 @@ static bool artinchip_dma_copy(ArtInChipDMAState *s, ArtInChipDMAChannel *ch,
                    MIN(count - offset, sizeof(pattern)));
         }
     } else {
-        if ((source_ram && !artinchip_dma_ram(ch->src, read_size, false)) ||
-            dma_memory_read(&address_space_memory, ch->src, buffer, read_size,
+        if (source_ram && !artinchip_dma_ram(ch->src, read_size, false)) {
+            return address_error;
+        }
+        if (dma_memory_read(&address_space_memory, ch->src, buffer, read_size,
                             MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
-            return false;
+            return s->v30 && !source_ram ? DMA_V3_RD_AHB_ERR : address_error;
         }
         if (s->account && source_ram) {
             s->account(s->account_opaque, s->account_port, false, read_size);
@@ -346,7 +354,8 @@ static bool artinchip_dma_copy(ArtInChipDMAState *s, ArtInChipDMAChannel *ch,
     if (dma_memory_write(&address_space_memory, ch->dst,
                          buffer + count - write_size, write_size,
                          MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
-        return false;
+        return s->v30 ? (dest_ram ? DMA_V3_WR_AXI_ERR : DMA_V3_WR_AHB_ERR) :
+               address_error;
     }
     if (s->account && dest_ram) {
         s->account(s->account_opaque, s->account_port, true, write_size);
@@ -359,7 +368,7 @@ static bool artinchip_dma_copy(ArtInChipDMAState *s, ArtInChipDMAChannel *ch,
         ch->dst += count;
     }
     ch->left -= count;
-    return true;
+    return 0;
 }
 
 static unsigned artinchip_dma_step(ArtInChipDMAState *s,
@@ -386,9 +395,10 @@ static unsigned artinchip_dma_step(ArtInChipDMAState *s,
     }
     budget = ch->mode ? DMA_MAX_CHUNK / count : 1;
     while (ch->left && budget-- && artinchip_dma_port_ready(s, ch)) {
-        if (!artinchip_dma_copy(s, ch, count)) {
+        event = artinchip_dma_copy(s, ch, count);
+        if (event) {
             ch->enabled = false;
-            return s->v30 ? DMA_V30_ADDR_ERR : DMA_IRQ_ERROR;
+            return event;
         }
     }
     if (first_half && ch->left <= ch->length / 2) {
@@ -449,18 +459,12 @@ static void artinchip_dma_tick(void *opaque)
             unsigned shift = s->v30 ? (index % DMA_IRQ_GROUP_SIZE) * 8 :
                              index * 4;
 
-            if (s->v32_channels && event == DMA_V30_ADDR_ERR) {
-                qemu_log_mask(LOG_GUEST_ERROR,
-                              "artinchip-dma: unsupported v3.2 transfer "
-                              "on channel %u\n", index);
-            } else {
-                s->irq_status[group] |= (uint32_t)event << shift;
-            }
+            s->irq_status[group] |= (uint32_t)event << shift;
             if (event & DMA_IRQ_TASK) {
                 trace_artinchip_dma_task_done(index, descriptor, ch->config,
                                               ch->length, ch->mode);
             }
-            if (event & (DMA_IRQ_ERROR | DMA_V30_ADDR_ERR)) {
+            if (event & DMA_V3_ERRORS) {
                 trace_artinchip_dma_task_error(index, descriptor, event);
             }
         }
@@ -544,7 +548,7 @@ static void artinchip_dma_v30_write(ArtInChipDMAState *s, hwaddr offset,
     case 0x00 ... 0x0c:
         if (group < groups) {
             if (s->v32_channels) {
-                s->irq_enable[group] |= value & DMA_V32_IRQ_MASK;
+                s->irq_enable[group] |= value;
             } else {
                 s->irq_enable[group] = value;
             }

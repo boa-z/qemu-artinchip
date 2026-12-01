@@ -53,18 +53,23 @@ memory copies, repeating 32-bit RAM fill and codec FIFO transfers from
 completion interrupts.
 It accepts the SDK Linux driver's ``0xff`` next-address byte for
 32-bit links. Other peripheral handshake routes, 40-bit addressing, AXI
-transfer timing, and the full v3.2 error and pause behavior are pending.
-QTest verifies that an in-progress fill resumes after migration and posts
-its completion interrupt.
+transfer timing, descriptor writeback, and the full v3.2 pause behavior
+are pending. QTest verifies concurrent completion, link ID and address
+errors in separate channel groups, and AHB read and write faults using the
+codec FIFO. A masked address error survives migration alongside a paused
+fill, which resumes and posts its completion interrupt on the destination.
 MTOP v4.0 samples descriptor reads and RAM transfers by these three DMA
 masters in periodic or software-triggered windows and raises the update
 interrupt through the PLIC. CPU and other bus masters are outside the
 accounting model.
 AXICFG v2.1 stores the documented read and write QoS selections and values
 for each master port. AXI arbitration and bandwidth limiting are pending.
-The application UART0 and RT UART0 use DW8250 at the 60 MHz rate in the
-SDK device tree. RT UART0 uses the second serial backend. The model does
-not yet connect UART clock and reset controls or DMA requests.
+The application UART0 and RT UART0 use the ArtInChip UART model at the
+60 MHz rate in the SDK device tree. RT UART0 uses the second serial
+backend. Both connect to DMA0, through request ports 37 and 8 respectively.
+QTest verifies that paired TX and RX descriptors wait for the handshake
+register and carry bytes through the UART loopback into DDR. UART clock
+and reset controls remain pending.
 USB Host0 and Host1 share the ArtInChip EHCI/OHCI wrapper and use the CMU
 gates and the SYSCFG USB PLL. SYSCFG selects the DRD role for port 0.
 The Demo132 SDK device tree disables both hosts. In a diagnostic copy

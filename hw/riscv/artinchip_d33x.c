@@ -4,7 +4,7 @@
 #include "qemu/units.h"
 #include "qapi/error.h"
 #include "hw/audio/artinchip_codec.h"
-#include "hw/char/dw8250.h"
+#include "hw/char/artinchip_uart.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
@@ -60,8 +60,10 @@
 #define D33X_RT_HARTID D33X_HARTS
 #define D33X_UART0_BASE 0x18710000
 #define D33X_UART0_IRQ 120
+#define D33X_UART0_DMA 37
 #define D33X_RT_UART0_BASE 0x08710000
 #define D33X_RT_UART0_IRQ 22
+#define D33X_RT_UART0_DMA 8
 #define D33X_UART_CLOCK_HZ 60000000
 #define D33X_QSPI0_BASE 0x10400000
 #define D33X_QSPI0_IRQ 80
@@ -136,18 +138,26 @@
 #define D33X_RT_MCAN_RAM_BASE 0x012c8000
 #define D33X_MCAN_RAM_SIZE (8 * KiB)
 
-static void artinchip_d33x_uart(ArtInChipD33xState *soc, DeviceState *plic,
-                               const char *name, unsigned backend,
-                               hwaddr base, unsigned irq)
+static void artinchip_d33x_uart(ArtInChipD33xState *soc, DeviceState *intc,
+                               DeviceState *dma, bool rt)
 {
-    DeviceState *uart = qdev_new(TYPE_DW8250);
+    DeviceState *uart = qdev_new(TYPE_ARTINCHIP_UART);
+    hwaddr base = rt ? D33X_RT_UART0_BASE : D33X_UART0_BASE;
+    unsigned irq = rt ? D33X_RT_UART0_IRQ : D33X_UART0_IRQ;
+    unsigned port = rt ? D33X_RT_UART0_DMA : D33X_UART0_DMA;
 
-    object_property_add_child(OBJECT(soc), name, OBJECT(uart));
-    qdev_prop_set_chr(uart, "chardev", serial_hd(backend));
+    object_property_add_child(OBJECT(soc), rt ? "rt-uart0" : "uart0",
+                              OBJECT(uart));
+    qdev_prop_set_chr(uart, "chardev", serial_hd(rt));
     qdev_prop_set_uint32(uart, "baudbase", D33X_UART_CLOCK_HZ / 16);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(uart), &error_fatal);
     sysbus_mmio_map(SYS_BUS_DEVICE(uart), 0, base);
-    sysbus_connect_irq(SYS_BUS_DEVICE(uart), 0, qdev_get_gpio_in(plic, irq));
+    sysbus_connect_irq(SYS_BUS_DEVICE(uart), 0, qdev_get_gpio_in(intc, irq));
+    artinchip_dma_set_port(dma, port, base, base);
+    qdev_connect_gpio_out_named(uart, "rx-request", 0,
+                               qdev_get_gpio_in_named(dma, "rx-request", port));
+    qdev_connect_gpio_out_named(uart, "tx-request", 0,
+                               qdev_get_gpio_in_named(dma, "tx-request", port));
 }
 
 static DeviceState *artinchip_d33x_gpio(ArtInChipD33xState *soc,
@@ -351,9 +361,6 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                              RISCV_ACLINT_DEFAULT_MTIME, D33X_TIMEBASE_HZ,
                              true);
 
-    artinchip_d33x_uart(soc, plic, "uart0", 0, D33X_UART0_BASE, D33X_UART0_IRQ);
-    artinchip_d33x_uart(soc, rt_clic ?: plic, "rt-uart0", 1, D33X_RT_UART0_BASE,
-                       D33X_RT_UART0_IRQ);
 
     artinchip_d33x_gpio(soc, plic, "gpio", D33X_GPIO_BASE, 100, 8);
     rt_gpio = artinchip_d33x_gpio(soc, plic, "rt-gpio", D33X_RT_GPIO_BASE,
@@ -578,6 +585,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
             artinchip_d33x_i2c(soc, clock_controller, plic, dma, rt);
         }
         if (index == 0) {
+            artinchip_d33x_uart(soc, plic, dma, false);
+            artinchip_d33x_uart(soc, rt_clic ?: plic, dma, true);
             artinchip_dma_set_port(dma, D33X_CODEC_DMA,
                                   D33X_CODEC_BASE + ARTINCHIP_CODEC_DMIC_DATA,
                                   D33X_CODEC_BASE + ARTINCHIP_CODEC_TX_DATA);
