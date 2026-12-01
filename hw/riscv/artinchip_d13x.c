@@ -76,8 +76,7 @@
 #define D13X_GMAC0_BASE 0x10280000
 #define D13X_GMAC0_IRQ 39
 #define D13X_QSPI0_BASE 0x10400000
-#define D13X_QSPI0_IRQ 44
-#define D13X_QSPI0_DMA 10
+#define D13X_QSPI_STRIDE 0x10000
 #define D13X_FLASH_XIP_BASE 0x60000000
 #define D13X_FLASH_XIP_SIZE (512 * MiB)
 #define D13X_SDMC_BASE 0x10440000
@@ -131,11 +130,17 @@ static void artinchip_d13x_init(Object *obj)
 
 static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
 {
+    static const struct {
+        unsigned irq;
+        unsigned dma;
+    } qspi_routes[] = {
+        { 44, 10 }, { 45, 11 }, { 42, 8 }, { 43, 9 },
+    };
     ArtInChipD13xState *soc = ARTINCHIP_D13X_SOC(dev);
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *clic, *coret;
     DeviceState *cmu, *gtc, *gpio, *sid;
-    DeviceState *dma, *qspi, *udc, *usb_role;
+    DeviceState *dma, *udc, *usb_role;
     DeviceState *gmac;
     DeviceState *display, *lvds, *ge, *ve;
     DeviceState *codec;
@@ -461,34 +466,42 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     qdev_connect_gpio_out_named(codec, "dma-request", ARTINCHIP_CODEC_DMIC_DRQ,
         qdev_get_gpio_in_named(dma, "rx-request", D13X_CODEC_DMA));
 
-    qspi = qdev_new(TYPE_ARTINCHIP_QSPI);
-    object_property_add_child(OBJECT(soc), "qspi0", OBJECT(qspi));
-    qdev_prop_set_string(qspi, "bus-name", "qspi0");
-    qdev_prop_set_bit(qspi, "internal-dma", true);
-    qdev_prop_set_bit(qspi, "bit-mode", true);
-    qdev_prop_set_uint64(qspi, "xip-size", D13X_FLASH_XIP_SIZE);
-    qdev_connect_clock_in(qspi, "clock",
-                          qdev_get_clock_out(cmu, "qspi0-clock"));
-    qdev_connect_gpio_out_named(cmu, "qspi-bus-enable", 0,
-                               qdev_get_gpio_in_named(qspi, "bus-enable", 0));
-    qdev_connect_gpio_out_named(cmu, "qspi-reset", 0,
-                               qdev_get_gpio_in_named(qspi, "reset", 0));
-    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(qspi), errp)) {
-        return;
+    for (unsigned index = 0; index < ARRAY_SIZE(qspi_routes); index++) {
+        g_autofree char *name = g_strdup_printf("qspi%u", index);
+        g_autofree char *clock = g_strdup_printf("%s-clock", name);
+        DeviceState *qspi = qdev_new(TYPE_ARTINCHIP_QSPI);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(qspi);
+        hwaddr base = D13X_QSPI0_BASE + index * D13X_QSPI_STRIDE;
+        unsigned port = qspi_routes[index].dma;
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(qspi));
+        qdev_prop_set_string(qspi, "bus-name", name);
+        qdev_prop_set_bit(qspi, "internal-dma", true);
+        qdev_prop_set_bit(qspi, "bit-mode", true);
+        if (index == 0) {
+            qdev_prop_set_uint64(qspi, "xip-size", D13X_FLASH_XIP_SIZE);
+        }
+        qdev_connect_clock_in(qspi, "clock", qdev_get_clock_out(cmu, clock));
+        qdev_connect_gpio_out_named(cmu, "qspi-bus-enable", index,
+            qdev_get_gpio_in_named(qspi, "bus-enable", 0));
+        qdev_connect_gpio_out_named(cmu, "qspi-reset", index,
+            qdev_get_gpio_in_named(qspi, "reset", 0));
+        if (!sysbus_realize_and_unref(busdev, errp)) {
+            return;
+        }
+        sysbus_mmio_map(busdev, 0, base);
+        if (index == 0) {
+            sysbus_mmio_map(busdev, 1, D13X_FLASH_XIP_BASE);
+        }
+        sysbus_connect_irq(busdev, 0,
+                           qdev_get_gpio_in(clic, qspi_routes[index].irq));
+        artinchip_dma_set_port(dma, port, base + ARTINCHIP_QSPI_RXD,
+                               base + ARTINCHIP_QSPI_TXD);
+        qdev_connect_gpio_out_named(qspi, "rx-request", 0,
+            qdev_get_gpio_in_named(dma, "rx-request", port));
+        qdev_connect_gpio_out_named(qspi, "tx-request", 0,
+            qdev_get_gpio_in_named(dma, "tx-request", port));
     }
-    sysbus_mmio_map(SYS_BUS_DEVICE(qspi), 0, D13X_QSPI0_BASE);
-    sysbus_mmio_map(SYS_BUS_DEVICE(qspi), 1, D13X_FLASH_XIP_BASE);
-    sysbus_connect_irq(SYS_BUS_DEVICE(qspi), 0,
-                       qdev_get_gpio_in(clic, D13X_QSPI0_IRQ));
-    artinchip_dma_set_port(dma, D13X_QSPI0_DMA,
-                          D13X_QSPI0_BASE + ARTINCHIP_QSPI_RXD,
-                          D13X_QSPI0_BASE + ARTINCHIP_QSPI_TXD);
-    qdev_connect_gpio_out_named(qspi, "rx-request", 0,
-                                qdev_get_gpio_in_named(dma, "rx-request",
-                                                       D13X_QSPI0_DMA));
-    qdev_connect_gpio_out_named(qspi, "tx-request", 0,
-                                qdev_get_gpio_in_named(dma, "tx-request",
-                                                       D13X_QSPI0_DMA));
 
     for (unsigned index = 0; index < D13X_SDMC_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("sdmc%u", index);
