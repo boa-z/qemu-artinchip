@@ -111,7 +111,22 @@ Model coverage
        and exercises CMU v3.2 gating, reset and CLIC source 52.
        The I2S migration QTest verifies ordered reception of two PCM
        words queued before migration while the frame timer is pending.
-     - External audio, the I2C1 JY6311 and the on-chip codec remain open.
+     - External I2S audio and the I2C1 JY6311 remain open.
+   * - On-chip codec
+     - QTest DMA request 35 playback. The WAV backend captures 64 stereo
+       frames with checked sample values. The test covers clock gates,
+       reset, completion and illegal DMA port error interrupts.
+     - SDK playback and microphone input are unverified.
+   * - CAN FD v1.0
+     - QTest 64-byte bidirectional frame transfer with a separate bus
+       peer, acceptance filtering, CLIC 106 and reset. For a host CAN
+       connection, attach the backend to ``-object can-bus,id=canfd0``.
+     - DMA request 30 and stock SDK CAN FD transfers remain open.
+   * - CAP, DVP and RTP
+     - QTest filtered capture events and CLIC, NV12 pixel DMA from a
+       synthetic video source, and RTP sampling, IRQ and DMA request 49.
+     - Board-level capture timing, camera input and resistive touch
+       have yet to be compared against hardware.
    * - GPIO, PINMUX, I2C
      - PF.0 backlight, GT911 initialization, and host touch coordinates
        read through I2C0 with PA.11 interrupt delivery to CLIC. Separate
