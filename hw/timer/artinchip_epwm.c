@@ -13,6 +13,7 @@
 #define EPWM_CHANNELS 6
 #define EPWM_STRIDE 0x100
 #define EPWM_PRD 0x00
+#define EPWM_PHASE 0x04
 #define EPWM_COUNT 0x08
 #define EPWM_CONFIG 0x0c
 #define EPWM_COUNT_STATUS 0x10
@@ -36,6 +37,9 @@
 #define EPWM_GLOBAL_CLOCK 0x20
 #define EPWM_GLOBAL_RESET 0x30
 #define EPWM_PERIOD_DIRECT BIT(3)
+#define EPWM_PHASE_ENABLE BIT(2)
+#define EPWM_FORCE_SYNC BIT(6)
+#define EPWM_PHASE_UP BIT(13)
 #define EPWM_ACTION_DIRECT BIT(15)
 #define EPWM_STOP_INITIAL BIT(21)
 #define EPWM_STOP_RANGE BIT(22)
@@ -56,6 +60,7 @@ typedef struct ArtInChipEPWMChannel {
     ptimer_state *timer;
     unsigned index;
     uint32_t config;
+    uint16_t phase;
     uint32_t period;
     uint32_t compare[2];
     uint32_t compare_update;
@@ -289,14 +294,18 @@ static void epwm_schedule(ArtInChipEPWMChannel *channel, uint32_t count)
 
     ptimer_stop(timer);
     ptimer_set_count(timer, 0);
-    if (epwm_running(channel) && channel->start_pending && count == 0) {
+    if (epwm_running(channel) && channel->start_pending &&
+        (count == 0 || channel->parent->v10)) {
         epwm_latch(channel);
         if (channel->active_period) {
             channel->start_pending = false;
-            if (channel->descending) {
-                count = channel->active_period;
+            if (count == 0) {
+                if ((channel->config & EPWM_MODE_MASK) == EPWM_MODE_DOWN) {
+                    count = channel->active_period;
+                }
+                epwm_update_direction(channel, count);
+                epwm_events(channel, count);
             }
-            epwm_events(channel, count);
         }
     }
     channel->next_count = count;
@@ -381,6 +390,8 @@ static uint64_t epwm_read(void *opaque, hwaddr offset, unsigned size)
                !channel->descending;
     case EPWM_PRD:
         return channel->period;
+    case EPWM_PHASE:
+        return s->v10 ? channel->phase : 0;
     case EPWM_COMPARE_A:
     case EPWM_COMPARE_B:
         return channel->compare[(offset % EPWM_STRIDE - EPWM_COMPARE_A) / 4];
@@ -425,17 +436,33 @@ static void epwm_write(void *opaque, hwaddr offset, uint64_t value,
     case EPWM_CONFIG: {
         unsigned old_mode = channel->config & EPWM_MODE_MASK;
         unsigned mode = value & EPWM_MODE_MASK;
+        uint32_t mask = EPWM_CONFIG_MASK;
 
-        if (value & ~EPWM_CONFIG_MASK) {
+        if (s->v10) {
+            mask |= EPWM_PHASE_ENABLE | EPWM_PHASE_UP;
+        }
+        if (value & ~(mask | (s->v10 ? EPWM_FORCE_SYNC : 0))) {
             qemu_log_mask(LOG_UNIMP, "artinchip-epwm: counter mode 0x%"
                           PRIx64 "\n", value);
         }
-        channel->config = value & EPWM_CONFIG_MASK;
+        channel->config = value & mask;
         if (mode != old_mode && mode != EPWM_MODE_STOP) {
             channel->descending = mode == EPWM_MODE_DOWN;
         }
+        if (s->v10 && (value & EPWM_FORCE_SYNC) &&
+            (channel->config & EPWM_PHASE_ENABLE)) {
+            count = channel->phase;
+            if (mode == EPWM_MODE_UP_DOWN) {
+                channel->descending = !(value & EPWM_PHASE_UP);
+            }
+        }
         break;
     }
+    case EPWM_PHASE:
+        if (s->v10) {
+            channel->phase = value;
+        }
+        return;
     case EPWM_COUNT:
         count = value & UINT16_MAX;
         break;
@@ -522,6 +549,7 @@ static void epwm_write(void *opaque, hwaddr offset, uint64_t value,
 static void epwm_channel_reset(ArtInChipEPWMChannel *channel)
 {
     channel->config = 0x83;
+    channel->phase = 0;
     channel->period = 0;
     memset(channel->compare, 0, sizeof(channel->compare));
     channel->compare_update = 0;
@@ -741,8 +769,27 @@ static int epwm_channel_pre_load(void *opaque)
     ArtInChipEPWMChannel *channel = opaque;
 
     channel->descending = false;
+    channel->phase = 0;
     return 0;
 }
+
+static bool epwm_phase_needed(void *opaque)
+{
+    ArtInChipEPWMChannel *channel = opaque;
+
+    return channel->phase != 0;
+}
+
+static const VMStateDescription vmstate_epwm_phase = {
+    .name = "artinchip-epwm-channel/phase",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = epwm_phase_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT16(phase, ArtInChipEPWMChannel),
+        VMSTATE_END_OF_LIST()
+    },
+};
 
 static const VMStateDescription vmstate_epwm_channel = {
     .name = "artinchip-epwm-channel",
@@ -768,6 +815,7 @@ static const VMStateDescription vmstate_epwm_channel = {
     .subsections = (const VMStateDescription * const []) {
         &vmstate_epwm_events,
         &vmstate_epwm_direction,
+        &vmstate_epwm_phase,
         NULL,
     },
 };

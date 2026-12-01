@@ -1668,6 +1668,60 @@ static void test_epwm(void)
     qtest_quit(qts);
 }
 
+static void test_epwm_phase_sync(void)
+{
+    const uint32_t gates = BIT(8) | BIT(12) | BIT(13) | 5;
+    const uint32_t pll = BIT(31) | BIT(20) | BIT(18) | BIT(16) | (24 << 8);
+    const uint32_t up_down = 2;
+    const uint32_t phase_enable = BIT(2);
+    const uint32_t force_sync = BIT(6);
+    const uint32_t phase_up = BIT(13);
+    const uint32_t config = EPWM_BASE + 0x0c;
+    QTestState *qts = qtest_init("-M artinchip-d213-evb");
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/epwm", "pwm");
+    qtest_writel(qts, CMU_PLL_INT1, pll);
+    qtest_writel(qts, CMU_PWMCS, gates);
+    qtest_writel(qts, EPWM_BASE, 9);
+    qtest_writel(qts, EPWM_BASE + 0x14, 5);
+    qtest_writel(qts, EPWM_BASE + 0x20, (2 << 4) | (1 << 6));
+    qtest_writel(qts, EPWM_BASE + 0x04, 0x10004);
+    g_assert_cmphex(qtest_readl(qts, EPWM_BASE + 0x04), ==, 4);
+    qtest_writel(qts, config, up_down | force_sync);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x08), ==, 0);
+    qtest_writel(qts, config, up_down | phase_enable | phase_up | force_sync);
+    g_assert_cmphex(qtest_readl(qts, config), ==,
+                    up_down | phase_enable | phase_up);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x08), ==, 4);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_writel(qts, EPWM_GLOBAL, BIT(0));
+    qtest_writel(qts, EPWM_GLOBAL + 0x14, 1);
+    qtest_clock_step(qts, 21);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x08), ==, 6);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    qtest_writel(qts, EPWM_BASE + 0x04, 8);
+    qtest_writel(qts, config, up_down | phase_enable | force_sync);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x08), ==, 8);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x10), ==, 0);
+    qtest_clock_step(qts, 31);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x08), ==, 5);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_writel(qts, CMU_PWMCS, gates & ~BIT(13));
+    qtest_writel(qts, CMU_PWMCS, gates);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x04), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, config), ==, 0x83);
+
+    qtest_writel(qts, EPWM_BASE, 9);
+    qtest_writel(qts, config, up_down | phase_enable | force_sync);
+    qtest_writel(qts, EPWM_GLOBAL, BIT(0));
+    qtest_writel(qts, EPWM_GLOBAL + 0x14, 1);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x08), ==, 0);
+    qtest_clock_step(qts, 21);
+    g_assert_cmpuint(qtest_readl(qts, EPWM_BASE + 0x08), ==, 2);
+    qtest_quit(qts);
+}
+
 static void test_pwm_capture(void)
 {
     const char *gpio = "/machine/soc/gpio";
@@ -1749,6 +1803,7 @@ static void test_pwm_capture_migration(void)
     target = qtest_init("-M artinchip-d213-evb -incoming defer");
 
     qtest_writel(source, CMU_PWMCS, gates);
+    qtest_writel(source, EPWM_BASE + 0x04, 9);
     qtest_writel(source, pd14_mux, 5);
     qtest_writel(source, EPWM_GLOBAL, BIT(16));
     qtest_writel(source, CAP_BASE + 0x18, BIT(8) | BIT(2));
@@ -1779,6 +1834,7 @@ static void test_pwm_capture_migration(void)
     g_assert_true(complete);
 
     qtest_clock_set(target, source_time + 1000);
+    g_assert_cmpuint(qtest_readl(target, EPWM_BASE + 0x04), ==, 9);
     g_assert_cmphex(qtest_readl(target, EPWM_GLOBAL), ==, BIT(16));
     g_assert_cmpuint(qtest_readl(target, CAP_BASE + 0x08), ==, 24);
     qtest_set_irq_in(target, gpio, "pin-in", pd14, 0);
@@ -4347,6 +4403,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/tsen", test_tsen);
     qtest_add_func("/artinchip-d213/epwm", test_epwm);
     qtest_add_func("/artinchip-d213/epwm-irq", test_epwm_irq);
+    qtest_add_func("/artinchip-d213/epwm-phase-sync", test_epwm_phase_sync);
     qtest_add_func("/artinchip-d213/pwm-capture", test_pwm_capture);
     qtest_add_func("/artinchip-d213/pwm-capture-migration",
                    test_pwm_capture_migration);
