@@ -1053,6 +1053,71 @@ static void test_tsen(void)
     qtest_quit(qts);
 }
 
+static void tsen_set_sample(QTestState *qts, unsigned code)
+{
+    qtest_qmp_assert_success(qts, "{'execute':'qom-set','arguments':"
+                             "{'path':'/machine/soc/tsen',"
+                             "'property':'channel0-sample-code','value':%u}}",
+                             code);
+}
+
+static void test_tsen_alarms(void)
+{
+    const unsigned irq = 150;
+    const uint32_t claim = PLIC + 0x200004;
+    const uint32_t channel_irq = TSEN + 0x110;
+    const uint32_t alarm_enable = 0xf00;
+    const uint32_t alarm_flags = 0xf000000;
+    static const struct {
+        unsigned code;
+        uint32_t flags;
+    } samples[] = {
+        { 1930, 0 },
+        { 2500, BIT(24) },
+        { 2100, 0 },
+        { 1900, BIT(25) },
+        { 1000, BIT(26) },
+        { 1300, 0 },
+        { 1500, BIT(27) },
+    };
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU + 0x9ac, BIT(24) | BIT(20));
+    qtest_writel(qts, PLIC + irq * 4, 1);
+    qtest_writel(qts, PLIC + 0x2010, BIT(22));
+    qtest_writel(qts, TSEN, BIT(16) | BIT(0));
+    qtest_writel(qts, TSEN + 4, 1);
+    qtest_writel(qts, TSEN + 0x114, BIT(31) | (2000 << 16) | 2200);
+    qtest_writel(qts, TSEN + 0x118, BIT(31) | (1400 << 16) | 1200);
+    qtest_writel(qts, channel_irq, alarm_enable);
+    tsen_set_sample(qts, 2500);
+    qtest_writel(qts, TSEN + 0x100, 0x2f01);
+    qtest_clock_step(qts, 55000);
+    g_assert_cmpuint(qtest_readl(qts, TSEN + 0x10c), ==, 2500);
+    g_assert_cmphex(qtest_readl(qts, channel_irq) & alarm_flags, ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+
+    qtest_writel(qts, TSEN + 0x104, (1 << 16) | 599);
+    qtest_writel(qts, TSEN + 0x100, 0x2f02);
+    for (unsigned index = 0; index < ARRAY_SIZE(samples); index++) {
+        uint32_t flags = samples[index].flags;
+
+        tsen_set_sample(qts, samples[index].code);
+        qtest_clock_step(qts, 55000);
+        g_assert_cmpuint(qtest_readl(qts, TSEN + 0x10c), ==,
+                         samples[index].code);
+        g_assert_cmphex(qtest_readl(qts, channel_irq) & alarm_flags, ==, flags);
+        g_assert_cmpuint(qtest_readl(qts, claim), ==, flags ? irq : 0);
+        qtest_writel(qts, channel_irq,
+                     alarm_enable | flags | BIT(16) | BIT(17));
+        g_assert_cmphex(qtest_readl(qts, channel_irq), ==, alarm_enable);
+        if (flags) {
+            qtest_writel(qts, claim, irq);
+        }
+    }
+    qtest_quit(qts);
+}
+
 static void test_codec(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -2130,11 +2195,18 @@ static void test_peripheral_migration(void)
     qtest_writel(source, gpai_channel + 0x18, BIT(0));
     gpai_set_sample(source, 0x123);
     qtest_writel(source, gpai_channel, 0x2f02);
+    qtest_writel(source, CMU + 0x9ac, BIT(24) | BIT(20));
+    qtest_writel(source, TSEN, BIT(16) | BIT(0));
+    qtest_writel(source, TSEN + 0x104, (1 << 16) | 1199);
+    qtest_writel(source, TSEN + 0x114, BIT(31) | (2000 << 16) | 2200);
+    qtest_writel(source, TSEN + 0x100, 0x2f02);
+    tsen_set_sample(source, 2300);
     qtest_clock_step(source, 100000);
     gpai_set_sample(source, 0x700);
     source_time = qtest_clock_step(source, 100000);
     g_assert_cmphex(qtest_readl(source, GPAI + 0x10), ==, BIT(15));
-    qtest_writel(source, CMU + 0x840, BIT(24) | BIT(20) | BIT(17) | BIT(16) | 9);
+    qtest_writel(source, CMU + 0x840,
+                 BIT(24) | BIT(20) | BIT(17) | BIT(16) | 9);
     uart_setup_timeout_loopback(source, AP_UART0);
     qtest_writel(source, AP_UART0, 0x6d);
 
@@ -2182,6 +2254,14 @@ static void test_peripheral_migration(void)
     qtest_clock_step(target, 100000);
     g_assert_cmphex(qtest_readl(target, gpai_channel + 4), ==,
                     gpai_irq | BIT(21));
+    g_assert_cmphex(qtest_readl(target, TSEN + 0x110) & 0xf000000, ==, BIT(24));
+    qtest_writel(target, TSEN + 0x110, BIT(24));
+    qtest_clock_step(target, 100000);
+    g_assert_cmpuint(qtest_readl(target, TSEN + 0x10c), ==, 2300);
+    g_assert_cmphex(qtest_readl(target, TSEN + 0x110) & 0xf000000, ==, 0);
+    tsen_set_sample(target, 1900);
+    qtest_clock_step(target, 100000);
+    g_assert_cmphex(qtest_readl(target, TSEN + 0x110) & 0xf000000, ==, BIT(25));
 
     g_assert_cmphex(qtest_readl(target, CE + 8), ==, DDR + 4);
     g_assert_cmphex(qtest_readl(target, CE + 4), ==, 1);
@@ -3082,6 +3162,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/gpai-dma", test_gpai_dma);
     qtest_add_func("/artinchip-d33x/gpai-alarms", test_gpai_alarms);
     qtest_add_func("/artinchip-d33x/tsen", test_tsen);
+    qtest_add_func("/artinchip-d33x/tsen-alarms", test_tsen_alarms);
     qtest_add_func("/artinchip-d33x/codec", test_codec);
     qtest_add_func("/artinchip-d33x/codec-dma-playback",
                    test_codec_dma_playback);

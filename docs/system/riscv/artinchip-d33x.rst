@@ -147,13 +147,14 @@ reports both alarm transitions and both release transitions on channel 15.
 Analog input remains outside the model.
 THS v1.21 at ``0x19253000`` reuses the shared temperature sensor model
 with the D33x acquisition and interval registers, CMU gate and reset, and
-PLIC interrupt 150. QTest checks timed single and periodic conversions on
-the two channels. Both channels are disabled in the stock Demo132 device
-tree. Once enabled in a diagnostic DTB, the SDK thermal driver reads
-20,680 and 20,562 millidegrees Celsius via sysfs, using the model's fixed
-raw codes and the SDK's conversion formula. The model uses the APB clock
-for acquisition timing. Analog calibration, alarms and overtemperature
-protection remain pending.
+PLIC interrupt 150. QTest checks timed single and periodic conversions,
+high and low thresholds with hysteresis, and alarm state across migration.
+Both channels are disabled in the stock Demo132 device tree. Once enabled
+in a diagnostic DTB, the SDK thermal driver converts the default raw codes
+to 20,680 and 20,562 millidegrees Celsius. The ``channelN-sample-code`` QOM
+property supplies the low 12 bits of an injected ADC sample. Acquisition
+timing uses the APB clock. Analog calibration and overtemperature protection
+remain pending.
 The three application GMAC instances share the ArtInChip descriptor DMA
 model. Each has an independent CMU gate and reset and a separate PLIC
 interrupt (73 through 75). QTest transfers and compares Ethernet frames

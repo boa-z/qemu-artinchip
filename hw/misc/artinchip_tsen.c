@@ -33,6 +33,11 @@
 #define TSEN_IRQ_FLAGS       (TSEN_READY | TSEN_OVERRUN)
 #define TSEN_IRQ_ENABLE      0x0f03
 #define TSEN_IRQ_CHANNELS    0x3
+#define TSEN_HIGH_FLAG       24
+#define TSEN_LOW_FLAG        26
+#define TSEN_ALARM_ENABLE    BIT(31)
+#define TSEN_ALARM_FLAGS     (0xf << TSEN_HIGH_FLAG)
+#define TSEN_ADC_MASK        0xfff
 #define TSEN_V121_ACQ_MASK   0x70fff
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipTSENState, ARTINCHIP_TSEN)
@@ -52,6 +57,8 @@ struct ArtInChipTSENState {
     uint32_t control;
     uint32_t irq_enable;
     uint32_t acquisition;
+    uint16_t sample_code[TSEN_CHANNELS];
+    uint8_t alarm_active[TSEN_CHANNELS];
     bool v121;
     TSENChannel channels[TSEN_CHANNELS];
 };
@@ -59,11 +66,12 @@ struct ArtInChipTSENState {
 static uint32_t tsen_pending(ArtInChipTSENState *s)
 {
     uint32_t pending = 0;
+    uint32_t mask = s->v121 ? TSEN_IRQ_ENABLE : TSEN_IRQ_CHANNELS;
 
     for (unsigned index = 0; index < TSEN_CHANNELS; index++) {
         uint32_t irq = s->channels[index].regs[TSEN_CHANNEL_IRQ / 4];
 
-        if ((irq >> 16) & irq & TSEN_IRQ_CHANNELS) {
+        if ((irq >> 16) & irq & mask) {
             pending |= BIT(index);
         }
     }
@@ -106,19 +114,50 @@ static void tsen_schedule(TSENChannel *channel)
                MAX(1, clock_ticks_to_ns(s->clock, ticks)));
 }
 
+static void tsen_alarm(TSENChannel *channel, uint16_t code, bool low)
+{
+    ArtInChipTSENState *s = channel->controller;
+    uint8_t *active = &s->alarm_active[channel->index];
+    unsigned offset = low ? TSEN_LOW_ALARM : TSEN_HIGH_ALARM;
+    uint32_t limit = channel->regs[offset / 4];
+    uint32_t threshold = extract32(limit, 0, 12);
+    uint32_t release = extract32(limit, 16, 12);
+    unsigned flag = low ? TSEN_LOW_FLAG : TSEN_HIGH_FLAG;
+    uint32_t *irq = &channel->regs[TSEN_CHANNEL_IRQ / 4];
+
+    if (!(limit & TSEN_ALARM_ENABLE)) {
+        return;
+    }
+    if (*active & BIT(low)) {
+        if (low ? code > release : code < release) {
+            *active &= ~BIT(low);
+            *irq |= BIT(flag + 1);
+        }
+    } else if (low ? code < threshold : code > threshold) {
+        *active |= BIT(low);
+        *irq |= BIT(flag);
+    }
+}
+
 static void tsen_sample(void *opaque)
 {
     TSENChannel *channel = opaque;
+    ArtInChipTSENState *s = channel->controller;
+    uint16_t code = s->sample_code[channel->index] & TSEN_ADC_MASK;
     uint32_t *irq = &channel->regs[TSEN_CHANNEL_IRQ / 4];
 
-    channel->regs[TSEN_DATA / 4] = channel->index ? 1932 : 1930;
+    channel->regs[TSEN_DATA / 4] = code;
+    if (s->v121 && (channel->regs[TSEN_CFG / 4] & TSEN_PERIODIC)) {
+        tsen_alarm(channel, code, false);
+        tsen_alarm(channel, code, true);
+    }
     if (*irq & TSEN_READY) {
         *irq |= TSEN_OVERRUN;
     }
     *irq |= TSEN_READY;
     channel->regs[TSEN_CFG / 4] &= ~TSEN_SINGLE;
     tsen_schedule(channel);
-    tsen_update_irq(channel->controller);
+    tsen_update_irq(s);
 }
 
 static void tsen_clock_update(void *opaque, ClockEvent event)
@@ -220,13 +259,16 @@ static void tsen_write(void *opaque, hwaddr offset, uint64_t value,
         tsen_schedule(channel);
         break;
     case TSEN_CHANNEL_IRQ:
-        *reg = (*reg & TSEN_IRQ_FLAGS & ~value) | (value & TSEN_IRQ_ENABLE);
+        *reg = (*reg & (TSEN_IRQ_FLAGS | (s->v121 ? TSEN_ALARM_FLAGS : 0)) &
+                ~value) | (value & TSEN_IRQ_ENABLE);
         tsen_update_irq(s);
         break;
     case TSEN_HIGH_ALARM:
     case TSEN_LOW_ALARM:
         *reg = value & 0x8fff0fff;
-        if (*reg & BIT(31)) {
+        if (s->v121 && !(*reg & TSEN_ALARM_ENABLE)) {
+            s->alarm_active[channel->index] &= ~BIT(offset == TSEN_LOW_ALARM);
+        } else if (!s->v121 && (*reg & TSEN_ALARM_ENABLE)) {
             qemu_log_mask(LOG_UNIMP, "artinchip-tsen: alarm thresholds\n");
         }
         break;
@@ -248,6 +290,7 @@ static void tsen_reset(Object *obj, ResetType type)
     s->control = 0;
     s->irq_enable = 0;
     s->acquisition = 0x100;
+    memset(s->alarm_active, 0, sizeof(s->alarm_active));
     for (unsigned index = 0; index < TSEN_CHANNELS; index++) {
         TSENChannel *channel = &s->channels[index];
 
@@ -277,6 +320,7 @@ static void tsen_init(Object *obj)
     for (unsigned index = 0; index < TSEN_CHANNELS; index++) {
         TSENChannel *channel = &s->channels[index];
 
+        s->sample_code[index] = index ? 1932 : 1930;
         channel->controller = s;
         channel->index = index;
         timer_init_ns(&channel->timer, QEMU_CLOCK_VIRTUAL, tsen_sample,
@@ -287,6 +331,22 @@ static void tsen_init(Object *obj)
                           0x1000);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->mmio);
     sysbus_init_irq(SYS_BUS_DEVICE(s), &s->irq);
+}
+
+static void tsen_realize(DeviceState *dev, Error **errp)
+{
+    ArtInChipTSENState *s = ARTINCHIP_TSEN(dev);
+
+    if (s->v121) {
+        for (unsigned index = 0; index < TSEN_CHANNELS; index++) {
+            g_autofree char *name = g_strdup_printf("channel%u-sample-code",
+                                                  index);
+
+            object_property_add_uint16_ptr(OBJECT(dev), name,
+                                           &s->sample_code[index],
+                                           OBJ_PROP_FLAG_READWRITE);
+        }
+    }
 }
 
 static int tsen_post_load(void *opaque, int version_id)
@@ -320,11 +380,15 @@ static bool tsen_v121_needed(void *opaque)
 
 static const VMStateDescription vmstate_tsen_v121 = {
     .name = TYPE_ARTINCHIP_TSEN "/v121",
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .needed = tsen_v121_needed,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(acquisition, ArtInChipTSENState),
+        VMSTATE_UINT16_ARRAY_V(sample_code, ArtInChipTSENState,
+                               TSEN_CHANNELS, 2),
+        VMSTATE_UINT8_ARRAY_V(alarm_active, ArtInChipTSENState,
+                              TSEN_CHANNELS, 2),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -356,6 +420,7 @@ static void tsen_class_init(ObjectClass *klass, const void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     dc->desc = "ArtInChip temperature sensor controller";
+    dc->realize = tsen_realize;
     dc->vmsd = &vmstate_tsen;
     device_class_set_props(dc, tsen_properties);
     RESETTABLE_CLASS(klass)->phases.hold = tsen_reset;
