@@ -1535,6 +1535,50 @@ static void test_epwm(void)
     qtest_quit(qts);
 }
 
+static void test_epwm_interrupt(void)
+{
+    const hwaddr claim = PLIC + 0x200004;
+    const unsigned irq = 51;
+    const uint32_t gate = BIT(21) | BIT(24);
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU + 0xf10, (24 << 8) | BIT(16) | BIT(18));
+    qtest_writel(qts, CMU + 0x110, BIT(12) | 5);
+    qtest_writel(qts, CMU + 0x814, gate);
+    qtest_writel(qts, PLIC + irq * 4, 1);
+    qtest_writel(qts, PLIC + 0x2004, BIT(irq % 32));
+    qtest_writel(qts, EPWM, 9);
+    qtest_writel(qts, EPWM + 0x14, 3);
+    qtest_writel(qts, EPWM + 0x0c, 0);
+    qtest_writel(qts, EPWM + 0x58, BIT(4) | 2);
+    qtest_writel(qts, EPWM + 0x5c, 4);
+    qtest_writel(qts, EPWM_GLOBAL + 0x20, 1);
+    qtest_writel(qts, EPWM_GLOBAL + 0x14, 1);
+    qtest_clock_step(qts, 30);
+    g_assert_cmphex(qtest_readl(qts, EPWM + 0x5c), ==, 0x14);
+    qtest_writel(qts, EPWM + 0x5c, 0xf4);
+    g_assert_cmphex(qtest_readl(qts, EPWM + 0x5c), ==, 0x14);
+    qtest_clock_step(qts, 200);
+    g_assert_cmphex(qtest_readl(qts, EPWM + 0x5c), ==, 0x34);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+    qtest_clock_step(qts, 100);
+    g_assert_cmphex(qtest_readl(qts, EPWM + 0x5c), ==, 4);
+    g_assert_cmphex(qtest_readl(qts, EPWM + 0x60), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL + 0x04), ==, 1);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, irq);
+    qtest_writel(qts, EPWM + 0x64, 1);
+    qtest_writel(qts, claim, irq);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+
+    qtest_writel(qts, EPWM + 0x68, 1);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, irq);
+    qtest_writel(qts, EPWM_GLOBAL + 0x30, 0x3e);
+    qtest_writel(qts, claim, irq);
+    g_assert_cmphex(qtest_readl(qts, EPWM_GLOBAL + 0x04), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_pwm_capture(void)
 {
     const hwaddr cap = CAP;
@@ -3215,6 +3259,7 @@ int main(int argc, char **argv)
     qtest_add_data_func("/artinchip-d33x/rt-uart-clock", GINT_TO_POINTER(1),
                         test_uart_clock);
     qtest_add_func("/artinchip-d33x/epwm", test_epwm);
+    qtest_add_func("/artinchip-d33x/epwm-interrupt", test_epwm_interrupt);
     qtest_add_func("/artinchip-d33x/pwm-capture", test_pwm_capture);
     qtest_add_data_func("/artinchip-d33x/dma0", GUINT_TO_POINTER(0), test_dma);
     qtest_add_func("/artinchip-d33x/dma-concurrent-errors",

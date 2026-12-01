@@ -25,7 +25,9 @@
 #define EPWM_EVENT_PRESCALE 0x5c
 #define EPWM_EVENT_FLAGS 0x60
 #define EPWM_EVENT_CLEAR 0x64
+#define EPWM_EVENT_FORCE 0x68
 #define EPWM_INT_FLAG BIT(0)
+#define EPWM_D33X_INT_ENABLE BIT(4)
 #define EPWM_EVENT_MASK (EPWM_INT_FLAG | BIT(2) | BIT(3))
 #define EPWM_GLOBAL_INT_STATUS 0x04
 #define EPWM_GLOBAL_ENABLE 0x14
@@ -155,11 +157,20 @@ static unsigned epwm_irq_status(ArtInChipEPWM *s)
     unsigned status = 0;
 
     for (unsigned index = 0; index < EPWM_CHANNELS; index++) {
-        if (s->channels[index].event_flags & EPWM_INT_FLAG) {
+        ArtInChipEPWMChannel *channel = &s->channels[index];
+
+        if ((channel->event_flags & EPWM_INT_FLAG) &&
+            (s->v10 || (channel->event_control & EPWM_D33X_INT_ENABLE))) {
             status |= BIT(index);
         }
     }
     return status;
+}
+
+static void epwm_update_irq(ArtInChipEPWM *s)
+{
+    qemu_set_irq(s->irq, (s->v10 || clock_is_enabled(s->clock)) &&
+                 epwm_irq_status(s));
 }
 
 static bool epwm_event_due(ArtInChipEPWMChannel *channel, unsigned sources,
@@ -176,6 +187,24 @@ static bool epwm_event_due(ArtInChipEPWMChannel *channel, unsigned sources,
     channel->event_prescale = deposit32(channel->event_prescale, shift + 2,
                                          2, events >= divisor ? 0 : events);
     return events >= divisor;
+}
+
+static void epwm_d33x_interrupt(ArtInChipEPWMChannel *channel, unsigned sources)
+{
+    unsigned divisor = extract32(channel->event_prescale, 0, 4);
+    unsigned events = extract32(channel->event_prescale, 4, 4);
+    unsigned select = extract32(channel->event_control, 0, 4);
+
+    if (!(channel->event_control & EPWM_D33X_INT_ENABLE) || !divisor ||
+        !(sources & BIT(select))) {
+        return;
+    }
+    if (++events >= divisor) {
+        events = 0;
+        channel->event_flags |= EPWM_INT_FLAG;
+        epwm_update_irq(channel->parent);
+    }
+    channel->event_prescale = deposit32(channel->event_prescale, 4, 4, events);
 }
 
 static void epwm_events(ArtInChipEPWMChannel *channel, uint32_t count)
@@ -198,6 +227,10 @@ static void epwm_events(ArtInChipEPWMChannel *channel, uint32_t count)
     if (count == channel->active_compare[1]) {
         epwm_apply_action(channel, 8 + 2 * direction);
         sources |= BIT(4 + direction);
+    }
+    if (!channel->parent->v10) {
+        epwm_d33x_interrupt(channel, sources);
+        return;
     }
     if (epwm_event_due(channel, sources, 0)) {
         channel->event_flags |= EPWM_INT_FLAG;
@@ -319,7 +352,10 @@ static void epwm_update(ArtInChipEPWM *s)
 
 static void epwm_clock_changed(void *opaque, ClockEvent event)
 {
-    epwm_update(opaque);
+    ArtInChipEPWM *s = opaque;
+
+    epwm_update(s);
+    epwm_update_irq(s);
 }
 
 static uint64_t epwm_read(void *opaque, hwaddr offset, unsigned size)
@@ -360,6 +396,7 @@ static uint64_t epwm_read(void *opaque, hwaddr offset, unsigned size)
     case EPWM_EVENT_FLAGS:
         return channel->event_flags;
     case EPWM_EVENT_CLEAR:
+    case EPWM_EVENT_FORCE:
         return 0;
     default:
         qemu_log_mask(LOG_UNIMP, "artinchip-epwm: read at 0x%" HWADDR_PRIx
@@ -452,18 +489,26 @@ static void epwm_write(void *opaque, hwaddr offset, uint64_t value,
         epwm_drive(channel);
         return;
     case EPWM_EVENT_CONTROL:
-        if (s->v10) {
-            channel->event_control = value & 0xff0f;
-        }
+        channel->event_control = value & (s->v10 ? 0xff0f : 0x1f);
+        epwm_update_irq(s);
         return;
     case EPWM_EVENT_PRESCALE:
         if (s->v10) {
             channel->event_prescale = value & 0x3303;
+        } else {
+            channel->event_prescale = (channel->event_prescale & 0xf0) |
+                                      (value & 0xf);
         }
         return;
     case EPWM_EVENT_CLEAR:
         channel->event_flags &= ~(value & EPWM_EVENT_MASK);
-        qemu_set_irq(s->irq, epwm_irq_status(s) != 0);
+        epwm_update_irq(s);
+        return;
+    case EPWM_EVENT_FORCE:
+        if (!s->v10) {
+            channel->event_flags |= value & EPWM_INT_FLAG;
+            epwm_update_irq(s);
+        }
         return;
     default:
         qemu_log_mask(LOG_UNIMP, "artinchip-epwm: write at 0x%" HWADDR_PRIx
@@ -503,7 +548,7 @@ static uint64_t epwm_global_read(void *opaque, hwaddr offset, unsigned size)
     }
     switch (offset) {
     case EPWM_GLOBAL_INT_STATUS:
-        return s->v10 ? epwm_irq_status(s) : 0;
+        return epwm_irq_status(s);
     case EPWM_GLOBAL_ENABLE:
         return s->global_enable;
     case EPWM_GLOBAL_RESET:
@@ -549,6 +594,7 @@ static void epwm_global_write(void *opaque, hwaddr offset, uint64_t value,
         return;
     }
     epwm_update(s);
+    epwm_update_irq(s);
 }
 
 static const MemoryRegionOps epwm_ops = {
@@ -713,7 +759,7 @@ static int epwm_post_load(void *opaque, int version)
     for (unsigned index = 0; index < EPWM_CHANNELS; index++) {
         epwm_drive(&s->channels[index]);
     }
-    qemu_set_irq(s->irq, epwm_irq_status(s) != 0);
+    epwm_update_irq(s);
     return 0;
 }
 
