@@ -12,6 +12,7 @@
 #define CMU_WRITE_CONFIG 0xfe8
 #define CMU_WRITE_DISABLED 0xfec
 #define CMU_VERSION 0xffc
+#define CMU_CPU 0x180
 #define CMU_AUTHORIZED BIT(16)
 #define CMU_RESET_N BIT(24)
 #define CMU_MODULE BIT(16)
@@ -29,6 +30,7 @@ typedef struct CMUClock {
     unsigned pll;
     unsigned divider_width;
     unsigned reset_offset;
+    bool ahb1;
 } CMUClock;
 
 static const CMUClock clocks[] = {
@@ -66,10 +68,18 @@ static const CMUClock clocks[] = {
     { "gtc", 0x90c, CMU_APB },
     { "i2c0", 0x960, CMU_APB },
     { "i2c1", 0x964, CMU_APB },
+    { "xpwm0", 0x990, CMU_AHB, .ahb1 = true },
+    { "xpwm1", 0x994, CMU_AHB, .ahb1 = true },
+    { "xpwm2", 0x998, CMU_AHB, .ahb1 = true },
+    { "xpwm3", 0x99c, CMU_AHB, .ahb1 = true },
     { "adcim-bus", 0x9a0, CMU_APB },
     { "adcim", 0x9a0, CMU_PRE | CMU_MODULE | CMU_APB, 4, 6 },
     { "gpai", 0x9a4, CMU_APB },
     { "tsen", 0x9ac, CMU_APB },
+    { "xpwm4", 0x9c0, CMU_AHB, .ahb1 = true },
+    { "xpwm5", 0x9c4, CMU_AHB, .ahb1 = true },
+    { "xpwm6", 0x9c8, CMU_AHB, .ahb1 = true },
+    { "xpwm7", 0x9cc, CMU_AHB, .ahb1 = true },
 };
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipCMUV32State, ARTINCHIP_CMU_V32)
@@ -93,7 +103,7 @@ static bool cmu_pll_gen(hwaddr offset)
 
 static bool cmu_protected(hwaddr offset)
 {
-    return offset <= 0xa4 || offset == 0xe0 || offset == 0x180 ||
+    return offset <= 0xa4 || offset == 0xe0 || offset == CMU_CPU ||
            offset == 0x20c;
 }
 
@@ -120,12 +130,17 @@ static void cmu_update(ArtInChipCMUV32State *s)
 {
     uint32_t disp = s->regs[0x220 / 4];
     unsigned pixel_div = extract32(s->regs[0x224 / 4], 0, 8) + 1;
+    uint32_t cpu = s->regs[CMU_CPU / 4];
+    unsigned cpu_source = extract32(cpu, 12, 2);
+    uint64_t ahb1 = cpu_source == 0 ? HOSC / 2 :
+                    cpu_source == 1 ? cmu_pll_rate(s, 0) /
+                    (extract32(cpu, 0, 3) + 1) / 2 : 0;
 
     for (unsigned index = 0; index < ARRAY_SIZE(clocks); index++) {
         const CMUClock *clock = &clocks[index];
         uint32_t reg = s->regs[clock->offset / 4];
         bool enabled = (reg & clock->gates) == clock->gates;
-        uint64_t rate = HOSC;
+        uint64_t rate = clock->ahb1 ? ahb1 : HOSC;
 
         if (clock->divider_width) {
             rate = cmu_pll_rate(s, clock->pll) /
