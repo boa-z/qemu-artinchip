@@ -1897,13 +1897,37 @@ static void test_epwm_psadc(void)
     qtest_writel(qts, EPWM_BASE + 0x64, BIT(2));
     g_assert_cmphex(qtest_readl(qts, EPWM_BASE + 0x60), ==, 0);
 
+    qtest_writel(qts, CMU_DMA, 0x3000);
+    qtest_writel(qts, DMA_INT_ENABLE, BIT(2));
+    qtest_writel(qts, PLIC_BASE + DMA_IRQ * 4, 1);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE + 4, BIT(DMA_IRQ % 32));
+    qtest_writel(qts, PSADC_FCR2, 0x104);
+    qtest_writel(qts, DDR_BASE, UINT32_MAX);
+    dma_descriptor(qts, SRAM_BASE, 0x04010505, PSADC_FDR2, DDR_BASE, 4,
+                   DMA_END);
+    qtest_writel(qts, DMA_MODE, BIT(2));
+    qtest_writel(qts, DMA_TASK, SRAM_BASE);
+    qtest_writel(qts, DMA_ENABLE, 1);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmpuint(qtest_readl(qts, DMA_LEFT), ==, 4);
+    g_assert_cmphex(qtest_readl(qts, DDR_BASE), ==, UINT32_MAX);
+
     qtest_writel(qts, PSADC_MCR, BIT(28) | BIT(26) | 1);
     qtest_writel(qts, EPWM_BASE + 0x58, BIT(15));
     qtest_writel(qts, EPWM_BASE + 0x5c, BIT(12));
     qtest_clock_step(qts, 10000);
     g_assert_cmphex(qtest_readl(qts, EPWM_BASE + 0x60), ==, BIT(3));
     g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, PSADC_IRQ);
-    g_assert_cmphex(qtest_readl(qts, PSADC_FDR2), ==, 0x95a5);
+    qtest_writel(qts, PSADC_MSR, BIT(4));
+    qtest_writel(qts, PLIC_BASE + PLIC_M_CLAIM, PSADC_IRQ);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmpuint(qtest_readl(qts, DMA_LEFT), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, DDR_BASE), ==, 0x95a5);
+    g_assert_cmphex(qtest_readl(qts, PSADC_FCR2), ==, 0x104);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, DMA_IRQ);
+    qtest_writel(qts, DMA_INT_STATUS, 7);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_CLAIM, DMA_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, 0);
     g_assert_cmphex(qtest_readl(qts, PSADC_FCR1) >> 24, ==, 0);
     qtest_quit(qts);
 }
