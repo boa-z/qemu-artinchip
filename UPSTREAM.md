@@ -37,6 +37,15 @@ the shared PWMCS window. The Luban-Lite CAN FD HAL exposes distinct RX/TX
 windows and byte-wide control registers on D12P. The D33x Bosch M_CAN
 register and Message RAM model cannot be used for that interface.
 
+The downstream RTP model shares the sampling logic across IP versions
+1.0, 2.0 and 2.1, with SoC-specific clock, IRQ and DMA wiring. CAP v1.1
+and v1.2 extend the shared timer model and have independent GPIO/CLIC
+tests. DVP v2.1 and v2.2 share capture conversion and DMA with the
+earlier DVP versions. The D12P CAN FD device is independent of the
+D33x M_CAN DMU PIO transmit extension. The D12P codec binding reuses
+the shared PCM and DMIC model. Device models, SoC bindings and tests
+should be reviewed against the applicable SDK register definitions.
+
 The downstream D33x Demo binding shares the SoC and NAND Boot ROM with
 Demo132. ROM capacity validation, RGB0 device behavior and the board's
 backlight and GT911 connections are independently reviewable. The ROM-tail

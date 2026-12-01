@@ -794,6 +794,31 @@ The observed FIT boot loads that image and releases the E907F at the
 RT main image. Include the reset entry from PRCM and the first executed
 PC in the board trace to check whether the PM entry runs on hardware.
 
+An A/B timer experiment compared ACLINT, which evaluates the zero
+comparator when resetting MTIME through MMIO, with the T-Head CLINT in
+``xuantie-qemu-9.0`` at ``0258f62b9436``, which leaves the comparator
+unevaluated during initialization. Suppressing the reset-time evaluation
+in the E907 timer cleared the initial CLIC7 pending bit. Under normal TCG,
+the first guest compare was still only 3453 ticks (about 0.86 ms at 4 MHz)
+ahead of MTIME. Both CLIC3 and CLIC7 were pending before MIE and CLIC7
+still entered the handler with zero SP. With ``-accel tcg,thread=single
+-icount shift=0``, the compare was 4000 ticks ahead and the first vector
+instead reached the CLIC3 software handler at ``0x40100162``. The
+instruction-counted run timed out before reaching a Linux shell. In
+normal TCG, Linux completed three remoteproc detach/attach cycles and no
+``/dev/rsh`` appeared. These observations leave the silicon timer reset
+semantics and RT stack bring-up unresolved.
+
+To repeat the trace, add ``-S -gdb tcp:127.0.0.1:1234`` to the Demo132
+NAND diagnostic launch and select the E907F GDB inferior as above. Set
+hardware breakpoints at the PM entry ``0x30040100``, main entry
+``0x40100000``, pre-MIE site ``0x401000f8`` and both first-vector sites.
+At those stops, read MTIMECMP at ``0x20004000``, MTIME at ``0x2000bff8``,
+and the CLIC3 and CLIC7 pending/control bytes at ``0x2080100c`` and
+``0x2080101c``. The lowest-effort board sample would include the same
+registers before the first compare write and at MIE and vector entry,
+plus SP, ``mscratch`` and the relative PM/main entry order.
+
 The SDK Linux remoteproc driver registers the RT core as already booted
 and detached. Its start, stop and attach callbacks return without
 touching PRCM. Detach sends the ``stop`` Mailbox word. Prior diagnostic
