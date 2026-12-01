@@ -19,6 +19,7 @@ config ARTINCHIP_D213
     depends on RISCV64 && TCG
     imply AT24C
     select ARTINCHIP_ADCIM
+    select ARTINCHIP_GPAI
     select ARTINCHIP_TSEN
     select ARTINCHIP_PSADC
     select ARTINCHIP_CAN

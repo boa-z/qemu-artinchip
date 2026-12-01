@@ -201,6 +201,10 @@
 #define ADCIM_FIFOSTS  0x19250008
 #define ADCIM_DATA     0x1925000c
 #define ADCIM_GAIN     0x1925001c
+#define CMU_GPAI       0x180209a4
+#define GPAI_BASE      0x19251000
+#define GPAI_CH7       (GPAI_BASE + 0x2c0)
+#define GPAI_IRQ       92
 #define GTC_CONTROL    0x19050000
 #define GTC_STATUS     0x19050004
 #define GTC_COUNT_LO   0x19050008
@@ -1073,6 +1077,45 @@ static void test_adcim(void)
     qtest_clock_step(qts, 2000);
     g_assert_cmphex(qtest_readl(qts, ADCIM_CALCSR), ==, 0x08002f00);
     g_assert_cmphex(qtest_readl(qts, ADCIM_MCSR), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_gpai(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d213-evb");
+    const uint64_t claim = PLIC_BASE + PLIC_M_CLAIM;
+    const unsigned irq_enable = PLIC_M_ENABLE + 4 * (GPAI_IRQ / 32);
+
+    g_assert_cmphex(qtest_readl(qts, GPAI_BASE + 0xffc), ==, 0);
+    qtest_qmp_assert_success(qts, "{'execute':'qom-set','arguments':{"
+                             "'path':'/machine/soc/gpai',"
+                             "'property':'channel7-sample-code',"
+                             "'value':1335}}");
+    qtest_writel(qts, PLIC_BASE + GPAI_IRQ * 4, 1);
+    qtest_writel(qts, PLIC_BASE + irq_enable, BIT(GPAI_IRQ % 32));
+    qtest_writel(qts, CMU_GPAI, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, GPAI_BASE + 0xffc), ==, 0x100);
+    qtest_writel(qts, GPAI_BASE, BIT(15) | BIT(0));
+    qtest_writel(qts, GPAI_BASE + 4, BIT(7));
+    qtest_writel(qts, GPAI_CH7 + 0x04, BIT(0));
+    qtest_writel(qts, GPAI_CH7 + 0x20, 0x100);
+    qtest_writel(qts, GPAI_CH7, 0x2f01);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+    qtest_clock_step(qts, 3000);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, GPAI_IRQ);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7 + 0x20), ==, 0x01000100);
+    g_assert_cmpuint(qtest_readl(qts, GPAI_CH7 + 0x24), ==, 1335);
+    qtest_writel(qts, GPAI_CH7 + 0x04, BIT(16) | BIT(0));
+    qtest_writel(qts, claim, GPAI_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, claim), ==, 0);
+    qtest_writel(qts, CMU_GPAI, 0x2000);
+    g_assert_cmphex(qtest_readl(qts, GPAI_BASE + 0xffc), ==, 0);
+    qtest_writel(qts, CMU_GPAI, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, GPAI_BASE), ==, BIT(15) | BIT(0));
+    qtest_writel(qts, CMU_GPAI, 0x1000);
+    qtest_writel(qts, CMU_GPAI, 0x3000);
+    g_assert_cmphex(qtest_readl(qts, GPAI_BASE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPAI_CH7 + 0x20), ==, 0);
     qtest_quit(qts);
 }
 
@@ -4176,6 +4219,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d213/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d213/syscfg", test_syscfg);
     qtest_add_func("/artinchip-d213/adcim", test_adcim);
+    qtest_add_func("/artinchip-d213/gpai", test_gpai);
     qtest_add_func("/artinchip-d213/tsen", test_tsen);
     qtest_add_func("/artinchip-d213/epwm", test_epwm);
     qtest_add_func("/artinchip-d213/epwm-irq", test_epwm_irq);
