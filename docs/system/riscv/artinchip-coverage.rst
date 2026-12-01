@@ -69,8 +69,11 @@ was used. Real-board comparison for these paths remains unverified.
      - I2S0/1 partial. Codec data path and DMA.
      - SDK codec playback. QTest ADC and DMIC DMA and I2S0–2 PCM
        loopback over DMA. SAI missing.
-     - Codec model. I2S0/1 missing.
-     - I2S0 and audio codec missing.
+     - SDK codec playback and DMIC capture. QTest I2S0 PCM DMA loopback,
+       clock gating, CLIC and reset. I2S1 clock, reset and pin routing
+       remain unverified.
+     - QTest I2S0 PCM DMA loopback, clock gating, CLIC and reset.
+       On-chip audio and the board's JY6311 codec are missing.
    * - Display and input
      - QTest DE/LVDS, GE and DVP. SDK LVDS framebuffer. LCD RGB/DBI
        and MIPI DSI/CSI missing.
@@ -132,11 +135,16 @@ pressure-detection and sample-period register differences. DVP reuse has
 a separate version boundary. D21x and D13x use v1.0 and v1.1, and D12P
 selects v2.2 with a different capture register layout.
 
+D12P CAN FD uses a byte-addressed command and interrupt block at offsets
+``0xa0``–``0xbf`` and separate transmit and receive windows. Its register
+interface differs from the D33x Bosch M_CAN and its Message RAM. The
+Luban-Lite D12P headers assign CAN FD CLIC source 106 and DMA request 30.
+
 Validation snapshot
 -------------------
 
 * **PASS** RV32 and RV64 system builds and the four board QTest suites.
-  D126, D133CBV, D213 and D33x ran 34, 46, 69 and 71 cases respectively.
+  D126, D133CBV, D213 and D33x ran 35, 47, 69 and 71 cases respectively.
   The tests include functional data transfers, CMU reset and interrupt
   paths. The D33x peripheral migration test covers in-flight GPT and
   other existing device state.
@@ -144,12 +152,15 @@ Validation snapshot
   D126 NOR, D133CBV NOR and NAND with repeat PBP boot, D213 stock Linux
   and RT-Thread NAND, and D33x stock NAND with experimental DDR training.
   The two independent C907FD and E907FD suites ran three additional cases.
-* **PASS** ASan and UBSan device suites ran 218 cases across four boards.
+* **PASS** ASan and UBSan device suites ran 220 cases across four boards.
   **SKIP** The two AVC cases requiring libavcodec and libavutil were
   excluded from that build and exercised by the ordinary build.
+* **PASS** Same-version D126 and D133CBV migration experiments restored
+  I2S0 with two queued transmit PCM words and a pending frame timer. Both
+  words arrived in the target receive FIFO in order.
 * **SKIP** Physical-board comparisons, stock firmware data transfers on
   the new QSPI buses, I2S nodes and DVP, D126 XPWM pad waveforms and
-  dedicated migration tests for the newly connected instances.
+  automated migration coverage for the newly connected instances.
 
 From a build directory configured for both RISC-V system targets, run::
 

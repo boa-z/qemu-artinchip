@@ -465,6 +465,13 @@ that check. The experiments substituted runtime status reads. Hardware
 completion timing, error retention and calibration values remain to be
 verified on a board.
 
+For a hardware comparison, preserve the unmodified PBP and capture the
+PHY status at the end of each PIR operation, before the next PIR write.
+Record ``PGSR0``, both lane status words and LCDLR values, raw ZQ results,
+and the controller's ``DFIMISC`` and ``SWSTAT`` around each commit. On
+an RT-Thread retry, capture the same values before and after the PHY
+reset to determine which fields are cleared and which are retained.
+
 Supply the OOB-interleaved images from the preceding procedures to run
 the stock firmware tests. Separate tests check entry into both vendor PBPs
 and boot from reset through SPL to the guest shell. The RT-Thread test

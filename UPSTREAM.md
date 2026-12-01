@@ -25,6 +25,12 @@ the D126 PBP2 Boot ROM protocol. AI-assisted downstream experiments are
 subject to the contribution restrictions in
 [QEMU's code provenance policy](docs/devel/code-provenance.rst).
 
+The D13x and D12P I2S0 experiments reuse the same PCM FIFO and DMA model
+as D21x and D33x. The board bindings retain the separate CMU clock trees
+and DMA numbering. The Luban-Lite CAN FD HAL exposes distinct RX/TX
+windows and byte-wide control registers on D12P. The D33x Bosch M_CAN
+register and Message RAM model cannot be used for that interface.
+
 ## Imported community patches
 
 | Patch | Revision and source | Dependency and status |

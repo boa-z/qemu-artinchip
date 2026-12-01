@@ -599,6 +599,11 @@ Support status
        source PCM through QEMU's WAV backend. Stereo DMIC capture at 16 kHz
        preserved distinct test tones on the left and right channels.
        Playback run immediately after cold boot showed intermittent silence.
+   * - I2S0
+     - The shared controller at ``0x18600000`` uses the PLL_INT1 audio
+       divider, CLIC source 52 and DMA request 12. QTest checks PCM
+       loopback, module gating, interrupt delivery and reset.
+       I2S1 routing and external audio remain unverified.
    * - Other peripherals
      - Unimplemented.
 

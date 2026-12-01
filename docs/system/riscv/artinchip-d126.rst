@@ -106,6 +106,10 @@ Model coverage
        repeating 32-bit RAM fill, completion IRQ, bad link ID and
        rejection of MMIO destinations on memory ports
      - Writeback and 40-bit addresses are unsupported
+   * - I2S0
+     - PCM loopback through DMA request 34. QTest compares sample words
+       and exercises CMU v3.2 gating, reset and CLIC source 52.
+     - External audio, the I2C1 JY6311 and the on-chip codec remain open.
    * - GPIO, PINMUX, I2C
      - PF.0 backlight, GT911 initialization, and host touch coordinates
        read through I2C0 with PA.11 interrupt delivery to CLIC. Separate
