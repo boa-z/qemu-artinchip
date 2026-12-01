@@ -6,6 +6,7 @@
 #include "hw/core/sysbus.h"
 #include "hw/cpu/cluster.h"
 #include "hw/riscv/riscv_hart.h"
+#include "net/can_emu.h"
 
 #define TYPE_ARTINCHIP_D33X "artinchip-d33x-soc"
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD33xState, ARTINCHIP_D33X)
@@ -16,6 +17,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD33xState, ARTINCHIP_D33X)
 #define D33X_SRAM_BASE 0x30040000
 #define D33X_SRAM_SIZE 0x20000
 #define D33X_HARTS 2
+#define D33X_MCAN_COUNT 4
 
 struct ArtInChipD33xState {
     SysBusDevice parent_obj;
@@ -26,6 +28,7 @@ struct ArtInChipD33xState {
     MemoryRegion sram;
     MemoryRegion app_mcan_ram;
     MemoryRegion rt_mcan_ram;
+    CanBusState *canbus[D33X_MCAN_COUNT];
     MemoryRegion rt_memory;
     MemoryRegion rt_shared;
     qemu_irq boot_strap;

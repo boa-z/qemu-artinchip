@@ -35,6 +35,9 @@
 #define CMU_GMAC0 0x440
 #define CMU_GMAC_COUNT 3
 #define CMU_GMAC2 (CMU_GMAC0 + 4 * (CMU_GMAC_COUNT - 1))
+#define CMU_MCAN0 0x450
+#define CMU_MCAN1 0x454
+#define CMU_MCAN_COUNT 2
 #define CMU_QSPI0 0x460
 #define CMU_SDMC0 0x470
 #define CMU_SDMC_COUNT 3
@@ -68,6 +71,7 @@
 #define CMU_DPLL0 0xe00
 #define CMU_DPLL0_CFG1 0xe04
 #define PRCM_PLL_INT 0xf00
+#define PRCM_PLL_COM 0xff0
 #define CMU_PLL_INT0 0xf00
 #define CMU_PLL_INT1 0xf10
 #define CMU_PLL_FRA0 0xf80
@@ -85,6 +89,7 @@
 #define CMU_AXI BIT(22)
 #define CMU_APB BIT(20)
 #define CMU_RESET_N BIT(24)
+#define CMU_MCAN_GATES (CMU_PRE | CMU_MODULE | CMU_AHB | CMU_RESET_N)
 #define CMU_APB_RESET_N BIT(25)
 #define CMU_DPLL_SUB_ENABLE BIT(31)
 #define CMU_DPLL_GATE BIT(28)
@@ -108,6 +113,7 @@ struct ArtInChipCMUV31State {
     Clock *usb_host[CMU_USB_COUNT];
     Clock *usb_phy[CMU_USB_COUNT];
     Clock *gmac[CMU_GMAC_COUNT];
+    Clock *mcan[CMU_MCAN_COUNT];
     Clock *sdmc[CMU_SDMC_COUNT];
     Clock *xpwm[CMU_XPWM_COUNT];
     Clock *syscfg;
@@ -135,6 +141,7 @@ struct ArtInChipCMUV31State {
     qemu_irq usb_host_reset[CMU_USB_COUNT];
     qemu_irq usb_phy_reset[CMU_USB_COUNT];
     qemu_irq gmac_reset[CMU_GMAC_COUNT];
+    qemu_irq mcan_reset[CMU_MCAN_COUNT];
     qemu_irq sdmc_reset[CMU_SDMC_COUNT];
     qemu_irq xpwm_reset[CMU_XPWM_COUNT];
     qemu_irq rtc_enable;
@@ -328,6 +335,21 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
         uint32_t mask = CMU_AHB | CMU_RESET_N;
 
         clock_update_hz(s->xpwm[index], (xpwm & mask) == mask ? domain_ahb : 0);
+    }
+
+    for (unsigned index = 0; index < CMU_MCAN_COUNT; index++) {
+        uint32_t mcan = s->regs[CMU_MCAN0 / 4 + index];
+        uint64_t parent = pll_int1;
+        bool enabled = (mcan & CMU_MCAN_GATES) == CMU_MCAN_GATES;
+
+        if (s->rt_domain) {
+            uint32_t pll = s->regs[PRCM_PLL_INT / 4];
+
+            parent = s->regs[PRCM_PLL_COM / 4] & BIT(28 + index) ?
+                     CMU_HOSC_HZ : cmu_v31_pll_rate(pll, 0);
+        }
+        clock_update_hz(s->mcan[index], enabled ?
+                        parent / (extract32(mcan, 0, 6) + 1) : 0);
     }
 
     if (s->rt_domain) {
@@ -570,6 +592,15 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
             qemu_irq_pulse(s->usb_phy_reset[(offset - CMU_USB_PHY0) / 4]);
         }
         break;
+    case CMU_MCAN0 ... CMU_MCAN1: {
+        unsigned index = (offset - CMU_MCAN0) / 4;
+
+        value &= CMU_MCAN_GATES | 0x3f;
+        if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+            qemu_irq_pulse(s->mcan_reset[index]);
+        }
+        break;
+    }
     }
     if (offset >= CMU_SDMC0 && offset <= CMU_SDMC2) {
         unsigned index = (offset - CMU_SDMC0) / 4;
@@ -597,7 +628,8 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     }
     s->regs[offset / 4] = value;
     if ((s->rt_domain && (offset == CMU_CPU0 || offset == PRCM_AHB ||
-                         offset == PRCM_PLL_INT || offset == PRCM_RTC ||
+                         offset == PRCM_PLL_INT || offset == PRCM_PLL_COM ||
+                         offset == PRCM_RTC ||
                          offset == PRCM_GTC)) ||
         (offset >= CMU_XPWM0 && offset <= CMU_XPWM3) ||
         offset == CMU_QSPI0 || offset == CMU_SYSCFG ||
@@ -620,6 +652,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
         (offset >= CMU_USB_PHY0 && offset <= CMU_USB_PHY1) ||
         offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0 + 4 ||
         (offset >= CMU_I2C0 && offset <= CMU_I2C_LAST) ||
+        (offset >= CMU_MCAN0 && offset <= CMU_MCAN1) ||
         (offset >= CMU_SDMC0 && offset <= CMU_SDMC2) ||
         (!s->rt_domain && offset >= CMU_GMAC0 && offset <= CMU_GMAC2)) {
         cmu_v31_update(s);
@@ -698,6 +731,12 @@ static void cmu_v31_init(Object *obj)
         s->gmac[index] = qdev_init_clock_out(dev, name);
     }
     qdev_init_gpio_out_named(dev, s->gmac_reset, "gmac-reset", CMU_GMAC_COUNT);
+    for (unsigned index = 0; index < CMU_MCAN_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("mcan%u", index);
+
+        s->mcan[index] = qdev_init_clock_out(dev, name);
+    }
+    qdev_init_gpio_out_named(dev, s->mcan_reset, "mcan-reset", CMU_MCAN_COUNT);
     for (unsigned index = 0; index < CMU_XPWM_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("xpwm%u", index);
 
@@ -736,6 +775,7 @@ static void cmu_v31_reset(Object *obj, ResetType type)
         s->regs[PRCM_GTC / 4] = CMU_APB | CMU_RESET_N;
         s->regs[PRCM_AHB / 4] = 2;
         s->regs[PRCM_PLL_INT / 4] = 0x08003100;
+        s->regs[PRCM_PLL_COM / 4] = 9;
         s->regs[0xf0c / 4] = 3;
     } else {
         s->regs[CMU_CPU0 / 4] = 0x01030000;

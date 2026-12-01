@@ -1921,7 +1921,9 @@ S: Odd Fixes
 F: docs/system/riscv/artinchip-d33x.rst
 F: hw/riscv/artinchip_d33x*.c
 F: hw/riscv/artinchip_demo132.c
+F: hw/net/can/bosch_mcan.c
 F: hw/riscv/riscv_thead_sysmap.c
+F: include/hw/net/bosch_mcan.h
 F: include/hw/riscv/artinchip_d33x.h
 F: include/hw/riscv/riscv_thead_sysmap.h
 F: tests/functional/riscv64/test_artinchip_d33x.py

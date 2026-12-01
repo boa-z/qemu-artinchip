@@ -292,6 +292,25 @@ delivery, interrupt acknowledgement and CMU reset.
 The codec test checks APB gating, playback FIFO accounting and CMU reset.
 The GTC test checks the counter rate, clock pause and resume, and PRCM reset.
 
+Four Bosch M_CAN v3.3.1 instances use the two shared Message RAM apertures.
+Machine properties ``canbus0`` and ``canbus1`` connect the AP controllers,
+and ``canbus2`` and ``canbus3`` connect the RT-domain controllers. Set each
+property to an ``-object can-bus,id=...`` instance. QTest exchanges classic
+CAN and 64-byte CAN FD with BRS in each domain, checking both interrupt
+outputs through the Linux DTS PLIC routes, the TX event FIFO, clock gates,
+reset and out-of-range Message RAM accesses. Demo132's stock DT disables
+all four CAN nodes. A diagnostic DT can enable the AP pair to run stock
+Linux ``cansend`` and ``candump``. The SDK driver's default RX and TX event
+watermarks for these nodes are twelve frames. Tests using these watermarks
+matched twelve classic CAN frames in one direction and twelve extended
+CAN FD frames with BRS and 64-byte payloads in the other. A migration test
+checks unread CAN data, TX events and a pending Mailbox completion after
+the destination loads the VM state.
+
+The initial M_CAN model supports synchronous frame delivery with direct
+Message RAM access. Bit timing, arbitration, automatic retransmission,
+TSU, DMU, DMA, wakeup signaling and routing to the E907 CLIC are pending.
+
 An independent SPL diagnostic loads the vendor SPL into DDR and supplies
 the initial QSPI clock state. SPL loads the NAND FIT and OpenSBI enters
 U-Boot. U-Boot reads its environment, kernel and device tree from
@@ -331,5 +350,7 @@ still needs to be verified.
 With this debugger intervention, ten consecutive ``rsh help`` commands
 completed in each Mailbox mode. Linux reported FIFO backlogs beyond the
 driver's four-word ISR limit in both runs. The experiment covers end-to-end
-command delivery and response, with RT-core reset and RPMsg reattachment
-still to be verified.
+command delivery and response. In a separate run, Linux reported successful
+remoteproc detach and attach, but its first mailbox kick timed out after
+reattachment and ``/dev/rsh`` did not reappear. Recovery after RT-core
+reset remains unverified.

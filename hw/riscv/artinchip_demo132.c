@@ -18,6 +18,14 @@
 #define DEMO132_DDR_SIZE (128 * MiB)
 #define DEMO132_BACKLIGHT_GPIO (2 * 32 + 7)
 
+#define TYPE_ARTINCHIP_DEMO132 MACHINE_TYPE_NAME("artinchip-d33x-demo132-nand")
+OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipDemo132, ARTINCHIP_DEMO132)
+
+struct ArtInChipDemo132 {
+    MachineState parent_obj;
+    CanBusState *canbus[D33X_MCAN_COUNT];
+};
+
 static void demo132_direct_boot(MachineState *machine,
                                 RISCVHartArrayState *harts)
 {
@@ -73,6 +81,8 @@ static void artinchip_demo132_init(MachineState *machine)
     qdev_prop_set_string(soc, "cpu-type", machine->cpu_type);
     qdev_prop_set_uint64(soc, "resetvec", D33X_BROM_BASE);
     qdev_prop_set_bit(soc, "experimental-rt", machine->smp.cpus > D33X_HARTS);
+    memcpy(ARTINCHIP_D33X(soc)->canbus, ARTINCHIP_DEMO132(machine)->canbus,
+           sizeof(ARTINCHIP_D33X(soc)->canbus));
     sysbus_realize_and_unref(SYS_BUS_DEVICE(soc), &error_fatal);
     gpio = DEVICE(object_resolve_path_component(OBJECT(soc), "gpio"));
     dsi = DEVICE(object_resolve_path_component(OBJECT(soc), "dsi0"));
@@ -99,8 +109,23 @@ static void artinchip_demo132_init(MachineState *machine)
     }
 }
 
-static void artinchip_demo132_class_init(MachineClass *mc)
+static void artinchip_demo132_instance_init(Object *object)
 {
+    ArtInChipDemo132 *s = ARTINCHIP_DEMO132(object);
+
+    for (unsigned index = 0; index < ARRAY_SIZE(s->canbus); index++) {
+        g_autofree char *name = g_strdup_printf("canbus%u", index);
+
+        object_property_add_link(object, name, TYPE_CAN_BUS,
+                                 (Object **)&s->canbus[index],
+                                 object_property_allow_set_link, 0);
+    }
+}
+
+static void artinchip_demo132_class_init(ObjectClass *klass, const void *data)
+{
+    MachineClass *mc = MACHINE_CLASS(klass);
+
     mc->desc = "ArtInChip D33x Demo132 NAND (experimental)";
     mc->init = artinchip_demo132_init;
     mc->default_cpu_type = TYPE_RISCV_CPU_THEAD_C907FD;
@@ -114,4 +139,17 @@ static void artinchip_demo132_class_init(MachineClass *mc)
     mc->no_parallel = true;
 }
 
-DEFINE_MACHINE("artinchip-d33x-demo132-nand", artinchip_demo132_class_init)
+static const TypeInfo artinchip_demo132_type = {
+    .name = TYPE_ARTINCHIP_DEMO132,
+    .parent = TYPE_MACHINE,
+    .instance_size = sizeof(ArtInChipDemo132),
+    .instance_init = artinchip_demo132_instance_init,
+    .class_init = artinchip_demo132_class_init,
+};
+
+static void artinchip_demo132_register(void)
+{
+    type_register_static(&artinchip_demo132_type);
+}
+
+type_init(artinchip_demo132_register)

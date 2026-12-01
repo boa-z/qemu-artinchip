@@ -140,6 +140,10 @@ config ARTINCHIP_CAN
     bool
     select CAN_BUS
 
+config BOSCH_MCAN
+    bool
+    select CAN_BUS
+
 config ARTINCHIP_GMAC
     bool
 
