@@ -1433,6 +1433,53 @@ static void test_app_pwm(void)
     qtest_quit(qts);
 }
 
+static void test_additional_pwm(void)
+{
+    static const struct {
+        const char *path;
+        hwaddr base;
+        hwaddr control;
+        unsigned divider;
+    } instances[] = {
+        { "/machine/soc/app-xpwm4", 0x11240400, CMU + 0x9c0, 23 },
+        { "/machine/soc/app-xpwm5", 0x11240500, CMU + 0x9c4, 23 },
+        { "/machine/soc/app-xpwm6", 0x11240600, CMU + 0x9c8, 23 },
+        { "/machine/soc/app-xpwm7", 0x11240700, CMU + 0x9cc, 23 },
+        { "/machine/soc/xpwm1", 0x01240100, PRCM + 0x994, 7 },
+        { "/machine/soc/xpwm3", 0x01240300, PRCM + 0x99c, 7 },
+    };
+    const uint32_t gate = BIT(24) | BIT(21);
+
+    for (unsigned index = 0; index < G_N_ELEMENTS(instances); index++) {
+        QTestState *qts = qtest_init(MACHINE);
+        hwaddr base = instances[index].base;
+        hwaddr control = instances[index].control;
+
+        qtest_irq_intercept_out_named(qts, instances[index].path, "pwm");
+        g_assert_cmphex(qtest_readl(qts, base), ==, 0);
+        qtest_writel(qts, control, gate);
+        g_assert_cmphex(qtest_readl(qts, base), ==, 0xc00);
+        qtest_writel(qts, base + 0x50, 8);
+        qtest_writel(qts, base + 0x60, 3);
+        qtest_writel(qts, base + 0x08, UINT32_MAX);
+        qtest_writel(qts, base, (instances[index].divider << 16) | BIT(0));
+        g_assert_true(qtest_get_irq(qts, 0));
+        qtest_clock_step(qts, 2500);
+        g_assert_cmpuint(qtest_readl(qts, base + 0x28), ==, 2);
+        qtest_writel(qts, control, BIT(24));
+        qtest_clock_step(qts, 10000);
+        g_assert_true(qtest_get_irq(qts, 0));
+        qtest_writel(qts, control, gate);
+        qtest_clock_step(qts, 1000);
+        g_assert_false(qtest_get_irq(qts, 0));
+        g_assert_cmphex(qtest_readl(qts, base + 0x08), ==, BIT(8));
+        qtest_writel(qts, control, 0);
+        qtest_writel(qts, control, gate);
+        g_assert_cmphex(qtest_readl(qts, base + 0x50), ==, 0);
+        qtest_quit(qts);
+    }
+}
+
 static void test_usb_host(void)
 {
     g_autofree char *path = NULL;
@@ -3353,6 +3400,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d33x/sdmc", test_sdmc);
     qtest_add_func("/artinchip-d33x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d33x/rt-pwm", test_rt_pwm);
+    qtest_add_func("/artinchip-d33x/additional-pwm", test_additional_pwm);
     qtest_add_func("/artinchip-d33x/app-pwm", test_app_pwm);
     qtest_add_func("/artinchip-d33x/rt-uart", test_rt_uart);
     qtest_add_data_func("/artinchip-d33x/ap-uart-clock", GINT_TO_POINTER(0),

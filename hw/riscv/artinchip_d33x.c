@@ -147,6 +147,9 @@
 #define D33X_XPWM_BASE 0x11240000
 #define D33X_XPWM_STRIDE 0x100
 #define D33X_XPWM_IRQ 144
+#define D33X_XPWM_AP_IRQ_COUNT 4
+#define D33X_XPWM_AP_COUNT 8
+#define D33X_XPWM_RT_COUNT 4
 #define D33X_USB_DEV_BASE 0x10200000
 #define D33X_USB_DEV_IRQ 68
 #define D33X_USB_HOST0_BASE 0x10210000
@@ -314,7 +317,7 @@ static void artinchip_d33x_xpwm(ArtInChipD33xState *soc, DeviceState *cmu,
                                qdev_get_gpio_in_named(xpwm, "reset", 0));
     sysbus_realize_and_unref(busdev, &error_fatal);
     sysbus_mmio_map(busdev, 0, base + channel * D33X_XPWM_STRIDE);
-    if (plic) {
+    if (plic && channel < D33X_XPWM_AP_IRQ_COUNT) {
         sysbus_connect_irq(busdev, 0,
                            qdev_get_gpio_in(plic, D33X_XPWM_IRQ + channel));
     }
@@ -368,7 +371,6 @@ static DeviceState *artinchip_d33x_rt_init(ArtInChipD33xState *soc,
 
 static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
 {
-    static const unsigned rt_pwm_channels[] = { 0, 2 };
     static const ArtInChipGPIOInputMux cap_pins[][5] = {
         { { 3, 0, 10 }, { 3, 3, 10 }, { 4, 4, 7 }, { 5, 0, 9 }, { 5, 25, 7 } },
         { { 3, 1, 10 }, { 3, 4, 10 }, { 4, 5, 7 }, { 5, 1, 9 }, { 5, 26, 7 } },
@@ -758,10 +760,10 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
         }
     }
 
-    for (unsigned index = 0; index < ARRAY_SIZE(rt_pwm_channels); index++) {
-        artinchip_d33x_xpwm(soc, prcm, rt_pwm_channels[index], NULL);
+    for (unsigned channel = 0; channel < D33X_XPWM_RT_COUNT; channel++) {
+        artinchip_d33x_xpwm(soc, prcm, channel, NULL);
     }
-    for (unsigned channel = 0; channel < 4; channel++) {
+    for (unsigned channel = 0; channel < D33X_XPWM_AP_COUNT; channel++) {
         artinchip_d33x_xpwm(soc, cmu, channel, plic);
     }
 

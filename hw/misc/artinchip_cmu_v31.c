@@ -76,8 +76,11 @@
 #define PRCM_RTC 0x908
 #define PRCM_GTC 0x90c
 #define CMU_XPWM0 0x990
-#define CMU_XPWM_COUNT 4
-#define CMU_XPWM3 (CMU_XPWM0 + 4 * (CMU_XPWM_COUNT - 1))
+#define CMU_XPWM3 0x99c
+#define CMU_XPWM4 0x9c0
+#define CMU_XPWM7 0x9cc
+#define PRCM_XPWM_COUNT 4
+#define CMU_XPWM_COUNT 8
 #define CMU_DPLL0 0xe00
 #define CMU_DPLL0_CFG1 0xe04
 #define PRCM_PLL_INT 0xf00
@@ -361,8 +364,11 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
         clock_update_hz(s->i2c[index],
                         (i2c_gate & mask) == mask ? i2c_rate : 0);
     }
-    for (unsigned index = 0; index < CMU_XPWM_COUNT; index++) {
-        uint32_t xpwm = s->regs[CMU_XPWM0 / 4 + index];
+    for (unsigned index = 0;
+         index < (s->rt_domain ? PRCM_XPWM_COUNT : CMU_XPWM_COUNT); index++) {
+        unsigned reg = index < PRCM_XPWM_COUNT ? CMU_XPWM0 + 4 * index :
+                       CMU_XPWM4 + 4 * (index - PRCM_XPWM_COUNT);
+        uint32_t xpwm = s->regs[reg / 4];
         uint32_t mask = CMU_AHB | CMU_RESET_N;
 
         clock_update_hz(s->xpwm[index], (xpwm & mask) == mask ? domain_ahb : 0);
@@ -518,6 +524,9 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     ArtInChipCMUV31State *s = opaque;
     uint32_t *auth = &s->regs[CMU_WRITE_CONFIG / 4];
     bool authorized = *auth == (CMU_AUTHORIZED | offset);
+    bool xpwm_low = offset >= CMU_XPWM0 && offset <= CMU_XPWM3;
+    bool xpwm_high = !s->rt_domain && offset >= CMU_XPWM4 &&
+                     offset <= CMU_XPWM7;
     hwaddr cpu_control = s->rt_domain ? CMU_CPU0 : CMU_CPU1;
     hwaddr cpu_entry = s->rt_domain ? PRCM_CPU_ENTRY : CMU_CPU1_ENTRY;
     uint32_t cpu_run_mask = CMU_RESET_N | (s->rt_domain ? CMU_MODULE : 0);
@@ -676,8 +685,9 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
             qemu_irq_pulse(s->gmac_reset[index]);
         }
     }
-    if (offset >= CMU_XPWM0 && offset <= CMU_XPWM3) {
-        unsigned index = (offset - CMU_XPWM0) / 4;
+    if (xpwm_low || xpwm_high) {
+        unsigned index = xpwm_low ? (offset - CMU_XPWM0) / 4 :
+                         PRCM_XPWM_COUNT + (offset - CMU_XPWM4) / 4;
 
         value &= CMU_AHB | CMU_RESET_N;
         if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
@@ -689,7 +699,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
                          offset == PRCM_PLL_INT || offset == PRCM_PLL_COM ||
                          offset == PRCM_RTC ||
                          offset == PRCM_GTC)) ||
-        (offset >= CMU_XPWM0 && offset <= CMU_XPWM3) ||
+        xpwm_low || xpwm_high ||
         (offset >= CMU_QSPI0 && offset < CMU_QSPI0 + 4 * CMU_QSPI_COUNT) ||
         offset == CMU_SYSCFG ||
         (!s->rt_domain && (offset == CMU_SID || offset == CMU_CE ||
