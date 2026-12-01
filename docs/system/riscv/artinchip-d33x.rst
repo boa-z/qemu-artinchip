@@ -4,7 +4,13 @@ ArtInChip D33x Demo132 NAND (``artinchip-d33x-demo132-nand``)
 This experimental machine models the Luban ``d33x_demo132_nand_defconfig``
 configuration with two RV64 T-Head C907FD harts, 128 MiB of DDR3 and a
 W25N01GV-compatible SPI NAND interface. The SoC maps ROM and SRAM at
-``0x30000000`` and ``0x30040000``. The board exposes the SPI bus as ``qspi0``.
+``0x30000000`` and ``0x30040000``. The board boots from ``qspi0``.
+The SoC exposes four QSPI v3.4 buses, ``qspi0`` through ``qspi3``,
+with individual CMU gates, resets and PLIC sources 80 through 83.
+DMA0 uses request ports 49 through 52 for the four controllers' TX and RX
+FIFOs. QTest programs and reads back 128 bytes through DMA0 on each bus
+using a W25Q64 device. A separate test exercises the built-in QSPI DMA
+engine with the boot NAND device.
 Hart 1 starts held in reset. The CMU implements the protected CPU1 reset
 control and the reset entry address used by the SDK OpenSBI HSM driver.
 The stock Demo132 kernel has SMP disabled. In direct boot, an SDK kernel
