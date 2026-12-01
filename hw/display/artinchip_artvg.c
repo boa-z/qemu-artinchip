@@ -5,6 +5,7 @@
 #include "qemu/units.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "migration/vmstate.h"
 #include "hw/display/artinchip_artvg.h"
@@ -63,6 +64,7 @@ struct ArtInChipARTVGState {
     MemoryRegion mmio;
     Clock *clock;
     qemu_irq irq;
+    bool experimental_affine_clip;
     uint32_t regs[VG_MMIO_SIZE / 4];
 };
 
@@ -332,6 +334,7 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
     bool projective = (func & ~(VG_AFFINE_PAD_MASK | VG_AFFINE_FILL_BG |
                                 VG_LUT_CONFIG_MASK)) == VG_PROJECTIVE;
     bool pad = func & VG_AFFINE_FILL_BG;
+    bool clip = affine && !pad && s->experimental_affine_clip;
     uint32_t pad_mode = func & VG_AFFINE_PAD_MASK;
     unsigned width = extract32(out[1], 0, 14);
     unsigned height = extract32(out[1], 16, 14);
@@ -382,8 +385,9 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
 
         vg_affine_axis(matrix, &horizontal);
         vg_affine_axis(matrix + 3, &vertical);
-        if (!pad && (!vg_affine_inside(&horizontal, width, height, src_width) ||
-                     !vg_affine_inside(&vertical, width, height, src_height))) {
+        if (!pad && !clip &&
+            (!vg_affine_inside(&horizontal, width, height, src_width) ||
+             !vg_affine_inside(&vertical, width, height, src_height))) {
             return false;
         }
     }
@@ -448,6 +452,9 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
 
     line = g_malloc(width * output.bpp);
     for (unsigned row = 0; row < height; row++) {
+        unsigned first = width;
+        unsigned end = 0;
+
         for (unsigned col = 0; col < width; col++) {
             unsigned index = row * width + col;
             uint32_t pixel = s->regs[VG_FILL_COLOR / 4];
@@ -473,6 +480,9 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
                     src_row = CLAMP(y, 0, (int)src_height - 1);
                     sample = pad_mode ||
                              (x == (int)src_col && y == (int)src_row);
+                    if (clip && !sample) {
+                        continue;
+                    }
                 } else {
                     artinchip_pixel_unrotate(src_width, src_height, rotation,
                                              &src_col, &src_row);
@@ -518,10 +528,13 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
                 }
             }
             artinchip_rgb_store(line + col * output.bpp, output.format, pixel);
+            first = MIN(first, col);
+            end = col + 1;
         }
-        if (dma_memory_write(&address_space_memory,
-                             output.base + row * (hwaddr)output.stride,
-                             line, width * output.bpp, attrs) != MEMTX_OK) {
+        if (end && dma_memory_write(&address_space_memory,
+                       output.base + row * (hwaddr)output.stride +
+                       first * output.bpp, line + first * output.bpp,
+                       (end - first) * output.bpp, attrs) != MEMTX_OK) {
             return false;
         }
     }
@@ -712,7 +725,12 @@ static void vg_init(Object *obj)
 static void vg_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
+    static const Property properties[] = {
+        DEFINE_PROP_BOOL("experimental-affine-clip", ArtInChipARTVGState,
+                         experimental_affine_clip, false),
+    };
 
+    device_class_set_props(dc, properties);
     dc->vmsd = &vmstate_vg;
     dc->user_creatable = false;
     RESETTABLE_CLASS(klass)->phases.hold = vg_reset;
