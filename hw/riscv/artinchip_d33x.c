@@ -551,6 +551,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
             object_property_set_link(OBJECT(mcan), "canbus",
                                      OBJECT(soc->canbus[index]), &error_abort);
         }
+        qdev_prop_set_bit(mcan, "d33x-dmu", true);
         qdev_connect_clock_in(mcan, "clock",
                               qdev_get_clock_out(controller, clock_name));
         qdev_connect_gpio_out_named(controller, "mcan-reset", port,
