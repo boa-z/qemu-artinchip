@@ -42,6 +42,9 @@
 #define D12P_UART_STRIDE 0x1000
 #define D12P_UART0_IRQ 78
 #define D12P_QSPI0_BASE 0x10400000
+#define D12P_QSPI_STRIDE 0x1000
+#define D12P_QSPI0_IRQ 42
+#define D12P_QSPI_COUNT 2
 #define D12P_UART0_DMA 8
 #define D12P_QSPI0_DMA 16
 
@@ -59,7 +62,6 @@ static const D12PPeripheral peripherals[] = {
     { "udc", TYPE_ARTINCHIP_UDC, 0x10200000, 34, 1, "clock" },
     { "usbh0", TYPE_ARTINCHIP_USB_HOST, 0x10210000, 35, 2, "host-clock" },
     { "xspi", TYPE_ARTINCHIP_XSPI, 0x10300000, 0, 0, "clock" },
-    { "qspi0", TYPE_ARTINCHIP_QSPI, D12P_QSPI0_BASE, 42, 1, "clock" },
     { "sdmc0", TYPE_ARTINCHIP_SDMC, 0x10440000, 38, 1, "clock" },
     { "sdmc1", TYPE_ARTINCHIP_SDMC, 0x10450000, 39, 1, "clock" },
     { "gpio", TYPE_ARTINCHIP_GPIO, 0x10700000, 68, 8 },
@@ -230,10 +232,6 @@ static void d12p_realize(DeviceState *dev, Error **errp)
                                      OBJECT(soc->psram), &error_abort);
             qdev_prop_set_uint32(device, "device-id", soc->psram_id);
             break;
-        case D12P_QSPI0_BASE:
-            qdev_prop_set_bit(device, "v34", true);
-            soc_connect(cmu, "qspi0-enable", device, "bus-enable", 0);
-            /* fall through */
         case 0x10440000:
         case 0x10450000:
         case 0x18720000:
@@ -304,9 +302,28 @@ static void d12p_realize(DeviceState *dev, Error **errp)
                            qdev_get_gpio_in(clic, D12P_UART0_IRQ + index));
         soc_dma_port(uart, dma, D12P_UART0_DMA + index, base, base);
     }
-    soc_dma_port(soc_child(soc, "qspi0"), dma, D12P_QSPI0_DMA,
-                 D12P_QSPI0_BASE + ARTINCHIP_QSPI_RXD,
-                 D12P_QSPI0_BASE + ARTINCHIP_QSPI_TXD);
+    for (unsigned index = 0; index < D12P_QSPI_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("qspi%u", index);
+        g_autofree char *reset = g_strdup_printf("%s-reset", name);
+        g_autofree char *enable = g_strdup_printf("%s-enable", name);
+        DeviceState *qspi = soc_device(soc, name, TYPE_ARTINCHIP_QSPI);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(qspi);
+        hwaddr base = D12P_QSPI0_BASE + index * D12P_QSPI_STRIDE;
+
+        qdev_prop_set_bit(qspi, "v34", true);
+        qdev_prop_set_string(qspi, "bus-name", name);
+        soc_clock(cmu, name, qspi, "clock");
+        soc_connect(cmu, reset, qspi, "reset", 0);
+        soc_connect(cmu, enable, qspi, "bus-enable", 0);
+        if (!sysbus_realize_and_unref(busdev, errp)) {
+            return;
+        }
+        sysbus_mmio_map(busdev, 0, base);
+        sysbus_connect_irq(busdev, 0,
+                           qdev_get_gpio_in(clic, D12P_QSPI0_IRQ + index));
+        soc_dma_port(qspi, dma, D12P_QSPI0_DMA + index,
+                     base + ARTINCHIP_QSPI_RXD, base + ARTINCHIP_QSPI_TXD);
+    }
     soc_connect(soc_child(soc, "wdt"), "timeout", soc_child(soc, "wri"),
                 "watchdog", 0);
 
