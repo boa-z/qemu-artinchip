@@ -79,11 +79,13 @@ the SDK clocksource's 32-bit wrap convention. The stock Demo132 kernel
 uses the RISC-V timer. Hardware trigger inputs, compare outputs, CPU halt
 control and interrupt routes for GPT1–3 remain open.
 
-The main-domain EPWM supports continuous up-counting on six channels,
-with A/B output actions, clock division, zero-count shadow updates,
-and CMU clock gating and reset. The model exposes the A/B signals as
-GPIO outputs. Interrupts, capture, synchronization, other counter modes,
-and the priority of coincident output events remain unverified.
+The main-domain EPWM supports continuous up, down and up/down counting
+on six channels, with A/B output actions, clock division, zero-count
+shadow updates, and CMU clock gating and reset. The model exposes the A/B
+signals as GPIO outputs. QTest checks direction-specific compare actions,
+the down-count reload, PLIC delivery for a descending compare event and
+migration before a pending descending compare.
+Synchronization and the priority of coincident output events remain open.
 DMA0, DMA1 and R_DMA use the shared ArtInChip DMA engine with the v3.2
 interrupt groups and respectively 12, 4 and 4 channels. The model supports
 memory copies, repeating 32-bit RAM fill and codec FIFO transfers from

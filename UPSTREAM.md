@@ -17,6 +17,9 @@ board. Its [reviewed patch](https://patchew.org/QEMU/cover.1781246408.git.chao.l
 is a reference for scope. E907 CLIC and fast-interrupt entry, independent
 ISA changes, and board wiring each need their own review and tests.
 
+The downstream series was rebased onto the fork's `master` at
+`fae886567b48`. The prior baseline was `9cda597a1a39`.
+
 See the [downstream peripheral coverage matrix](docs/system/riscv/artinchip-coverage.rst)
 for instance counts, validation paths and open gaps. The shared ArtInChip
 XSPI controller now also underlies the D13x PSRAM experiments. Keep this
