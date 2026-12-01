@@ -1,6 +1,10 @@
 config ARTINCHIP_GTC
     bool
 
+config ARTINCHIP_GPT
+    bool
+    select PTIMER
+
 config ARTINCHIP_CAP
     bool
 

@@ -48,6 +48,16 @@ QTest checks waveforms, clock pause and resume, compare status and reset.
 The stock Demo132 DT disables the four AP nodes it declares. AP XPWM4–7
 and RT XPWM interrupt routes, DMA, pulse and FIFO modes, and the analog
 voltage regulator remain unmodeled.
+
+GPT0–3 expose independent counters at ``0x11300000`` with a ``0x100``
+stride. Each uses its CMU AHB clock and reset. The model implements the
+divider, software counter writes and clears, automatic one-shot and
+periodic modes, and W1C expiry status. GPT0 routes expiry to PLIC 56 as
+declared by the SDK. The count wraps after ``CNTR_MAX + 1`` ticks, following
+the SDK clocksource's 32-bit wrap convention. The stock Demo132 kernel
+uses the RISC-V timer. Hardware trigger inputs, compare outputs, CPU halt
+control and interrupt routes for GPT1–3 remain open.
+
 The main-domain EPWM supports continuous up-counting on six channels,
 with A/B output actions, clock division, zero-count shadow updates,
 and CMU clock gating and reset. The model exposes the A/B signals as
