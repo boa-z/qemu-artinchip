@@ -41,6 +41,7 @@
 #include "hw/ssi/artinchip_qspi.h"
 #include "hw/timer/artinchip_cap.h"
 #include "hw/timer/artinchip_gtc.h"
+#include "hw/timer/artinchip_gpt.h"
 #include "hw/timer/artinchip_epwm.h"
 #include "hw/timer/artinchip_xpwm.h"
 #include "hw/usb/artinchip_udc.h"
@@ -140,6 +141,10 @@
 #define D33X_RTC_BASE 0x09030000
 #define D33X_RTC_IRQ 33
 #define D33X_GTC_BASE 0x09050000
+#define D33X_GPT_BASE 0x11300000
+#define D33X_GPT_STRIDE 0x100
+#define D33X_GPT_COUNT 4
+#define D33X_GPT0_IRQ 56
 #define D33X_WRI_BASE 0x0900f000
 #define D33X_WDT_BASE 0x19000000
 #define D33X_WDT_IRQ 139
@@ -765,6 +770,21 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     }
     for (unsigned channel = 0; channel < D33X_XPWM_AP_COUNT; channel++) {
         artinchip_d33x_xpwm(soc, cmu, channel, plic);
+    }
+    for (unsigned channel = 0; channel < D33X_GPT_COUNT; channel++) {
+        g_autofree char *name = g_strdup_printf("gpt%u", channel);
+        DeviceState *gpt = qdev_new(TYPE_ARTINCHIP_GPT);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(gpt);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(gpt));
+        qdev_connect_clock_in(gpt, "clock", qdev_get_clock_out(cmu, name));
+        qdev_connect_gpio_out_named(cmu, "gpt-reset", channel,
+                                   qdev_get_gpio_in_named(gpt, "reset", 0));
+        sysbus_realize_and_unref(busdev, &error_fatal);
+        sysbus_mmio_map(busdev, 0, D33X_GPT_BASE + channel * D33X_GPT_STRIDE);
+        if (channel == 0) {
+            sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(plic, D33X_GPT0_IRQ));
+        }
     }
 
     object_property_add_child(OBJECT(soc), "syscfg", OBJECT(syscfg));

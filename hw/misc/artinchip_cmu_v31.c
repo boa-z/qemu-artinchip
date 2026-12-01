@@ -81,6 +81,9 @@
 #define CMU_XPWM7 0x9cc
 #define PRCM_XPWM_COUNT 4
 #define CMU_XPWM_COUNT 8
+#define CMU_GPT0 0xa00
+#define CMU_GPT_COUNT 4
+#define CMU_GPT3 (CMU_GPT0 + 4 * (CMU_GPT_COUNT - 1))
 #define CMU_DPLL0 0xe00
 #define CMU_DPLL0_CFG1 0xe04
 #define PRCM_PLL_INT 0xf00
@@ -132,6 +135,7 @@ struct ArtInChipCMUV31State {
     Clock *mcan[CMU_MCAN_COUNT];
     Clock *sdmc[CMU_SDMC_COUNT];
     Clock *xpwm[CMU_XPWM_COUNT];
+    Clock *gpt[CMU_GPT_COUNT];
     Clock *uart[CMU_UART_COUNT];
     Clock *syscfg;
     Clock *adcim_bus;
@@ -163,6 +167,7 @@ struct ArtInChipCMUV31State {
     qemu_irq mcan_reset[CMU_MCAN_COUNT];
     qemu_irq sdmc_reset[CMU_SDMC_COUNT];
     qemu_irq xpwm_reset[CMU_XPWM_COUNT];
+    qemu_irq gpt_reset[CMU_GPT_COUNT];
     qemu_irq uart_reset[CMU_UART_COUNT];
     qemu_irq rtc_enable;
     qemu_irq gtc_reset;
@@ -449,6 +454,11 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
                     (artvg & CMU_ENGINE_GATES) == CMU_ENGINE_GATES ?
                     pll_int1 / (extract32(artvg, 0, 3) + 1) : 0);
     if (!s->rt_domain) {
+        for (unsigned index = 0; index < CMU_GPT_COUNT; index++) {
+            clock_update_hz(s->gpt[index], cmu_v31_gated_rate(
+                ahb_rate, s->regs[CMU_GPT0 / 4 + index],
+                CMU_AHB | CMU_RESET_N));
+        }
         cmu_v31_update_display(s, pll_int1);
     }
     clock_update_hz(s->pwmcs, (pwmcs & (CMU_AHB | CMU_RESET_N)) ==
@@ -527,6 +537,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     bool xpwm_low = offset >= CMU_XPWM0 && offset <= CMU_XPWM3;
     bool xpwm_high = !s->rt_domain && offset >= CMU_XPWM4 &&
                      offset <= CMU_XPWM7;
+    bool gpt = !s->rt_domain && offset >= CMU_GPT0 && offset <= CMU_GPT3;
     hwaddr cpu_control = s->rt_domain ? CMU_CPU0 : CMU_CPU1;
     hwaddr cpu_entry = s->rt_domain ? PRCM_CPU_ENTRY : CMU_CPU1_ENTRY;
     uint32_t cpu_run_mask = CMU_RESET_N | (s->rt_domain ? CMU_MODULE : 0);
@@ -685,6 +696,14 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
             qemu_irq_pulse(s->gmac_reset[index]);
         }
     }
+    if (gpt) {
+        unsigned index = (offset - CMU_GPT0) / 4;
+
+        value &= CMU_AHB | CMU_RESET_N;
+        if ((s->regs[offset / 4] & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+            qemu_irq_pulse(s->gpt_reset[index]);
+        }
+    }
     if (xpwm_low || xpwm_high) {
         unsigned index = xpwm_low ? (offset - CMU_XPWM0) / 4 :
                          PRCM_XPWM_COUNT + (offset - CMU_XPWM4) / 4;
@@ -699,7 +718,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
                          offset == PRCM_PLL_INT || offset == PRCM_PLL_COM ||
                          offset == PRCM_RTC ||
                          offset == PRCM_GTC)) ||
-        xpwm_low || xpwm_high ||
+        xpwm_low || xpwm_high || gpt ||
         (offset >= CMU_QSPI0 && offset < CMU_QSPI0 + 4 * CMU_QSPI_COUNT) ||
         offset == CMU_SYSCFG ||
         (!s->rt_domain && (offset == CMU_SID || offset == CMU_CE ||
@@ -823,6 +842,12 @@ static void cmu_v31_init(Object *obj)
         s->xpwm[index] = qdev_init_clock_out(dev, name);
     }
     qdev_init_gpio_out_named(dev, s->xpwm_reset, "xpwm-reset", CMU_XPWM_COUNT);
+    for (unsigned index = 0; index < CMU_GPT_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("gpt%u", index);
+
+        s->gpt[index] = qdev_init_clock_out(dev, name);
+    }
+    qdev_init_gpio_out_named(dev, s->gpt_reset, "gpt-reset", CMU_GPT_COUNT);
     for (unsigned index = 0; index < CMU_UART_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("uart%u", index);
 

@@ -140,6 +140,7 @@ config ARTINCHIP_D33X_DEMO132
     select ARTINCHIP_GMAC
     select ARTINCHIP_GPIO
     select ARTINCHIP_GPAI
+    select ARTINCHIP_GPT
     select ARTINCHIP_GTC
     select ARTINCHIP_AXICFG
     select ARTINCHIP_I2C
