@@ -88,11 +88,12 @@ Model coverage
        stock PBP2 training and handoff
      - Memory timing and signal integrity are outside the model
    * - QSPI and NOR
-     - QSPI0 and QSPI1 JEDEC ID through FIFO and system DMA, transfer
-       IRQs and separate CMU resets. QSPI0 iDMA, boot, LittleFS
-       read/write and reopen
-     - The ROM covers unsigned and unencrypted images on QSPI0. QSPI1
-       pin routing and stock SDK transfers remain unverified
+     - QSPI0–5 JEDEC ID through FIFO and system DMA and transfer IRQs.
+       Independent CMU clocks and two SDK reset groups (0/2/4 and 1/3/5).
+       QSPI0 iDMA, boot, LittleFS read/write and reopen.
+     - The ROM covers unsigned and unencrypted images on QSPI0.
+       QSPI1–5 pin routing, SDK transfers and the hardware reset groups
+       remain unverified.
    * - DMA v3.0
      - Linked descriptor memory transfer, QSPI FIFO handshake,
        repeating 32-bit RAM fill, completion IRQ, bad link ID and

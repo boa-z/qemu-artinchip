@@ -28,6 +28,7 @@ typedef struct CMUClock {
     unsigned gates;
     unsigned pll;
     unsigned divider_width;
+    unsigned reset_offset;
 } CMUClock;
 
 static const CMUClock clocks[] = {
@@ -38,6 +39,14 @@ static const CMUClock clocks[] = {
     { "xspi", 0x45c, CMU_PRE | CMU_MODULE | CMU_AHB | CMU_AXI, 0x20, 4 },
     { "qspi0", 0x460, CMU_PRE | CMU_MODULE | CMU_AHB | CMU_AXI, 0x20, 4 },
     { "qspi1", 0x464, CMU_PRE | CMU_MODULE | CMU_AHB | CMU_AXI, 0x20, 4 },
+    { "qspi2", 0x468, CMU_PRE | CMU_MODULE | CMU_AHB | CMU_AXI, 0x20, 4,
+      0x460 },
+    { "qspi3", 0x46c, CMU_PRE | CMU_MODULE | CMU_AHB | CMU_AXI, 0x20, 4,
+      0x464 },
+    { "qspi4", 0x470, CMU_PRE | CMU_MODULE | CMU_AHB | CMU_AXI, 0x20, 4,
+      0x460 },
+    { "qspi5", 0x474, CMU_PRE | CMU_MODULE | CMU_AHB | CMU_AXI, 0x20, 4,
+      0x464 },
     { "sdmc0", 0x480, CMU_PRE | CMU_MODULE | CMU_AHB, 0x20, 4 },
     { "sdmc1", 0x484, CMU_PRE | CMU_MODULE | CMU_AHB, 0x20, 4 },
     { "syscfg", 0x800, CMU_APB },
@@ -179,7 +188,9 @@ static void cmu_write(void *opaque, hwaddr offset, uint64_t value,
     cmu_update(s);
     if ((old & CMU_RESET_N) && !(value & CMU_RESET_N)) {
         for (unsigned index = 0; index < ARRAY_SIZE(clocks); index++) {
-            if (clocks[index].offset == offset) {
+            const CMUClock *clock = &clocks[index];
+
+            if ((clock->reset_offset ?: clock->offset) == offset) {
                 qemu_irq_pulse(s->reset[index]);
             }
         }
