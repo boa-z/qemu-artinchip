@@ -13,6 +13,10 @@
 #define CMU_WRITE_DISABLED 0xfec
 #define CMU_VERSION 0xffc
 #define CMU_CPU 0x180
+#define CMU_PLL_FRA1 0x024
+#define CMU_PLL_FRA1_CFG 0x064
+#define CMU_PLL_FRAC_ENABLE BIT(20)
+#define CMU_PLL_FRAC_MASK 0x1ffff
 #define CMU_AUTHORIZED BIT(16)
 #define CMU_RESET_N BIT(24)
 #define CMU_MODULE BIT(16)
@@ -52,6 +56,8 @@ static const CMUClock clocks[] = {
     { "sdmc0", 0x480, CMU_PRE | CMU_MODULE | CMU_AHB, 0x20, 4 },
     { "sdmc1", 0x484, CMU_PRE | CMU_MODULE | CMU_AHB, 0x20, 4 },
     { "syscfg", 0x800, CMU_APB },
+    { "i2s0-bus", 0x820, CMU_APB },
+    { "i2s0-module", 0x820, CMU_PRE | CMU_MODULE, CMU_PLL_FRA1, 6 },
     { "gpio", 0x83c, CMU_AHB },
     { "uart0", 0x840, CMU_PRE | CMU_MODULE | CMU_APB, 4, 6 },
     { "uart1", 0x844, CMU_PRE | CMU_MODULE | CMU_APB, 4, 6 },
@@ -113,6 +119,7 @@ static uint64_t cmu_pll_rate(ArtInChipCMUV32State *s, unsigned offset)
     unsigned n = extract32(gen, 8, 8) + 1;
     unsigned m = extract32(gen, 4, 2) + 1;
     unsigned p = extract32(gen, 0, 1) + 1;
+    uint64_t rate;
 
     if (!(gen & BIT(20))) {
         return HOSC;
@@ -123,7 +130,16 @@ static uint64_t cmu_pll_rate(ArtInChipCMUV32State *s, unsigned offset)
     if (offset < 0x20 && !(gen & BIT(19))) {
         m = 1;
     }
-    return HOSC * n / m / p;
+    rate = HOSC * n / (m * p);
+    if (offset == CMU_PLL_FRA1) {
+        uint32_t cfg = s->regs[CMU_PLL_FRA1_CFG / 4];
+
+        if (cfg & CMU_PLL_FRAC_ENABLE) {
+            rate += HOSC * (cfg & CMU_PLL_FRAC_MASK) /
+                    (m * p * CMU_PLL_FRAC_MASK);
+        }
+    }
+    return rate;
 }
 
 static void cmu_update(ArtInChipCMUV32State *s)
