@@ -3646,6 +3646,7 @@ static void test_de_page_flip(void)
     qtest_writel(qts, DE + 0x1028, 8);
     qtest_writel(qts, DE + 0x1060, first);
     qtest_writel(qts, DE + 0x10110, 1);
+    qtest_writel(qts, DE + 0x1010c, 0x1fff);
     qtest_writel(qts, DE + 0x10100, 1);
     qtest_writel(qts, DE + 0x10104, BIT(5) | BIT(4));
     qtest_clock_step(qts, 1000000);

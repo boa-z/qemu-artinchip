@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "qemu/osdep.h"
+#include "qemu/host-utils.h"
 #include "qemu/timer.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
@@ -30,6 +31,7 @@
 #define DE_TIMING_CTRL 0x10100
 #define DE_TIMING_INT 0x10104
 #define DE_TIMING_STATUS 0x10108
+#define DE_TIMING_LINE 0x1010c
 #define DE_TIMING_SIZE 0x10110
 #define DE_H_PORCH 0x10114
 #define DE_V_PORCH 0x10118
@@ -38,6 +40,7 @@
 #define DE_ENABLE BIT(0)
 #define DE_DISPLAY_MODE_MASK (3U << 8)
 #define DE_VBLANK BIT(0)
+#define DE_LINE BIT(1)
 #define DE_UNDERFLOW BIT(2)
 #define DE_CMD_DONE BIT(4)
 #define DE_CMD_ERROR BIT(5)
@@ -61,6 +64,7 @@ struct ArtInChipDEV20State {
     Clock *clock;
     Clock *pixel_clock;
     QEMUTimer frame_timer;
+    QEMUTimer line_timer;
     qemu_irq top_irq;
     qemu_irq port_irq;
     QemuConsole *console;
@@ -331,7 +335,7 @@ static bool de_v20_draw_rect(DisplaySurface *surface, const uint32_t *layer,
     return true;
 }
 
-static uint64_t de_v20_period(ArtInChipDEV20State *s)
+static uint64_t de_v20_period(ArtInChipDEV20State *s, uint64_t *line_delay)
 {
     uint32_t size = s->regs[DE_TIMING_SIZE / 4];
     uint32_t hporch = s->regs[DE_H_PORCH / 4];
@@ -343,6 +347,8 @@ static uint64_t de_v20_period(ArtInChipDEV20State *s)
     uint64_t vertical = extract32(size, 16, 13) + 1 +
         extract32(vporch, 0, 13) + extract32(vporch, 16, 13) +
         extract32(sync, 16, 11);
+    unsigned line = extract32(s->regs[DE_TIMING_LINE / 4], 0, 13);
+    uint64_t period;
 
     if (!clock_is_enabled(s->clock) || !clock_is_enabled(s->pixel_clock) ||
         !(s->regs[DE_CTRL / 4] & DE_ENABLE) ||
@@ -350,8 +356,13 @@ static uint64_t de_v20_period(ArtInChipDEV20State *s)
         !(s->regs[DE_TIMING_CTRL / 4] & BIT(0))) {
         return 0;
     }
-    return MAX(clock_ticks_to_ns(s->pixel_clock, horizontal * vertical),
-               SCALE_MS);
+    period = MAX(clock_ticks_to_ns(s->pixel_clock, horizontal * vertical),
+                 SCALE_MS);
+    if (line_delay) {
+        *line_delay = line < vertical ? muldiv64(period, line, vertical) :
+                      period;
+    }
+    return period;
 }
 
 static bool de_v20_scanout(ArtInChipDEV20State *s)
@@ -365,7 +376,7 @@ static bool de_v20_scanout(ArtInChipDEV20State *s)
     DisplaySurface *surface;
     bool success = true;
 
-    if (!de_v20_period(s) || !s->output_enabled) {
+    if (!de_v20_period(s, NULL) || !s->output_enabled) {
         surface = qemu_console_surface(s->console);
         memset(surface_data(surface), 0,
                surface_stride(surface) * surface_height(surface));
@@ -415,39 +426,58 @@ static bool de_v20_scanout(ArtInChipDEV20State *s)
 
 static void de_v20_schedule(ArtInChipDEV20State *s)
 {
-    uint64_t delay = de_v20_period(s);
+    uint64_t line_delay;
+    uint64_t delay = de_v20_period(s, &line_delay);
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     uint32_t cmd = s->regs[DE_CMD_CONFIG / 4];
 
+    timer_del(&s->line_timer);
+    if (delay && line_delay && line_delay < delay) {
+        timer_mod(&s->line_timer, now + line_delay);
+    }
     if (!delay && clock_is_enabled(s->clock) &&
         (s->regs[DE_CTRL / 4] & DE_ENABLE) &&
         (cmd & DE_CMD_READY) && (cmd & DE_CMD_LENGTH_MASK)) {
         delay = 1;
     }
     if (delay) {
-        timer_mod(&s->frame_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
-                  delay);
+        timer_mod(&s->frame_timer, now + delay);
     } else {
         timer_del(&s->frame_timer);
         s->redraw = true;
     }
 }
 
+static void de_v20_line(void *opaque)
+{
+    ArtInChipDEV20State *s = opaque;
+
+    s->regs[DE_TIMING_STATUS / 4] |= DE_LINE;
+    de_v20_irq(s);
+}
+
 static void de_v20_frame(void *opaque)
 {
     ArtInChipDEV20State *s = opaque;
-    bool vblank = de_v20_period(s);
+    uint64_t line_delay;
+    bool vblank = de_v20_period(s, &line_delay);
 
     if (s->regs[DE_CMD_CONFIG / 4] & DE_CMD_READY) {
-        bool success = s->regs[DE_CMD_CONFIG / 4] & DE_CMD_LENGTH_MASK ?
-                       de_v20_cmdq(s) :
-                       vblank && (s->regs[DE_CONFIG_UPDATE / 4] &
-                                  DE_UPDATE_ENABLE);
+        bool direct = !(s->regs[DE_CMD_CONFIG / 4] & DE_CMD_LENGTH_MASK);
+        bool success = direct ? vblank && (s->regs[DE_CONFIG_UPDATE / 4] &
+                                           DE_UPDATE_ENABLE) : de_v20_cmdq(s);
 
+        if (success && direct) {
+            s->regs[DE_CONFIG_UPDATE / 4] &= ~DE_UPDATE_ENABLE;
+        }
         s->regs[DE_CMD_CONFIG / 4] &= ~DE_CMD_READY;
         s->regs[DE_TIMING_STATUS / 4] |= success ? DE_CMD_DONE : DE_CMD_ERROR;
     }
     if (vblank) {
         s->regs[DE_TIMING_STATUS / 4] |= DE_VBLANK;
+        if (!line_delay) {
+            s->regs[DE_TIMING_STATUS / 4] |= DE_LINE;
+        }
     }
     if (!de_v20_scanout(s)) {
         s->regs[DE_TIMING_STATUS / 4] |= DE_UNDERFLOW;
@@ -521,6 +551,19 @@ static void de_v20_write(void *opaque, hwaddr offset, uint64_t value,
         offset == DE_V_PORCH || offset == DE_SYNC ||
         (offset == DE_CMD_CONFIG && !timer_pending(&s->frame_timer))) {
         de_v20_schedule(s);
+    } else if (offset == DE_TIMING_LINE && timer_pending(&s->frame_timer)) {
+        uint64_t line_delay;
+        uint64_t period = de_v20_period(s, &line_delay);
+
+        timer_del(&s->line_timer);
+        if (period && line_delay && line_delay < period) {
+            int64_t deadline = timer_expire_time_ns(&s->frame_timer) -
+                               (period - line_delay);
+
+            if (deadline > qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)) {
+                timer_mod(&s->line_timer, deadline);
+            }
+        }
     }
     de_v20_irq(s);
 }
@@ -548,6 +591,14 @@ static void de_v20_reset_input(void *opaque, int index, int level)
     }
 }
 
+static int de_v20_pre_load(void *opaque)
+{
+    ArtInChipDEV20State *s = opaque;
+
+    timer_del(&s->line_timer);
+    return 0;
+}
+
 static int de_v20_post_load(void *opaque, int version)
 {
     ArtInChipDEV20State *s = opaque;
@@ -557,15 +608,38 @@ static int de_v20_post_load(void *opaque, int version)
     return 0;
 }
 
+static bool de_v20_line_pending(void *opaque)
+{
+    ArtInChipDEV20State *s = opaque;
+
+    return timer_pending(&s->line_timer);
+}
+
+static const VMStateDescription vmstate_de_v20_line = {
+    .name = TYPE_ARTINCHIP_DE_V20 "/line-compare",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = de_v20_line_pending,
+    .fields = (const VMStateField[]) {
+        VMSTATE_TIMER(line_timer, ArtInChipDEV20State),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_de_v20 = {
     .name = TYPE_ARTINCHIP_DE_V20,
     .version_id = 1,
     .minimum_version_id = 1,
+    .pre_load = de_v20_pre_load,
     .post_load = de_v20_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, ArtInChipDEV20State, DE_SIZE / 4),
         VMSTATE_TIMER(frame_timer, ArtInChipDEV20State),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_de_v20_line,
+        NULL,
     },
 };
 
@@ -586,6 +660,7 @@ static void de_v20_init(Object *obj)
     s->pixel_clock = qdev_init_clock_in(dev, "pixel-clock", de_v20_clock, s,
                                        ClockUpdate);
     timer_init_ns(&s->frame_timer, QEMU_CLOCK_VIRTUAL, de_v20_frame, s);
+    timer_init_ns(&s->line_timer, QEMU_CLOCK_VIRTUAL, de_v20_line, s);
     qdev_init_gpio_in_named(dev, de_v20_reset_input, "reset", 1);
     qdev_init_gpio_in_named(dev, de_v20_output, "output-enable", 1);
     sysbus_init_irq(sbd, &s->top_irq);
