@@ -57,6 +57,7 @@
 #define CMU_UART_LAST (CMU_UART0 + 4 * (CMU_UART_COUNT - 1))
 #define CMU_LCD0 0x880
 #define CMU_DSI0 0x888
+#define CMU_DVP 0x890
 #define CMU_DPHY0 0x8b8
 #define CMU_DE 0x8c0
 #define CMU_ARTVG 0x8c4
@@ -159,6 +160,7 @@ struct ArtInChipCMUV31State {
     Clock *disp0_pixel;
     Clock *lcd0;
     Clock *dsi0;
+    Clock *dvp;
     Clock *dphy0;
     Clock *gtc;
     Clock *pwmcs;
@@ -191,6 +193,7 @@ struct ArtInChipCMUV31State {
     qemu_irq de_reset;
     qemu_irq lcd0_reset;
     qemu_irq dsi0_reset;
+    qemu_irq dvp_reset;
     qemu_irq dphy0_reset;
     qemu_irq pwmcs_reset;
     qemu_irq mtop_reset;
@@ -348,6 +351,7 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     uint32_t apb_gates = CMU_APB | CMU_RESET_N;
     uint32_t audio = s->regs[CMU_AUDIO / 4];
     uint32_t ve = s->regs[CMU_VE / 4];
+    uint32_t dvp = s->regs[CMU_DVP / 4];
     uint32_t artvg = s->regs[CMU_ARTVG / 4];
     uint32_t ce = s->regs[CMU_CE / 4];
     uint32_t audio_gates = CMU_PRE | CMU_MODULE | CMU_RESET_N;
@@ -487,6 +491,9 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     qemu_set_irq(s->ve_reset, !(ve & CMU_RESET_N));
     clock_update_hz(s->ve, (ve & CMU_ENGINE_GATES) == CMU_ENGINE_GATES ?
                     pll_int1 / (extract32(ve, 0, 3) + 1) : 0);
+    clock_update_hz(s->dvp, (dvp & CMU_ENGINE_GATES) == CMU_ENGINE_GATES ?
+                    pll_int1 / (extract32(dvp, 0, 3) + 1) : 0);
+    qemu_set_irq(s->dvp_reset, !(dvp & CMU_RESET_N));
     qemu_set_irq(s->artvg_reset, !(artvg & CMU_RESET_N));
     clock_update_hz(s->artvg,
                     (artvg & CMU_ENGINE_GATES) == CMU_ENGINE_GATES ?
@@ -675,6 +682,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
     case CMU_DE:
     case CMU_ARTVG:
     case CMU_VE:
+    case CMU_DVP:
         if (!s->rt_domain) {
             value &= CMU_ENGINE_GATES | MAKE_64BIT_MASK(0, 3) |
                      (offset == CMU_DE ? BIT(12) : 0);
@@ -771,6 +779,7 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
                            offset == CMU_VE || offset == CMU_ARTVG ||
                            offset == CMU_DE || offset == CMU_LCD0 ||
                            offset == CMU_DSI0 ||
+                           offset == CMU_DVP ||
                            offset == CMU_DPHY0 || offset == CMU_DISP0_SCLK ||
                            offset == CMU_DISP0_PIX || offset == CMU_PLL_INT0 ||
                            offset == CMU_DPLL0 || offset == CMU_DPLL0_CFG1 ||
@@ -842,6 +851,7 @@ static void cmu_v31_init(Object *obj)
     s->disp0_pixel = qdev_init_clock_out(dev, "disp0-pixel");
     s->lcd0 = qdev_init_clock_out(dev, "lcd0");
     s->dsi0 = qdev_init_clock_out(dev, "dsi0");
+    s->dvp = qdev_init_clock_out(dev, "dvp");
     s->dphy0 = qdev_init_clock_out(dev, "dphy0");
     s->gtc = qdev_init_clock_out(dev, "gtc");
     s->pwmcs = qdev_init_clock_out(dev, "pwmcs");
@@ -924,6 +934,7 @@ static void cmu_v31_init(Object *obj)
     qdev_init_gpio_out_named(dev, &s->de_reset, "de-reset", 1);
     qdev_init_gpio_out_named(dev, &s->lcd0_reset, "lcd0-reset", 1);
     qdev_init_gpio_out_named(dev, &s->dsi0_reset, "dsi0-reset", 1);
+    qdev_init_gpio_out_named(dev, &s->dvp_reset, "dvp-reset", 1);
     qdev_init_gpio_out_named(dev, &s->dphy0_reset, "dphy0-reset", 1);
     qdev_init_gpio_out_named(dev, &s->pwmcs_reset, "pwmcs-reset", 1);
     qdev_init_gpio_out_named(dev, &s->mtop_reset, "mtop-reset", 1);

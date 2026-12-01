@@ -14,6 +14,7 @@
 #include "hw/display/artinchip_de_v20.h"
 #include "hw/display/artinchip_dphy.h"
 #include "hw/display/artinchip_dsi.h"
+#include "hw/display/artinchip_dvp.h"
 #include "hw/display/artinchip_rgb.h"
 #include "hw/display/artinchip_ve.h"
 #include "hw/dma/artinchip_dma.h"
@@ -127,6 +128,8 @@
 #define D33X_CODEC_ADC_DMA 112
 #define D33X_VE_BASE 0x18c00000
 #define D33X_VE_IRQ 138
+#define D33X_DVP_BASE 0x18830000
+#define D33X_DVP_IRQ 131
 #define D33X_ARTVG_BASE 0x18b00000
 #define D33X_ARTVG_IRQ 137
 #define D33X_DE_BASE 0x18a00000
@@ -450,6 +453,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *tsen = qdev_new(TYPE_ARTINCHIP_TSEN);
     DeviceState *codec = qdev_new(TYPE_ARTINCHIP_CODEC);
     DeviceState *ve = qdev_new(TYPE_ARTINCHIP_VE);
+    DeviceState *dvp = qdev_new(TYPE_ARTINCHIP_DVP);
     DeviceState *artvg = qdev_new(TYPE_ARTINCHIP_ARTVG);
     DeviceState *de = qdev_new(TYPE_ARTINCHIP_DE_V20);
     DeviceState *dsi = qdev_new(TYPE_ARTINCHIP_DSI);
@@ -638,6 +642,17 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(ve), 0, D33X_VE_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(ve), 0,
                        qdev_get_gpio_in(plic, D33X_VE_IRQ));
+
+    object_property_add_child(OBJECT(soc), "dvp", OBJECT(dvp));
+    qdev_prop_set_uint8(dvp, "layout", 21);
+    qdev_prop_set_uint32(dvp, "version", 0);
+    qdev_connect_clock_in(dvp, "clock", qdev_get_clock_out(cmu, "dvp"));
+    qdev_connect_gpio_out_named(cmu, "dvp-reset", 0,
+                               qdev_get_gpio_in_named(dvp, "reset", 0));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dvp), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(dvp), 0, D33X_DVP_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(dvp), 0,
+                       qdev_get_gpio_in(plic, D33X_DVP_IRQ));
 
     object_property_add_child(OBJECT(soc), "artvg", OBJECT(artvg));
     qdev_connect_clock_in(artvg, "clock", qdev_get_clock_out(cmu, "artvg"));
