@@ -39,6 +39,7 @@
 #define CMU_MCAN1 0x454
 #define CMU_MCAN_COUNT 2
 #define CMU_QSPI0 0x460
+#define CMU_QSPI_COUNT 4
 #define CMU_SDMC0 0x470
 #define CMU_SDMC_COUNT 3
 #define CMU_SDMC2 (CMU_SDMC0 + 4 * (CMU_SDMC_COUNT - 1))
@@ -106,7 +107,7 @@ struct ArtInChipCMUV31State {
     SysBusDevice parent_obj;
     MemoryRegion mmio;
     uint32_t regs[CMU_SIZE / 4];
-    Clock *qspi;
+    Clock *qspi[CMU_QSPI_COUNT];
     Clock *ddrc;
     Clock *ddr_phy;
     Clock *usb_dev;
@@ -134,8 +135,8 @@ struct ArtInChipCMUV31State {
     Clock *mtop;
     Clock *i2c[CMU_I2C_COUNT];
     Clock *dma[CMU_DMA_COUNT];
-    qemu_irq qspi_enable;
-    qemu_irq qspi_reset;
+    qemu_irq qspi_enable[CMU_QSPI_COUNT];
+    qemu_irq qspi_reset[CMU_QSPI_COUNT];
     qemu_irq ddr_apb_reset[2];
     qemu_irq usb_dev_reset;
     qemu_irq usb_host_reset[CMU_USB_COUNT];
@@ -296,7 +297,6 @@ static void cmu_v31_update_display(ArtInChipCMUV31State *s, uint64_t pll_int1)
 
 static void cmu_v31_update(ArtInChipCMUV31State *s)
 {
-    uint32_t gate = s->regs[CMU_QSPI0 / 4];
     uint32_t phy_gate = s->regs[CMU_DDR_PHY / 4];
     uint32_t ddr_core = CMU_MODULE | CMU_RESET_N;
     uint32_t adcim = s->regs[CMU_ADCIM / 4];
@@ -362,8 +362,15 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
                         CMU_HOSC_HZ : 0);
         return;
     }
-    clock_update_hz(s->qspi, cmu_v31_gated_rate(fra0, gate,
-                                              CMU_PRE | CMU_MODULE));
+    for (unsigned index = 0; index < CMU_QSPI_COUNT; index++) {
+        uint32_t gate = s->regs[CMU_QSPI0 / 4 + index];
+        uint32_t bus_gates = CMU_AHB | CMU_RESET_N;
+
+        clock_update_hz(s->qspi[index], cmu_v31_gated_rate(fra0, gate,
+                                                CMU_PRE | CMU_MODULE));
+        qemu_set_irq(s->qspi_enable[index], (gate & bus_gates) == bus_gates);
+        qemu_set_irq(s->qspi_reset[index], !(gate & CMU_RESET_N));
+    }
     qemu_set_irq(s->ddr_apb_reset[0],
                  !(s->regs[CMU_DDR / 4] & CMU_APB_RESET_N));
     qemu_set_irq(s->ddr_apb_reset[1],
@@ -405,9 +412,6 @@ static void cmu_v31_update(ArtInChipCMUV31State *s)
     qemu_set_irq(s->mtop_axi_enable, mtop_released && (mtop & CMU_AXI));
     qemu_set_irq(s->mtop_reset, !mtop_released);
     cmu_v31_update_dma(s, ahb_rate);
-    qemu_set_irq(s->qspi_enable, (gate & (CMU_AHB | CMU_RESET_N)) ==
-                 (CMU_AHB | CMU_RESET_N));
-    qemu_set_irq(s->qspi_reset, !(gate & CMU_RESET_N));
     clock_update_hz(s->usb_dev,
                     (s->regs[CMU_USB_DEV / 4] & (CMU_AHB | CMU_RESET_N)) ==
                     (CMU_AHB | CMU_RESET_N) ? ahb_rate : 0);
@@ -632,7 +636,8 @@ static void cmu_v31_write(void *opaque, hwaddr offset, uint64_t value,
                          offset == PRCM_RTC ||
                          offset == PRCM_GTC)) ||
         (offset >= CMU_XPWM0 && offset <= CMU_XPWM3) ||
-        offset == CMU_QSPI0 || offset == CMU_SYSCFG ||
+        (offset >= CMU_QSPI0 && offset < CMU_QSPI0 + 4 * CMU_QSPI_COUNT) ||
+        offset == CMU_SYSCFG ||
         (!s->rt_domain && (offset == CMU_PWMCS || offset == CMU_AHB_CLOCK ||
                            offset == CMU_MTOP || offset == CMU_GPAI ||
                            offset == CMU_AUDIO || offset == CMU_AUD_SCLK ||
@@ -675,7 +680,11 @@ static void cmu_v31_init(Object *obj)
     memory_region_init_io(&s->mmio, obj, &cmu_v31_ops, s,
                           TYPE_ARTINCHIP_CMU_V31, CMU_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->mmio);
-    s->qspi = qdev_init_clock_out(dev, "qspi0");
+    for (unsigned index = 0; index < CMU_QSPI_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("qspi%u", index);
+
+        s->qspi[index] = qdev_init_clock_out(dev, name);
+    }
     s->ddrc = qdev_init_clock_out(dev, "ddrc");
     s->ddr_phy = qdev_init_clock_out(dev, "ddr-phy");
     s->syscfg = qdev_init_clock_out(dev, "syscfg");
@@ -743,8 +752,9 @@ static void cmu_v31_init(Object *obj)
         s->xpwm[index] = qdev_init_clock_out(dev, name);
     }
     qdev_init_gpio_out_named(dev, s->xpwm_reset, "xpwm-reset", CMU_XPWM_COUNT);
-    qdev_init_gpio_out_named(dev, &s->qspi_enable, "qspi0-enable", 1);
-    qdev_init_gpio_out_named(dev, &s->qspi_reset, "qspi0-reset", 1);
+    qdev_init_gpio_out_named(dev, s->qspi_enable, "qspi-enable",
+                            CMU_QSPI_COUNT);
+    qdev_init_gpio_out_named(dev, s->qspi_reset, "qspi-reset", CMU_QSPI_COUNT);
     qdev_init_gpio_out_named(dev, s->ddr_apb_reset, "ddr-apb-reset", 2);
     qdev_init_gpio_out_named(dev, &s->rtc_enable, "rtc-enable", 1);
     qdev_init_gpio_out_named(dev, &s->gtc_reset, "gtc-reset", 1);

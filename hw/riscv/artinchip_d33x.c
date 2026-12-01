@@ -67,6 +67,9 @@
 #define D33X_UART_CLOCK_HZ 60000000
 #define D33X_QSPI0_BASE 0x10400000
 #define D33X_QSPI0_IRQ 80
+#define D33X_QSPI0_DMA 49
+#define D33X_QSPI_COUNT 4
+#define D33X_QSPI_STRIDE 0x1000
 #define D33X_MBOX_APP_BASE 0x104f0000
 #define D33X_MBOX_RT_BASE 0x104f1000
 #define D33X_MBOX_APP_IRQ 88
@@ -213,6 +216,40 @@ static void artinchip_d33x_i2c(ArtInChipD33xState *soc, DeviceState *clock,
     }
 }
 
+static void artinchip_d33x_qspi(ArtInChipD33xState *soc, DeviceState *cmu,
+                               DeviceState *plic, DeviceState *dma)
+{
+    for (unsigned index = 0; index < D33X_QSPI_COUNT; index++) {
+        g_autofree char *name = g_strdup_printf("qspi%u", index);
+        DeviceState *qspi = qdev_new(TYPE_ARTINCHIP_QSPI);
+        SysBusDevice *busdev = SYS_BUS_DEVICE(qspi);
+        hwaddr base = D33X_QSPI0_BASE + index * D33X_QSPI_STRIDE;
+        unsigned port = D33X_QSPI0_DMA + index;
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(qspi));
+        qdev_prop_set_string(qspi, "bus-name", name);
+        qdev_prop_set_bit(qspi, "v34", true);
+        qdev_connect_clock_in(qspi, "clock", qdev_get_clock_out(cmu, name));
+        qdev_connect_gpio_out_named(cmu, "qspi-enable", index,
+                                   qdev_get_gpio_in_named(qspi, "bus-enable",
+                                                          0));
+        qdev_connect_gpio_out_named(cmu, "qspi-reset", index,
+                                   qdev_get_gpio_in_named(qspi, "reset", 0));
+        sysbus_realize_and_unref(busdev, &error_fatal);
+        sysbus_mmio_map(busdev, 0, base);
+        sysbus_connect_irq(busdev, 0,
+                           qdev_get_gpio_in(plic, D33X_QSPI0_IRQ + index));
+        artinchip_dma_set_port(dma, port, base + ARTINCHIP_QSPI_RXD,
+                              base + ARTINCHIP_QSPI_TXD);
+        qdev_connect_gpio_out_named(qspi, "rx-request", 0,
+                                   qdev_get_gpio_in_named(dma, "rx-request",
+                                                          port));
+        qdev_connect_gpio_out_named(qspi, "tx-request", 0,
+                                   qdev_get_gpio_in_named(dma, "tx-request",
+                                                          port));
+    }
+}
+
 static void artinchip_d33x_xpwm(ArtInChipD33xState *soc, DeviceState *cmu,
                                unsigned channel, DeviceState *plic)
 {
@@ -286,7 +323,6 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     ArtInChipD33xState *soc = ARTINCHIP_D33X(dev);
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *plic;
-    DeviceState *qspi = qdev_new(TYPE_ARTINCHIP_QSPI);
     DeviceState *cmu = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
     DeviceState *axicfg = qdev_new(TYPE_ARTINCHIP_AXICFG);
@@ -585,6 +621,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
             artinchip_d33x_i2c(soc, clock_controller, plic, dma, rt);
         }
         if (index == 0) {
+            artinchip_d33x_qspi(soc, cmu, plic, dma);
             artinchip_d33x_uart(soc, plic, dma, false);
             artinchip_d33x_uart(soc, rt_clic ?: plic, dma, true);
             artinchip_dma_set_port(dma, D33X_CODEC_DMA,
@@ -708,19 +745,6 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(sdmc_bus, 0,
                            qdev_get_gpio_in(plic, D33X_SDMC0_IRQ + index));
     }
-
-    object_property_add_child(OBJECT(soc), "qspi0", OBJECT(qspi));
-    qdev_prop_set_string(qspi, "bus-name", "qspi0");
-    qdev_prop_set_bit(qspi, "v34", true);
-    qdev_connect_clock_in(qspi, "clock", qdev_get_clock_out(cmu, "qspi0"));
-    qdev_connect_gpio_out_named(cmu, "qspi0-enable", 0,
-                               qdev_get_gpio_in_named(qspi, "bus-enable", 0));
-    qdev_connect_gpio_out_named(cmu, "qspi0-reset", 0,
-                               qdev_get_gpio_in_named(qspi, "reset", 0));
-    sysbus_realize_and_unref(SYS_BUS_DEVICE(qspi), &error_fatal);
-    sysbus_mmio_map(SYS_BUS_DEVICE(qspi), 0, D33X_QSPI0_BASE);
-    sysbus_connect_irq(SYS_BUS_DEVICE(qspi), 0,
-                       qdev_get_gpio_in(plic, D33X_QSPI0_IRQ));
 }
 
 static const Property artinchip_d33x_properties[] = {
