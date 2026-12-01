@@ -2191,9 +2191,81 @@ static void test_gpai_periodic_alarms(void)
     qtest_quit(qts);
 }
 
+static void test_dvp_capture(void)
+{
+    static const uint8_t frame[] = {
+        10, 30, 11, 31, 12, 32, 13, 33, 14, 34, 15, 35, 16, 36, 17, 37,
+    };
+    const uint32_t dvp = 0x18830000;
+    const uint32_t clock = 0x18020890;
+    const uint32_t pending = 0x20801000 + 57 * 4;
+    const uint32_t luma = PSRAM_BASE + 0x1000;
+    const uint32_t chroma = PSRAM_BASE + 0x2000;
+    g_autofree char *dir = g_dir_make_tmp("d13x-dvp-XXXXXX", NULL);
+    g_autofree char *path = g_build_filename(dir, "video", NULL);
+    QTestState *qts = qtest_initf(
+        "-machine artinchip-d133cbv-nor -bios none "
+        "-chardev socket,id=video,path=%s,server=on,wait=off "
+        "-device digital-video-input,chardev=video,sink=/machine/soc/dvp,"
+        "encoding=bt656,width=4,height=2", path);
+    int fd = unix_connect(path, NULL);
+
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmphex(qtest_readl(qts, dvp + 0xffc), ==, 0);
+    qtest_writel(qts, clock, 0x3100);
+    g_assert_cmphex(qtest_readl(qts, dvp + 0xffc), ==, 0x101);
+    qtest_writel(qts, dvp, 0x2029);
+    qtest_writel(qts, dvp + 0x100, BIT(6) | BIT(2) | BIT(1));
+    qtest_writel(qts, dvp + 0x120, 7 << 16);
+    qtest_writel(qts, dvp + 0x128, 1 << 16);
+    qtest_writel(qts, dvp + 0x140, luma);
+    qtest_writel(qts, dvp + 0x144, chroma);
+    qtest_writel(qts, dvp + 0x150, 8);
+    qtest_writel(qts, dvp + 0x154, 4);
+    qtest_writel(qts, dvp + 0x13c, 1);
+    qtest_writel(qts, dvp + 0x138, 1);
+    g_assert_cmpint(send(fd, frame, sizeof(frame), 0), ==, sizeof(frame));
+    for (unsigned retry = 0; retry < 500; retry++) {
+        if (qtest_readl(qts, dvp + 0x104) & BIT(2)) {
+            break;
+        }
+        g_usleep(1000);
+    }
+    g_assert_cmphex(qtest_readl(qts, dvp + 0x104), ==, BIT(7) | BIT(2));
+    g_assert_cmphex(qtest_readl(qts, luma), ==, 0x0d0c0b0a);
+    g_assert_cmphex(qtest_readl(qts, luma + 8), ==, 0x11100f0e);
+    g_assert_cmphex(qtest_readl(qts, chroma), ==, 0x21201f1e);
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 1);
+    qtest_writel(qts, dvp + 0x104, BIT(2));
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 0);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, dvp + 0x104), ==, BIT(7) | BIT(1));
+    qtest_writel(qts, dvp + 0x104, BIT(7) | BIT(1));
+    qtest_writel(qts, dvp + 0x140, dvp);
+    qtest_writel(qts, dvp + 0x13c, 1);
+    g_assert_cmpint(send(fd, frame, sizeof(frame), 0), ==, sizeof(frame));
+    for (unsigned retry = 0; retry < 500; retry++) {
+        if (qtest_readl(qts, dvp + 0x104) & BIT(6)) {
+            break;
+        }
+        g_usleep(1000);
+    }
+    g_assert_cmphex(qtest_readl(qts, dvp + 0x104), ==, BIT(7) | BIT(6));
+    g_assert_cmphex(qtest_readl(qts, dvp), ==, 0x2029);
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 1);
+    qtest_writel(qts, clock, 0x1100);
+    qtest_writel(qts, clock, 0x3100);
+    g_assert_cmphex(qtest_readl(qts, dvp + 0x104), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 0);
+    close(fd);
+    qtest_quit(qts);
+    rmdir(dir);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
+    qtest_add_func("/artinchip-demo88/dvp-capture", test_dvp_capture);
     qtest_add_func("/artinchip-demo88/gtc-gate", test_gtc_gate);
     qtest_add_func("/artinchip-demo88/syscfg-and-sram", test_syscfg_and_sram);
     qtest_add_func("/artinchip-demo88/ce-aes", test_ce_aes);
