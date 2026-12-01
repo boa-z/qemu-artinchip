@@ -122,7 +122,8 @@ static void canfd_receive_frame(D12PCanFd *s, const qemu_can_frame *frame)
              (rtr ? CANFD_FORMAT_RTR : 0) | (fd ? CANFD_FORMAT_FD : 0) |
              ((frame->flags & QEMU_CAN_FRMF_BRS) ? CANFD_FORMAT_BRS : 0);
     memset(s->rx, 0, sizeof(s->rx));
-    stl_le_p(&s->rx[0], id | ((frame->flags & QEMU_CAN_FRMF_ESI) ? CANFD_ESI : 0));
+    stl_le_p(&s->rx[0], id | ((frame->flags & QEMU_CAN_FRMF_ESI) ?
+                              CANFD_ESI : 0));
     stl_le_p(&s->rx[4], format);
     if (!rtr) {
         memcpy(&s->rx[8], frame->data, length);
@@ -259,9 +260,11 @@ static void canfd_write_byte(D12PCanFd *s, unsigned offset, uint8_t value)
     case CANFD_ACODE ... CANFD_ACODE + 3:
         if (*canfd_reg(s, CANFD_CFG) & CANFD_CFG_RESET) {
             unsigned selector = *canfd_reg(s, CANFD_ACFCTRL);
-            uint32_t *selected = &s->filter[!!(selector & BIT(5))][selector & 15];
+            uint32_t *selected = &s->filter[!!(selector & BIT(5))]
+                                          [selector & 15];
 
-            *selected = deposit32(*selected, 8 * (offset - CANFD_ACODE), 8, value);
+            *selected = deposit32(*selected, 8 * (offset - CANFD_ACODE),
+                                  8, value);
         }
         break;
     case CANFD_EALCAP:
@@ -281,7 +284,8 @@ static uint64_t canfd_read(void *opaque, hwaddr offset, unsigned size)
 
     if (clock_is_enabled(s->clk)) {
         for (unsigned index = 0; index < size; index++) {
-            result |= (uint64_t)canfd_read_byte(s, offset + index) << (8 * index);
+            result |= (uint64_t)canfd_read_byte(s, offset + index) <<
+                      (8 * index);
         }
     }
     return result;
@@ -343,7 +347,8 @@ static void canfd_init(Object *obj)
     s->clk = qdev_init_clock_in(DEVICE(s), "clock", canfd_clock_update,
                                s, ClockUpdate);
     qdev_init_gpio_in_named(DEVICE(s), canfd_reset_input, "reset", 1);
-    memory_region_init_io(&s->mmio, obj, &canfd_ops, s, TYPE_D12P_CANFD, 0x10000);
+    memory_region_init_io(&s->mmio, obj, &canfd_ops, s,
+                          TYPE_D12P_CANFD, 0x10000);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->mmio);
     sysbus_init_irq(SYS_BUS_DEVICE(s), &s->irq);
 }
@@ -401,12 +406,14 @@ static void canfd_class_init(ObjectClass *klass, const void *data)
     RESETTABLE_CLASS(klass)->phases.hold = canfd_reset;
 }
 
-static const TypeInfo canfd_types[] = {{
-    .name = TYPE_D12P_CANFD,
-    .parent = TYPE_SYS_BUS_DEVICE,
-    .instance_size = sizeof(D12PCanFd),
-    .instance_init = canfd_init,
-    .class_init = canfd_class_init,
-}};
+static const TypeInfo canfd_types[] = {
+    {
+        .name = TYPE_D12P_CANFD,
+        .parent = TYPE_SYS_BUS_DEVICE,
+        .instance_size = sizeof(D12PCanFd),
+        .instance_init = canfd_init,
+        .class_init = canfd_class_init,
+    },
+};
 
 DEFINE_TYPES(canfd_types)
