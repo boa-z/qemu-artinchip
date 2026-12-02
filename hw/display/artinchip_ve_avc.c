@@ -2,7 +2,7 @@
 #include <libavcodec/avcodec.h>
 #include "qemu/bitops.h"
 #include "qemu/log.h"
-#include "system/dma.h"
+#include "artinchip_graphics_dma.h"
 #include "artinchip_ve_avc.h"
 #include "artinchip_ve_jpeg.h"
 
@@ -323,8 +323,8 @@ static uint8_t *avc_read_input(const uint32_t *input, unsigned prefix)
     }
     tail = MIN(size + prefix, end - address + 1);
     head = size + prefix - tail;
-    if (!artinchip_ve_dma_range(address, tail, false) ||
-        (head && !artinchip_ve_dma_range(base, head, false))) {
+    if (!artinchip_graphics_ram32(address, tail, false) ||
+        (head && !artinchip_graphics_ram32(base, head, false))) {
         return NULL;
     }
     data = g_try_malloc(size + prefix);
@@ -401,7 +401,7 @@ static bool avc_picture(const uint32_t *pic, uint32_t sps, unsigned width,
         unsigned pitch = stride >> planar;
         unsigned rows = height >> !!plane;
 
-        if (!artinchip_ve_dma_range(pic[2 + plane],
+        if (!artinchip_graphics_ram32(pic[2 + plane],
                                    (rows - 1) * pitch + bytes, write)) {
             return false;
         }

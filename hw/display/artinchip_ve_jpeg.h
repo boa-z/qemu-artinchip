@@ -63,8 +63,6 @@ typedef struct ArtInChipVEJPEG {
     uint32_t enc_quant[JPG_QUANT_BYTES];
 } ArtInChipVEJPEG;
 
-bool artinchip_ve_dma_range(hwaddr address, hwaddr size, bool write);
-
 #ifdef CONFIG_ARTINCHIP_VE_JPEG
 bool artinchip_ve_decode_jpeg(const ArtInChipVEJPEG *s, uint32_t rgb_control);
 bool artinchip_ve_encode_jpeg(ArtInChipVEJPEG *s);

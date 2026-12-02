@@ -7,7 +7,7 @@
 #include "qemu/bitops.h"
 #include "qemu/log.h"
 #include "system/address-spaces.h"
-#include "system/dma.h"
+#include "artinchip_graphics_dma.h"
 #include "artinchip_pixel.h"
 #include "artinchip_ve_jpeg.h"
 
@@ -230,7 +230,7 @@ static bool jpeg_rgb_layout(VEJPEGDecode *job, hwaddr address, unsigned stride,
     plane->address = address + x_offset + (hwaddr)y_offset * stride;
     plane->stride = stride;
     return stride >= x_offset + row_bytes &&
-           artinchip_ve_dma_range(plane->address, row_bytes +
+           artinchip_graphics_ram32(plane->address, row_bytes +
                                   (height - 1) * stride, true);
 }
 
@@ -361,7 +361,7 @@ static bool jpeg_job_layout(const ArtInChipVEJPEG *s, VEJPEGDecode *job)
         plane->address = (hwaddr)s->pic[5 * frame + 2 + comp] + x_offset +
                          (hwaddr)y_offset * plane->stride;
         if (plane->stride < x_offset + row_bytes ||
-            !artinchip_ve_dma_range(plane->address, row_bytes +
+            !artinchip_graphics_ram32(plane->address, row_bytes +
                                     (plane->height - 1) * plane->stride,
                                     true)) {
             return false;
@@ -575,7 +575,7 @@ bool artinchip_ve_decode_jpeg(const ArtInChipVEJPEG *s, uint32_t rgb_control)
     }
     if ((start & 7) || (offset & 7) || offset >= 64 || source >= end ||
         end - source > JPEG_MAX_INPUT ||
-        !artinchip_ve_dma_range(source, end - source, false)) {
+        !artinchip_graphics_ram32(source, end - source, false)) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "artinchip-ve: invalid JPEG stream window\n");
         return false;
@@ -722,7 +722,7 @@ static bool jpeg_encode_layout(const ArtInChipVEJPEG *s, VEJPEGEncode *job)
         plane->width = jpeg->image_width / plane_sub;
         plane->height = DIV_ROUND_UP(jpeg->image_height, comp ? vsub : 1);
         plane->stride = stride / plane_sub * channels;
-        if (!artinchip_ve_dma_range(plane->address,
+        if (!artinchip_graphics_ram32(plane->address,
                                   (plane->height - 1) * plane->stride +
                                   plane->width * channels, false)) {
             return false;
@@ -916,7 +916,7 @@ bool artinchip_ve_encode_jpeg(ArtInChipVEJPEG *s)
         offset = jpeg_scan_offset(job);
         size = job->output_size - offset;
         if (offset && size <= end - start &&
-            artinchip_ve_dma_range(start, size, true) &&
+            artinchip_graphics_ram32(start, size, true) &&
             dma_memory_write(&address_space_memory, start, job->output + offset,
                              size, attrs) == MEMTX_OK) {
             regs[JPG_STREAM_WRITE_PTR / 4] += size;
