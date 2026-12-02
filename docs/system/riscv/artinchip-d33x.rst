@@ -146,6 +146,9 @@ fully and partially clipped transfers. The precise silicon edge behavior
 remains unverified. LVGL aliases the background and output buffers. A
 hardware test with distinct background and output buffers can distinguish
 preserved output pixels from a transparent sample blended with the background.
+ARTVG migration version 2 requires the same clip setting on both ends. The
+version 1 stream omits this setting. The affine QTest migrates a pending
+completion interrupt and checks the subsequent pixels and IRQ acknowledgement.
 
 Before DE line events were modeled, ARTVG rendered into guest RAM while
 the MPP display server was blocked in

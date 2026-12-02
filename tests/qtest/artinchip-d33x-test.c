@@ -3175,8 +3175,9 @@ static void artvg_check_odd_crop(QTestState *qts, uint32_t input,
 static void test_artvg(const void *opaque)
 {
     bool affine_clip = GPOINTER_TO_INT(opaque);
-    QTestState *qts = qtest_init(affine_clip ? MACHINE
-        " -global artinchip-artvg.experimental-affine-clip=on" : MACHINE);
+    const char *machine = affine_clip ? MACHINE
+        " -global artinchip-artvg.experimental-affine-clip=on" : MACHINE;
+    QTestState *qts = qtest_init(machine);
     const uint32_t output = DDR + 0x1000;
     const uint32_t input = DDR + 0x2000;
     const uint32_t lut = DDR + 0x3000;
@@ -3347,6 +3348,13 @@ static void test_artvg(const void *opaque)
         g_assert_cmphex(qtest_readl(qts, addr + 12), ==, 0x5a5a5a5a);
     }
     artvg_submit(qts, affine, ARRAY_SIZE(affine), 0);
+    if (affine_clip) {
+        QTestState *target = qtest_initf("%s -incoming defer", machine);
+
+        artinchip_migrate(qts, target);
+        qtest_quit(qts);
+        qts = target;
+    }
     artvg_complete(qts, 1);
     g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff000003);
     g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff000001);
@@ -3474,6 +3482,12 @@ static void test_artvg(const void *opaque)
     qtest_writel(qts, CMU + 0x8c4, gate & ~BIT(24));
     qtest_writel(qts, CMU + 0x8c4, gate);
     g_assert_cmphex(qtest_readl(qts, ARTVG + 0x130), ==, 0);
+    if (affine_clip) {
+        QTestState *target = qtest_init(MACHINE " -incoming defer");
+
+        artinchip_migrate_expect_rejection(qts, target);
+        qtest_quit(target);
+    }
     qtest_quit(qts);
 }
 

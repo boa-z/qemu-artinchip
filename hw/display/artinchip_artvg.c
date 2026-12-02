@@ -64,7 +64,7 @@ struct ArtInChipARTVGState {
     MemoryRegion mmio;
     Clock *clock;
     qemu_irq irq;
-    bool experimental_affine_clip;
+    uint32_t experimental_affine_clip;
     uint32_t regs[VG_MMIO_SIZE / 4];
 };
 
@@ -710,11 +710,13 @@ static int vg_post_load(void *opaque, int version)
 
 static const VMStateDescription vmstate_vg = {
     .name = TYPE_ARTINCHIP_ARTVG,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = vg_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, ArtInChipARTVGState, VG_MMIO_SIZE / 4),
+        VMSTATE_UINT32_EQUAL_V(experimental_affine_clip, ArtInChipARTVGState,
+                               2),
         VMSTATE_END_OF_LIST()
     },
 };
@@ -737,8 +739,8 @@ static void vg_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
     static const Property properties[] = {
-        DEFINE_PROP_BOOL("experimental-affine-clip", ArtInChipARTVGState,
-                         experimental_affine_clip, false),
+        DEFINE_PROP_BIT("experimental-affine-clip", ArtInChipARTVGState,
+                        experimental_affine_clip, 0, false),
     };
 
     device_class_set_props(dc, properties);
