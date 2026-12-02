@@ -3083,6 +3083,95 @@ static void artvg_complete(QTestState *qts, unsigned status)
     g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, 0);
 }
 
+static void artvg_check_single_plane(QTestState *qts, uint32_t input,
+                                     uint32_t output)
+{
+    static const uint32_t packed_rows[][2] = {
+        { 0xae3c5510, 0x80eb8064 },
+        { 0x553cae10, 0x80eb8064 },
+        { 0x3cae1055, 0xeb806480 },
+        { 0x3c5510ae, 0xeb806480 },
+    };
+    static const uint32_t color_spaces[] = {
+        0xff7c1e00, 0xff852300, 0xff7c2900, 0xff842e00,
+    };
+    uint32_t commands[] = {
+        0x00100020, 0, 0x00020002, 12, 0, input, CMU, CMU, 0,
+        0x01000020, 0, 0x00020002, 16, 1, output, 0, 0, 0,
+        0x00d00005, 0,
+    };
+
+    for (unsigned order = 0; order < ARRAY_SIZE(packed_rows); order++) {
+        qtest_writel(qts, input, packed_rows[order][0]);
+        qtest_writel(qts, input + 12, packed_rows[order][1]);
+        commands[1] = ((0x26 + order) << 8) | BIT(6) | 1;
+        artvg_submit(qts, commands, ARRAY_SIZE(commands), 0);
+        artvg_complete(qts, 1);
+        g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff490000);
+        g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff7c1e00);
+        g_assert_cmphex(qtest_readl(qts, output + 20), ==, 0xff616161);
+        g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xfffefefe);
+    }
+    for (unsigned mode = 0; mode < ARRAY_SIZE(color_spaces); mode++) {
+        commands[1] = (0x29 << 8) | BIT(6) | (mode << 2) | 1;
+        artvg_submit(qts, commands, ARRAY_SIZE(commands), 0);
+        artvg_complete(qts, 1);
+        g_assert_cmphex(qtest_readl(qts, output + 8), ==, color_spaces[mode]);
+    }
+    commands[3] = 3;
+    artvg_submit(qts, commands, ARRAY_SIZE(commands), 0);
+    artvg_complete(qts, 2);
+    g_assert_cmphex(qtest_readl(qts, output + 8), ==, color_spaces[3]);
+
+    qtest_writew(qts, input + 1, 0x3c10);
+    qtest_writew(qts, input + 13, 0xeb64);
+    commands[1] = (0x2a << 8) | BIT(6) | 1;
+    commands[3] = 12;
+    commands[5] = input + 1;
+    artvg_submit(qts, commands, ARRAY_SIZE(commands), 0);
+    artvg_complete(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff000000);
+    g_assert_cmphex(qtest_readl(qts, output + 8), ==, 0xff333333);
+    g_assert_cmphex(qtest_readl(qts, output + 20), ==, 0xff616161);
+    g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xfffefefe);
+}
+
+static void artvg_check_odd_crop(QTestState *qts, uint32_t input,
+                                 uint32_t chroma, uint32_t output)
+{
+    const uint32_t commands[] = {
+        0x00100020, (0x20 << 8) | BIT(6) | 1, 0x00030003, 0x0008000c, 0,
+        input + 13, chroma, chroma + 16, 0,
+        0x01000020, 0, 0x00030003, 16, 0, output, 0, 0, 0,
+        0x00d00005, 0,
+    };
+    static const uint32_t pixels[][3] = {
+        { 0xffab4d0b, 0xff7c1e00, 0xff616161 },
+        { 0xff7c1e00, 0xffab4d0b, 0xff333333 },
+        { 0xff616161, 0xff333333, 0xffab4d0b },
+    };
+
+    for (unsigned row = 0; row < 4; row++) {
+        qtest_writel(qts, input + 12 * row,
+                     row % 2 ? 0x643c643c : 0x3c643c64);
+    }
+    qtest_writew(qts, chroma, 0x8055);
+    qtest_writew(qts, chroma + 8, 0x5580);
+    qtest_writew(qts, chroma + 16, 0x80ae);
+    qtest_writew(qts, chroma + 24, 0xae80);
+    qtest_memset(qts, output, 0xda, 48);
+    artvg_submit(qts, commands, ARRAY_SIZE(commands), 0);
+    artvg_complete(qts, 1);
+    for (unsigned row = 0; row < ARRAY_SIZE(pixels); row++) {
+        for (unsigned col = 0; col < ARRAY_SIZE(pixels[row]); col++) {
+            g_assert_cmphex(qtest_readl(qts, output + 16 * row + 4 * col),
+                            ==, pixels[row][col]);
+        }
+        g_assert_cmphex(qtest_readl(qts, output + 16 * row + 12),
+                        ==, 0xdadadada);
+    }
+}
+
 static void test_artvg(const void *opaque)
 {
     bool affine_clip = GPOINTER_TO_INT(opaque);
@@ -3361,6 +3450,9 @@ static void test_artvg(const void *opaque)
     artvg_submit(qts, planar, ARRAY_SIZE(planar), 0);
     artvg_complete(qts, 2);
     g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0x12345678);
+
+    artvg_check_odd_crop(qts, input, lut, output);
+    artvg_check_single_plane(qts, input, output);
 
     artvg_submit(qts, gradient, ARRAY_SIZE(gradient), 0);
     artvg_complete(qts, 1);

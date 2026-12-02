@@ -630,7 +630,26 @@ color space and range. QTest covers NV12, NV21, planar 4:2:0, 4:2:2 and
 diagnostic kernel, userspace probes of NV12 and YUV420P use the SDK
 library to blit to a DRM framebuffer. The YUV420P probe compares all 2,048
 DMA pixels and all 614,400 panel pixels. The conversion uses fixed-point BT.601 and
-BT.709 matrices. Silicon rounding and chroma filtering need validation.
+BT.709 matrices. CSC3 also accepts single-plane YUV400 and the four packed
+4:2:2 byte orders, using complete two-pixel groups. QTest checks the
+unused plane addresses, short packed strides and all four CSC3 modes.
+
+The SDK ``get_crop_phy_addr()`` in ``aic-mpp/artvg/artvg.c`` adds the
+source crop offset to each DMA address before submitting the command.
+For planar 4:2:0 it divides both origin coordinates by two for the
+chroma planes. A diagnostic SDK run used a 64 by 32 source with alternating
+luma (60 and 100) and alternating chroma pairs (85, 174) and (128, 128).
+With a 63 by 31 crop starting at (1, 1), the SDK library blitted to
+(3, 5) in the DRM framebuffer. All 1,953 DMA pixels and 614,400 scanout
+pixels matched a crop-relative nearest-neighbour reference. A packed UYVY
+crop of 62 by 31 at (2, 1) matched all 1,922 DMA pixels and the scanout.
+For a board comparison, repeat the planar pattern with origins (0, 0),
+(1, 0), (0, 1) and (1, 1). Record the three command addresses, source
+stride and DMA output before display conversion. At limited-range BT.601,
+neutral chroma and luma 235 produce RGB (254, 254, 254) with the model's
+truncation. This pixel distinguishes rounding to nearest (255, 255, 255).
+Silicon rounding, chroma filtering and packed crops starting on the
+second pixel of a group still need measurements.
 Linear gradient fills sample the 16-, 64- or 256-entry color table loaded
 by CMDQ. The model implements pad, reflect and repeat using the signed
 gradient origin and steps. QTest checks DMA output for all three spread
@@ -665,6 +684,19 @@ NV12, NV21, YUV420P, NV16 and UYVY, including invalid Cr DMA and independent
 luma and chroma scaler rows. The SDK DRM driver presents YUV420P, NV16 and
 UYVY with the expected 1024-by-600 scanout. The model uses nearest-neighbor
 sampling. The hardware multi-tap scaler is pending.
+
+For independent port 1 testing, the SDK DRM driver uses a second CMDQ
+header at DE offset ``0x40``, a layer mask at ``0x14`` and PLIC source
+136 (port 0 uses 135). ``artinchip_check_de_ports()`` requires disjoint
+layer masks and distinct primary layers in independent mode. The Demo132
+NAND DTS exposes only ``dp0`` to DSS and assigns it mask ``0xf``. The
+disabled ``dp1`` uses mask ``0xa``, primary layer 1 and a reciprocal
+endpoint to LVDS1. The disabled DSI1 input endpoint refers to itself.
+A future dual-port diagnostic DT can assign layers 0/2 to port 0 and
+1/3 to port 1 and enable the second LVDS path. Verify separate vblank
+counts and page flips, with one port stopped while the other scans out.
+Board wiring and panel timing still need confirmation before enabling
+a second physical output by default.
 
 The stock Demo132 NAND kernel enables DRM but leaves
 ``CONFIG_ARTINCHIP_ARTVG`` and ``CONFIG_ARTINCHIP_MIPI_DSI`` disabled.
