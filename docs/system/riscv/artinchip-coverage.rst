@@ -283,8 +283,11 @@ From a build directory configured for both RISC-V system targets, run::
       qtest-riscv64/artinchip-can-test qtest-riscv64/artinchip-capture-test \
       func-riscv32-artinchip_d126 func-riscv32-artinchip_d13x \
       func-riscv64-artinchip_d213 func-riscv64-artinchip_d33x \
-      func-riscv32-thead_e907fd func-riscv64-thead_c907fd
+      func-riscv32-thead_e907fd func-riscv64-thead_c907fd \
+      func-riscv64-thead_c9xx
 
 Set the stock firmware and toolchain environment variables documented by
 the machine chapters and ``tests/functional`` before running the functional
 suites. The raw NAND and NOR images remain outside the QEMU checkout.
+See :ref:`artinchip-c9xx-cpu` for the CPU-only results and hardware
+questions.
