@@ -1029,6 +1029,17 @@ the Linux mailbox IRQ handler, remoteproc, virtio and console drivers
 with a diagnostic RT peer. The SDK RT-Thread cold-start and ISR logging
 issues above still apply to the original RT peer.
 
+Reattachment can also fail with the diagnostic peer. In one run all 40
+initial echoes arrived, although the SDK Linux log reported kick timeouts
+(``-ETIME``), followed by queue exhaustion (``-ENOBUFS``). The polling
+peer can process virtqueue descriptors while mailbox kicks fail. Linux
+logged ``remote FW detach without ack`` and reported a successful detach
+and attach, but the console endpoint did not reappear. The SDK detach
+callback returns success even when it cannot submit the stop word. On a
+discovery timeout the test records the remoteproc state, FIFO counts and
+IRQ status from both mailbox ports. These reads leave queued words in
+place for comparison with a hardware trace.
+
 For a hardware comparison of completion coalescing, have the RT core
 queue five WCOMP writes before the AP services its IRQ. Record MB_FIFO_CSR,
 MB_IRQ_STAS and the IRQ line on the AP before servicing the interrupt,

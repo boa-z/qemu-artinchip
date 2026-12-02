@@ -931,9 +931,13 @@ park:
         for session, count in enumerate((40, 2, 2)):
             exec_command_and_wait_for_pattern(
                 self, 'for i in $(seq 1 10); do test -c /dev/rsh && break; '
-                'sleep 1; done; test -c /dev/rsh && '
-                f'test "$(cat {state})" = attached && '
-                'printf "PEER_%s\\n" READY', 'PEER_READY')
+                'sleep 1; done; if test -c /dev/rsh && '
+                f'test "$(cat {state})" = attached; then '
+                'printf "PEER_%s\\n" READY; else '
+                f'cat {state}; for reg in 0x104f0004 0x104f000c '
+                '0x104f1004 0x104f100c; do printf "%s " "$reg"; '
+                'devmem "$reg" 32; done; printf "PEER_%s\\n" UNAVAILABLE; '
+                'fi', 'PEER_READY', failure_message='PEER_UNAVAILABLE')
             for index in range(count):
                 exec_command_and_wait_for_pattern(
                     self, f'printf "ECHO_%d_%d\\n" {session} {index} '
