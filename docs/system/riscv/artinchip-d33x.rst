@@ -428,6 +428,11 @@ The model also exposes a synchronized phase load and immediate EPWM fault
 output overrides with an IRQ on PLIC 50. External fault pin routes and
 delayed protection require further work. Ten QEP channels
 share PLIC 53, with QEP0 input routed through the documented pad muxes.
+On every QEP channel the input selector at offset ``0x8c`` can route
+EPWM0–5 outputs to the encoder A, B and index inputs. QTest drives
+EPWM5 into QEP9 and checks quadrature position, index IRQ, reset and
+migration during a quadrature step. The shared QEP capture timer retains
+its fractional prescaler progress across writes to unrelated clock gates.
 DMA0, DMA1 and R_DMA use the shared ArtInChip DMA engine with the v3.2
 interrupt groups and respectively 12, 4 and 4 channels. The model supports
 memory copies, repeating 32-bit RAM fill and codec FIFO transfers from
