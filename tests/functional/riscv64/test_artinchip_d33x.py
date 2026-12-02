@@ -58,7 +58,7 @@ copy_rt:
     li t4, 0x104f0000
     li t6, 3
 restart_rt:
-    li t1, 0x01000000
+    li t1, 0x00010000
     sw t3, 0(t2)
     sw t1, 0x180(t0)
     li t5, 0x12345678
@@ -103,6 +103,36 @@ rt_entry:
 wait_tick:
     lw t2, 0(t0)
     beq t1, t2, wait_tick
+    li t3, 0x20004000
+    li t4, -1
+    sw t4, 4(t3)
+    lw t1, 4(t0)
+    lw t2, 0(t0)
+    lw t5, 4(t0)
+    bne t1, t5, wait_tick
+    addi t5, t2, 1024
+    sltu t2, t5, t2
+    add t1, t1, t2
+    sw t5, 0(t3)
+    sw t1, 4(t3)
+    la t0, rt_timer_trap
+    ori t0, t0, 3
+    csrw mtvec, t0
+    li t0, 0x20801164
+    sb zero, 1(t0)
+    li t2, 0x2080101c
+    li t1, 0xff
+    sb t1, 3(t2)
+    li t1, 1
+    sb t1, 1(t2)
+    li s0, 0
+    csrsi mstatus, 8
+wait_timer:
+    beqz s0, wait_timer
+    csrci mstatus, 8
+    sb zero, 1(t2)
+    lbu t1, 0(t2)
+    bnez t1, failed_rv32
     la t0, rt_mailbox_trap
     ori t0, t0, 3
     csrw mtvec, t0
@@ -136,6 +166,17 @@ wait_irq_return:
     addi s0, s0, 1
     sw s0, 0x14(t4)
     j rt_park
+    .balign 64
+rt_timer_trap:
+    csrr t0, mcause
+    bgez t0, failed_rv32
+    andi t0, t0, 0xff
+    li t1, 7
+    bne t0, t1, failed_rv32
+    sw t4, 4(t3)
+    sw t4, 0(t3)
+    li s0, 1
+    mret
     .balign 64
 rt_mailbox_trap:
     .insn 4, 0x0040000b
