@@ -47,8 +47,8 @@ written to PSRAM. It also checks line and frame completion, interrupt
 acknowledgement, rejection of an MMIO destination, and module reset.
 The model shares the D21x digital capture path and exposes the D13x
 version value. Camera pad routing, QoS arbitration and stock SDK
-capture remain unverified. The optional host video input blocks migration
-while attached.
+capture remain unverified. The optional host video input preserves a
+partially received frame across migration.
 The SDMC test checks both controllers' reset and missing-card response
 timeout interrupt paths.
 The VE tests check the v3.0 JPEG register window, IRQ enable polarity,

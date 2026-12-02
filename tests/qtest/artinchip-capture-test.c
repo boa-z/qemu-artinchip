@@ -402,6 +402,17 @@ static void dvp_ack_irq(QTestState *qts, const DVPMachine *machine,
     }
 }
 
+static void dvp_wait_status(QTestState *qts, uint32_t status)
+{
+    for (unsigned retry = 0; retry < 1000; retry++) {
+        if (qtest_readl(qts, DVP_ISTA) & status) {
+            break;
+        }
+        g_usleep(1000);
+    }
+    g_assert_cmphex(qtest_readl(qts, DVP_ISTA), ==, status);
+}
+
 static void dvp_send_frame(QTestState *qts, int fd, uint32_t status,
                            bool busy)
 {
@@ -417,13 +428,7 @@ static void dvp_send_frame(QTestState *qts, int fd, uint32_t status,
         memcpy(frame, pixels, sizeof(frame));
     }
     g_assert_cmpint(send(fd, frame, sizeof(frame), 0), ==, sizeof(frame));
-    for (unsigned retry = 0; retry < 1000; retry++) {
-        if (qtest_readl(qts, DVP_ISTA) & status) {
-            break;
-        }
-        g_usleep(1000);
-    }
-    g_assert_cmphex(qtest_readl(qts, DVP_ISTA), ==, status);
+    dvp_wait_status(qts, status);
 }
 
 static void test_dvp_capture(gconstpointer opaque)
@@ -524,6 +529,67 @@ static void test_dvp_migration(gconstpointer opaque)
     qtest_quit(source);
 }
 
+static QTestState *dvp_camera(const DVPMachine *machine, const char *path,
+                              bool incoming)
+{
+    return qtest_initf("-M %s -bios none -nic none "
+                       "-chardev socket,id=video,path=%s,server=on,wait=off "
+                       "-device digital-video-input,chardev=video,"
+                       "sink=/machine/soc/dvp,encoding=bt656,width=4,height=2 %s",
+                       machine->name, path, incoming ? "-incoming defer" : "");
+}
+
+static void test_dvp_stream_migration(gconstpointer opaque)
+{
+    const DVPMachine *machine = opaque;
+    g_autofree char *directory = g_dir_make_tmp("aic-dvp-XXXXXX", NULL);
+    g_autofree char *first = g_build_filename(directory, "source", NULL);
+    g_autofree char *second = g_build_filename(directory, "target", NULL);
+    QTestState *source = dvp_camera(machine, first, false);
+    QTestState *target = dvp_camera(machine, second, true);
+    uint32_t next = machine->memory + 0x2000;
+    uint8_t stream[32];
+    int source_fd = unix_connect(first, NULL);
+    int target_fd;
+    int64_t source_time;
+
+    g_assert_cmpint(source_fd, >=, 0);
+    for (unsigned index = 0; index < sizeof(stream); index++) {
+        stream[index] = index;
+    }
+    setup_dvp(source, machine);
+    g_assert_cmpint(send(source_fd, stream, 23, 0), ==, 23);
+    dvp_wait_status(source, DVP_LINE);
+    dvp_ack_irq(source, machine, DVP_LINE);
+    g_assert_cmphex(qtest_readl(source, machine->memory), ==, 0x07050301);
+    dvp_destination(source, next, next + 0x1000);
+    source_time = qtest_clock_step(source, 1);
+    migrate(source, target);
+    qtest_clock_set(target, source_time);
+    g_assert_cmphex(qtest_readl(target, DVP + 0x158), ==, machine->memory);
+    qtest_clock_step(target, 1000000);
+    dvp_ack_irq(target, machine, DVP_DONE | DVP_UPDATE);
+    g_assert_cmphex(qtest_readl(target, DVP + 0x158), ==, next);
+    target_fd = unix_connect(second, NULL);
+    g_assert_cmpint(target_fd, >=, 0);
+    g_assert_cmpint(send(target_fd, stream + 23, 9, 0), ==, 9);
+    dvp_wait_status(target, DVP_LINE);
+    dvp_ack_irq(target, machine, DVP_LINE);
+    g_assert_cmphex(qtest_readl(target, next), ==, 0x17151311);
+    g_assert_cmphex(qtest_readl(target, next + 8), ==, 0x1f1d1b19);
+    g_assert_cmphex(qtest_readl(target, next + 0x1000), ==, 0x16141210);
+    qtest_clock_step(target, 1000000);
+    dvp_ack_irq(target, machine, DVP_DONE);
+    g_assert_cmphex(qtest_readl(target, DVP + 0x134), ==, 2);
+    close(source_fd);
+    close(target_fd);
+    qtest_quit(target);
+    qtest_quit(source);
+    unlink(first);
+    unlink(second);
+    g_assert_cmpint(rmdir(directory), ==, 0);
+}
+
 int main(int argc, char **argv)
 {
     static const DVPMachine machines[] = {
@@ -545,10 +611,12 @@ int main(int argc, char **argv)
         const DVPMachine *machine = &machines[index];
         g_autofree char *capture = g_strdup_printf("/%s/dvp-capture", machine->name);
         g_autofree char *migration = g_strdup_printf("/%s/dvp-migration", machine->name);
+        g_autofree char *stream = g_strdup_printf("/%s/dvp-stream-migration", machine->name);
 
         if (qtest_has_machine(machine->name)) {
             qtest_add_data_func(capture, machine, test_dvp_capture);
             qtest_add_data_func(migration, machine, test_dvp_migration);
+            qtest_add_data_func(stream, machine, test_dvp_stream_migration);
         }
     }
     return g_test_run();

@@ -684,8 +684,12 @@ The I2C bus and address here are example wiring. The stock D213 machine
 does not instantiate a TP2825B. The decoder provides its chip ID,
 banked register access and configurable signal status. Input frames are
 forwarded while the configured signal is locked. Analog decoding and
-automatic standard detection are outside the model. The digital input
-with a connected host stream currently disables live migration.
+automatic standard detection are outside the model. Migration preserves
+the bytes already accepted by the digital input. Configure matching
+dimensions and encoding at the destination. Pause the producer and drain
+the source socket before switchover, then resume at the next byte on
+the destination's socket. Disconnecting a producer during normal
+operation discards its unfinished frame.
 The official Luban Linux DTB disables the DVP node. The QTest connects
 the decoder and input stream, checks the two NV12 plane writes, verifies
 line and frame interrupt delivery, and rejects an MMIO DMA target.

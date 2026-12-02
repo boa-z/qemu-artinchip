@@ -17,8 +17,8 @@ struct DigitalVideoInput {
     Object *sink;
     DigitalVideoFrame frame;
     uint8_t *data;
-    unsigned used;
-    unsigned bytes;
+    uint32_t used;
+    uint32_t bytes;
     uint32_t width, height;
     char *encoding;
 };
@@ -105,9 +105,26 @@ static const Property digital_video_properties[] = {
     DEFINE_PROP_UINT32("height", DigitalVideoInput, height, 0),
 };
 
+static bool digital_video_valid_prefix(void *opaque, int version_id)
+{
+    DigitalVideoInput *s = opaque;
+
+    return s->used < s->bytes;
+}
+
 static const VMStateDescription vmstate_digital_video_input = {
     .name = TYPE_DIGITAL_VIDEO_INPUT,
-    .unmigratable = true,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_EQUAL(width, DigitalVideoInput),
+        VMSTATE_UINT32_EQUAL(height, DigitalVideoInput),
+        VMSTATE_UINT32_EQUAL(frame.encoding, DigitalVideoInput),
+        VMSTATE_UINT32(used, DigitalVideoInput),
+        VMSTATE_VALIDATE("partial frame length", digital_video_valid_prefix),
+        VMSTATE_VBUFFER_UINT32(data, DigitalVideoInput, 1, NULL, used),
+        VMSTATE_END_OF_LIST()
+    },
 };
 
 static void digital_video_class_init(ObjectClass *klass, const void *data)
