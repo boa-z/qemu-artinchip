@@ -559,9 +559,10 @@ clock is active. Debug halts can alter timing; use hardware trace if latency
 or ordering within a polling loop matters.
 
 For the ROM interface, record the ten date bytes at ``0x60``. In a separate
-cold boot on the matched PBP, set ``thbreak *0x105eb6`` (Linux) or
-``thbreak *0x105f4e`` (RT-Thread) and record the low 32 bits of ``a0``
-after the clock query. The selected callback entry is ``0x630`` on ROM
+cold boot on the matched PBP, run ``d21x-clock-result 0x105eb6`` (Linux)
+or ``d21x-clock-result 0x105f4e`` (RT-Thread) before the clock query. The
+command stops at the return site and prints the low 32 bits of ``a0``
+alongside the ROM date bytes. The selected callback entry is ``0x630`` on ROM
 dates ``2023-02-27`` and ``2022-05-23``, or ``0x5ea`` in the PBP's other
 table. Trace the callback's reads on a second boot to establish what selects
 the result. Capture the two calibration word queries at ``0x10392a`` and,
