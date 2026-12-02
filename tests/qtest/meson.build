@@ -320,6 +320,8 @@ qtests_riscv32 = \
   (config_all_devices.has_key('CONFIG_SIFIVE_E_AON') ? ['sifive-e-aon-watchdog-test'] : [])
 
 qtests_riscv64 = ['riscv-csr-test'] + \
+  (config_all_devices.has_key('CONFIG_SIFIVE_U') and
+   config_all_devices.has_key('CONFIG_SSI_W25N01GV') ? ['w25n01gv-test'] : []) + \
   (unpack_edk2_blobs ? ['bios-tables-test'] : []) + \
   (config_all_devices.has_key('CONFIG_IOMMU_TESTDEV') and
    config_all_devices.has_key('CONFIG_RISCV_IOMMU') ?
@@ -440,6 +442,8 @@ qtests = {
                              'migration/migration-util.c') + dbus_vmstate1 +
                        [gio],
   'erst-test': files('erst-test.c'),
+  'w25n01gv-test': files('migration/migration-qmp.c',
+                         'migration/migration-util.c'),
   'ivshmem-test': [rt, '../../contrib/ivshmem-server/ivshmem-server.c'],
   'migration-test': test_migration_files + migration_tls_files + migration_colo_files,
   'pxe-test': files('boot-sector.c'),
