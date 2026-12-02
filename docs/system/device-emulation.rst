@@ -89,6 +89,7 @@ Emulated Devices
    devices/ccid.rst
    devices/cxl.rst
    devices/emmc.rst
+   devices/gt911.rst
    devices/igb.rst
    devices/ivshmem-flat.rst
    devices/ivshmem.rst
@@ -100,3 +101,4 @@ Emulated Devices
    devices/usb-u2f.rst
    devices/usb.rst
    devices/vfio-user.rst
+   devices/w25n01gv.rst

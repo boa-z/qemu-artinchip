@@ -1,0 +1,122 @@
+Goodix GT911 touchscreen
+========================
+
+Attach the controller to an I2C bus, for example on the i.MX25 PDK::
+
+   qemu-system-arm -M imx25-pdk -device gt911,bus=i2c-bus.0,address=0x5d,width=800,height=480
+
+Use the bus name exposed by the machine (``info qtree``). A guest board
+also needs firmware or a device tree describing the touchscreen and its
+GPIOs. ``width`` and ``height`` specify the panel's initial coordinate
+ranges. ``firmware-version`` and ``sensor-id`` select the read-only
+identification values at 0x8144 and 0x814a. Both default to zero. Sensor
+IDs 0 through 5 correspond to the six panel strap combinations.
+
+Register and input interface
+----------------------------
+
+Write the high and low register address bytes before a sequential read
+or write. Reads through a repeated START retain the selected address.
+The product ID at 0x8140 is ``911``. Write a configuration starting at
+0x8047, its 8-bit two's complement checksum at 0x80ff, then 1 at 0x8100.
+Reads return the active configuration. A valid update changes the
+coordinate ranges, axis transform, contact limit, interrupt mode and
+report period. Default configuration bytes describe the emulated panel;
+individual sensor electrodes and factory tuning depend on the panel.
+
+The previous downstream device reported one mouse contact. The model
+now accepts native QEMU multitouch events and reports up to five
+contacts per frame. Absolute mouse coordinates and the left button
+still provide single-contact input. Each active native contact keeps
+its device ID until release. Read the count from the low nibble of
+0x814e and that many eight-byte records starting at 0x814f. A ready
+frame with zero contacts represents the last release. ``contact-size``
+sets the area for subsequent input. It defaults to one.
+
+While bit 7 of 0x814e is set the visible frame stays stable, including
+across partial reads. Write zero to acknowledge it. Edge modes repeat
+the ready edge each report period while the frame awaits acknowledgment.
+Level modes hold their active level. Timing uses the virtual clock and
+the low nibble of 0x8056 (5 to 20 ms). QEMU buffers up to eight pending
+host snapshots, coalescing consecutive movement and dropping the oldest
+pending snapshot if full. This limit describes the host input adapter.
+
+Connect the named ``reset-drive`` and ``int-drive`` inputs to outputs
+from the guest GPIO controller. The named ``irq`` output connects back
+to its interrupt input. On release of active-low RESET, a driven INT
+selects 0x14 when high and 0x5d when low. An unwired strap preserves the
+configured address. Command 5 with INT low requests sleep. An INT high
+drive after the sleep guard interval, or hardware reset, wakes the chip.
+GPIO wakeup presents three release reports for the host to acknowledge.
+The vendor driver's ESD check reads zero at 0x8041 after reset, writes
+0xaa there once, and checks that the signature persists while feeding
+0x8040. QEMU retains the signature across migration. The watchdog's
+internal timeout and electrical fault recovery are unmeasured.
+
+Verification and hardware measurements
+--------------------------------------
+
+The independent ``gt911-test`` uses the i.MX25 I2C controller and QMP
+input events. It checks configuration, address selection, interrupt
+polarity, five contacts, queueing, wakeup and migration with a pending
+report. The device uses QEMU's existing I2C, GPIO, input and migration
+interfaces. The destination requires the same panel properties.
+
+The Goodix programming guide describes the register protocol, repeated
+edge on a missed acknowledgment and wake sequence. Linux ``goodix.c``
+reads the report count, fetches additional contact records and clears
+the ready flag. Its device tree binding describes INT as both an IRQ
+and an address strap. The RiceChen RT-Thread package and ArtInChip
+Luban-Lite driver also use combined I2C transfers and derive releases
+from missing IDs. RK-Forge's machine patch provides separate monitor
+commands for touch injection. Its code is independent of this model.
+
+In a separate driver test, the unchanged RiceChen driver ran on the
+host with its RT-Thread I2C calls forwarded to QEMU's i.MX25. It probed
+the ID and dimensions, tracked two fingers and acknowledged the release
+of each one. At commit 2a077bcb the driver requests five bytes per
+contact but indexes records eight bytes apart. With five fingers the
+25-byte read truncates the fourth record and omits the fifth. A direct
+read of all 40 bytes in the same test returned five correct records.
+The experiment exercised the driver logic and bus, separately from
+RT-Thread scheduling and GPIO interrupt delivery.
+
+RT-Thread mainline at fbdb9711 also has a separate ``ts-goodix.c``
+input driver, selected in the Rockchip RK3500 BSP. Source inspection
+confirmed its 186-byte GT911 configuration and report acknowledgment.
+Some BSPs instead select the RiceChen package.
+
+Cross-version migration from the previous downstream single-contact
+model (stream version 1) was exercised with a ready mouse report, a
+pending release and a nondefault contact size. New streams use version 2.
+
+On an instrumented board, connect a logic analyzer to RESET, INT, SCL
+and SDA and capture these transactions with the guest driver unbound:
+
+* Repeat reset with each INT level. Probe both addresses and dump
+  0x8047 through 0x8100 and 0x8140 through 0x814e after startup.
+* Save the panel configuration. Vary one dimension with a good and bad
+  checksum, read it back after each fresh write and restore the original.
+* Select each IRQ mode, hold one report across three periods, then
+  acknowledge. Record the pulse widths and the next set of contact IDs
+  while a second finger moves or releases.
+* Enter sleep with INT low. Record the INT drive and release during
+  wakeup and the number and spacing of subsequent ready reports.
+
+The tests do not measure power-on delays, physical pulse widths,
+electrode scanning, or the silicon's internal queue policy. Raw sensor
+data, gesture recognition, firmware flashing and internal calibration
+are outside the implemented interface. The modeled reset mechanism is
+the RESET pin; the normal-mode command register has no documented
+general software reset opcode.
+
+References
+----------
+
+* `Goodix GT911 Programming Guide Rev.10, firmware V1040 and later <https://www.lcd-module.de/fileadmin/eng/pdf/zubehoer/GT911_Programming_Guide_Rev.10.pdf>`_
+* `Goodix GT911 Datasheet Rev.09 <https://www.crystalfontz.com/controllers/uploaded/GOODiX_GT911_v09.pdf>`_
+* `Linux Goodix driver <https://github.com/torvalds/linux/blob/master/drivers/input/touchscreen/goodix.c>`_
+* `Linux Goodix binding <https://github.com/torvalds/linux/blob/master/Documentation/devicetree/bindings/input/touchscreen/goodix.yaml>`_
+* `RT-Thread GT911 package <https://github.com/RiceChen/gt911/tree/2a077bcbf54aa3442a99e4c1907e1ff8a63ae21b>`_
+* `RT-Thread mainline Goodix driver <https://github.com/RT-Thread/rt-thread/blob/fbdb9711db8be41fe84f92a2f983c048c11f9a47/components/drivers/input/touchscreen/ts-goodix.c>`_
+* `RK-Forge machine patch <https://github.com/Awesome-Embedded-Learning-Studio/rk-forge/blob/7b84a663316654bd995b81d142baafabdbd71b9e/sim/qemu-sim-machines.patch>`_
