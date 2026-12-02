@@ -16,5 +16,8 @@ typedef struct ArtInChipGPIOInputMux {
 void artinchip_gpio_connect_mux_input(DeviceState *dev, qemu_irq sink,
                                     const ArtInChipGPIOInputMux *pins,
                                     size_t count);
+qemu_irq artinchip_gpio_mux_output(DeviceState *dev,
+                                  const ArtInChipGPIOInputMux *pins,
+                                  size_t count, qemu_irq internal_sink);
 
 #endif
