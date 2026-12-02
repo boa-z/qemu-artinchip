@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
+#include "boot-config.h"
+
 .section .text.entry, "ax"
-#if !defined(ARTINCHIP_D33X_ROM) && !defined(ARTINCHIP_D126_ROM)
+#ifdef ARTINCHIP_ROM_D13X
 .option norelax
 #endif
 .globl _start
 _start:
-#if defined(ARTINCHIP_D33X_ROM)
+#if defined(ARTINCHIP_ROM_D33X)
     csrr t0, mhartid
     bnez t0, 1f
     li t0, 0x24004000
@@ -14,17 +16,17 @@ _start:
     sd t1, 0(t0)
     sd t1, 8(t0)
     li sp, 0x30050000
-#elif defined(ARTINCHIP_D126_ROM)
+#elif defined(ARTINCHIP_ROM_D12P)
     li sp, 0x30042fe0
 #else
     li sp, 0x30140000
 #endif
-    call demo88_boot
+    call artinchip_boot
 1:
     wfi
     j 1b
 
-#if !defined(ARTINCHIP_D33X_ROM) && !defined(ARTINCHIP_D126_ROM)
+#ifdef ARTINCHIP_ROM_D13X
 .org 0x550
     j d13x_pbp_use_checksum
 .org 0x562

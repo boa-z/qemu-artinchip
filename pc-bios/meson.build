@@ -24,8 +24,8 @@ if unpack_edk2_blobs
 endif
 
 blobs = [
-  'artinchip-d133cbv-nor-rom.bin',
-  'artinchip-demo88-rom.bin',
+  'artinchip-d13x-nor-rom.bin',
+  'artinchip-d13x-nand-rom.bin',
   'ast27x0_bootrom.bin',
   'bios.bin',
   'bios-256k.bin',

@@ -1,5 +1,5 @@
 ArtInChip D126FxR-DEMO-V1-1 (``artinchip-d12p-d126-demo124-nor``)
-==========================================================
+=================================================================
 
 This downstream machine models the D126FxR-DEMO-V1-1 board with a D12x Pro
 SoC, a T-Head E907F CPU, 16 MiB of PSRAM, a W25Q128 SPI NOR flash, and
@@ -20,12 +20,7 @@ From an out-of-tree QEMU build directory, configure
 ``qemu-system-riscv32``. Build the replacement boot ROM from the QEMU
 source directory with a RISC-V bare-metal toolchain::
 
-  riscv64-unknown-elf-gcc -DARTINCHIP_D126_ROM \
-    -march=rv32imac_zifencei -mabi=ilp32 -Os -ffreestanding -nostdlib \
-    -Wl,--build-id=none -T roms/artinchip-demo88/demo88.ld \
-    roms/artinchip-demo88/start.S roms/artinchip-demo88/boot.c \
-    -o /tmp/d126-rom.elf
-  riscv64-unknown-elf-objcopy -O binary /tmp/d126-rom.elf /tmp/d126-rom.bin
+  make -C roms/artinchip BUILD_DIR=/tmp /tmp/artinchip-d12p-nor-rom.bin
 
 In a separate Luban-Lite checkout with its RISC-V toolchain and SCons
 dependencies configured, build the stock bootloader and RT-Thread image::
@@ -47,7 +42,7 @@ image contains the AIC boot header at offset zero, the FIT at
 ``0x500000`` and ``0xf00000``. Launch QEMU from the build directory::
 
   ./qemu-system-riscv32 -M artinchip-d12p-d126-demo124-nor \
-    -bios /tmp/d126-rom.bin -display none -serial stdio -monitor none \
+    -bios /tmp/artinchip-d12p-nor-rom.bin -display none -serial stdio -monitor none \
     -audio driver=none \
     -drive if=none,id=nor,format=raw,file=d12p-nor.raw,snapshot=on \
     -device w25q128,bus=qspi0,drive=nor
