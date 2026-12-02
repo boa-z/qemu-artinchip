@@ -212,13 +212,7 @@ static void artinchip_d33x_uart(ArtInChipD33xState *soc, DeviceState *intc,
                                    qdev_get_gpio_in_named(uart, "reset", 0));
         sysbus_mmio_map(busdev, 0, address);
         sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(intc, irq + index));
-        artinchip_dma_set_port(dma, request, address, address);
-        qdev_connect_gpio_out_named(uart, "rx-request", 0,
-                                   qdev_get_gpio_in_named(dma, "rx-request",
-                                                          request));
-        qdev_connect_gpio_out_named(uart, "tx-request", 0,
-                                   qdev_get_gpio_in_named(dma, "tx-request",
-                                                          request));
+        artinchip_dma_connect_fifo(dma, request, uart, address, address);
     }
 }
 
@@ -316,14 +310,9 @@ static void artinchip_d33x_qspi(ArtInChipD33xState *soc, DeviceState *cmu,
             sysbus_connect_irq(busdev, 0,
                                qdev_get_gpio_in(plic, D33X_QSPI0_IRQ + index));
         }
-        artinchip_dma_set_port(dma, port, base + ARTINCHIP_QSPI_RXD,
-                              base + ARTINCHIP_QSPI_TXD);
-        qdev_connect_gpio_out_named(qspi, "rx-request", 0,
-                                   qdev_get_gpio_in_named(dma, "rx-request",
-                                                          port));
-        qdev_connect_gpio_out_named(qspi, "tx-request", 0,
-                                   qdev_get_gpio_in_named(dma, "tx-request",
-                                                          port));
+        artinchip_dma_connect_fifo(dma, port, qspi,
+                                   base + ARTINCHIP_QSPI_RXD,
+                                   base + ARTINCHIP_QSPI_TXD);
     }
 }
 
@@ -348,14 +337,9 @@ static void artinchip_d33x_i2s(ArtInChipD33xState *soc, DeviceState *cmu,
         sysbus_mmio_map(SYS_BUS_DEVICE(i2s), 0, base);
         sysbus_connect_irq(SYS_BUS_DEVICE(i2s), 0,
                            qdev_get_gpio_in(plic, D33X_I2S_IRQ + index));
-        artinchip_dma_set_port(dma, port, base + ARTINCHIP_I2S_RX_DATA,
-                              base + ARTINCHIP_I2S_TX_DATA);
-        qdev_connect_gpio_out_named(i2s, "tx-request", 0,
-                                    qdev_get_gpio_in_named(dma, "tx-request",
-                                                           port));
-        qdev_connect_gpio_out_named(i2s, "rx-request", 0,
-                                    qdev_get_gpio_in_named(dma, "rx-request",
-                                                           port));
+        artinchip_dma_connect_fifo(dma, port, i2s,
+                                   base + ARTINCHIP_I2S_RX_DATA,
+                                   base + ARTINCHIP_I2S_TX_DATA);
     }
 }
 

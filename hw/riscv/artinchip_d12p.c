@@ -160,14 +160,6 @@ static void soc_clock(DeviceState *cmu, const char *output,
     qdev_connect_clock_in(device, input, qdev_get_clock_out(cmu, output));
 }
 
-static void soc_dma_port(DeviceState *device, DeviceState *dma, unsigned port,
-                         hwaddr read_addr, hwaddr write_addr)
-{
-    artinchip_dma_set_port(dma, port, read_addr, write_addr);
-    soc_connect(device, "rx-request", dma, "rx-request", port);
-    soc_connect(device, "tx-request", dma, "tx-request", port);
-}
-
 static uint32_t *axicfg_reg(ArtInChipD12PState *soc, hwaddr offset)
 {
     unsigned port = offset / 0x20;
@@ -430,9 +422,9 @@ static void d12p_realize(DeviceState *dev, Error **errp)
     dma = soc_child(soc, "dma");
     artinchip_dma_set_port(dma, 49, 0x18403000 + ARTINCHIP_RTP_DATA, 0);
     soc_connect(soc_child(soc, "rtp"), "rx-request", dma, "rx-request", 49);
-    soc_dma_port(soc_child(soc, "i2s0"), dma, D12P_I2S0_DMA,
-                 D12P_I2S0_BASE + ARTINCHIP_I2S_RX_DATA,
-                 D12P_I2S0_BASE + ARTINCHIP_I2S_TX_DATA);
+    artinchip_dma_connect_fifo(dma, D12P_I2S0_DMA, soc_child(soc, "i2s0"),
+                               D12P_I2S0_BASE + ARTINCHIP_I2S_RX_DATA,
+                               D12P_I2S0_BASE + ARTINCHIP_I2S_TX_DATA);
     artinchip_dma_set_port(dma, D12P_CODEC_DMA,
                           D12P_CODEC_BASE + ARTINCHIP_CODEC_DMIC_DATA,
                           D12P_CODEC_BASE + ARTINCHIP_CODEC_TX_DATA);
@@ -459,7 +451,8 @@ static void d12p_realize(DeviceState *dev, Error **errp)
         sysbus_mmio_map(busdev, 0, base);
         sysbus_connect_irq(busdev, 0,
                            qdev_get_gpio_in(clic, D12P_UART0_IRQ + index));
-        soc_dma_port(uart, dma, D12P_UART0_DMA + index, base, base);
+        artinchip_dma_connect_fifo(dma, D12P_UART0_DMA + index, uart,
+                                   base, base);
     }
     for (unsigned index = 0; index < D12P_QSPI_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("qspi%u", index);
@@ -480,8 +473,9 @@ static void d12p_realize(DeviceState *dev, Error **errp)
         sysbus_mmio_map(busdev, 0, base);
         sysbus_connect_irq(busdev, 0,
                            qdev_get_gpio_in(clic, D12P_QSPI0_IRQ + index));
-        soc_dma_port(qspi, dma, D12P_QSPI0_DMA + index,
-                     base + ARTINCHIP_QSPI_RXD, base + ARTINCHIP_QSPI_TXD);
+        artinchip_dma_connect_fifo(dma, D12P_QSPI0_DMA + index, qspi,
+                                   base + ARTINCHIP_QSPI_RXD,
+                                   base + ARTINCHIP_QSPI_TXD);
     }
     for (unsigned index = 0; index < D12P_XPWM_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("xpwm%u", index);

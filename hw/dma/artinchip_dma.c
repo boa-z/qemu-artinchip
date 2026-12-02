@@ -143,6 +143,16 @@ void artinchip_dma_set_port(DeviceState *dev, unsigned port,
     s->ports[port].connected = true;
 }
 
+void artinchip_dma_connect_fifo(DeviceState *dma, unsigned port,
+                                DeviceState *device, hwaddr rx, hwaddr tx)
+{
+    artinchip_dma_set_port(dma, port, rx, tx);
+    qdev_connect_gpio_out_named(device, "rx-request", 0,
+                               qdev_get_gpio_in_named(dma, "rx-request", port));
+    qdev_connect_gpio_out_named(device, "tx-request", 0,
+                               qdev_get_gpio_in_named(dma, "tx-request", port));
+}
+
 static void artinchip_dma_update_irq(ArtInChipDMAState *s)
 {
     uint32_t pending = 0;
