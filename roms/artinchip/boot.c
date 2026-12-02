@@ -4,7 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef ARTINCHIP_D33X_ROM
+#include "boot-config.h"
+
+#ifdef ARTINCHIP_ROM_D33X
 #include "../../include/hw/riscv/artinchip_d33x_boot.h"
 #endif
 
@@ -31,7 +33,7 @@
 #define PAGE_TABLE_ENTRIES 101
 #define PAGE_TABLE_ADDR 0x30040000
 #define IMAGE_BUFFER_ADDR 0x30040800
-#if defined(ARTINCHIP_D33X_ROM)
+#if defined(ARTINCHIP_ROM_D33X)
 #define PSRAM_BASE D33X_DRAM_BASE
 #define PBP_ENTRY 0x30044000
 #define PRIVATE_ADDR 0x3004e000
@@ -79,7 +81,7 @@
 #define EMMC_RCA (1U << 16)
 #define EMMC_R1_ERRORS 0xfdff0000
 #define BOOT_SDMC0 0x11
-#elif defined(ARTINCHIP_D126_ROM)
+#elif defined(ARTINCHIP_ROM_D12P)
 #define PSRAM_BASE 0x40000000
 #define PSRAM_END 0x41000000
 #define PBP_ENTRY 0x30043000
@@ -129,18 +131,6 @@
 #define NOR_SPL_PART_BYTES (512 * 1024)
 #define BOOT_SPI0_NOR 0x44
 #define BOOT_SPI0_NAND 0x45
-
-#ifndef DEMO88_BOOT_NOR
-#define DEMO88_BOOT_NOR 0
-#endif
-
-#ifndef DEMO88_BOOT_MMC
-#define DEMO88_BOOT_MMC 0
-#endif
-
-#if DEMO88_BOOT_MMC && (!defined(ARTINCHIP_D33X_ROM) || DEMO88_BOOT_NOR)
-#error "The MMC ROM is only available for D33x and cannot be combined with NOR"
-#endif
 
 #define MMIO32(address) (*(volatile uint32_t *)(address))
 #define MMIO8(address) (*(volatile uint8_t *)(address))
@@ -263,8 +253,7 @@ static bool nand_read_page(uint32_t page, void *data)
 }
 
 static const uint32_t nand_boot_blocks[]
-#if !defined(ARTINCHIP_D33X_ROM) && !defined(ARTINCHIP_D126_ROM) && \
-    !DEMO88_BOOT_NOR
+#if defined(ARTINCHIP_ROM_D13X) && !ARTINCHIP_BOOT_NOR
     __attribute__((section(".pbp_blocks"), used))
 #endif
     = {
@@ -337,7 +326,7 @@ static void start_spl(const ImageHeader *spl, uint32_t boot_source)
     for (size_t offset = 0; offset < spl->image_len; offset++) {
         destination[offset] = ((const uint8_t *)spl)[offset];
     }
-#if defined(ARTINCHIP_D33X_ROM)
+#if defined(ARTINCHIP_ROM_D33X)
     if (boot_source == BOOT_SDMC0) {
         boot_print("D33x boot ROM: MMC SPL\r\n");
     } else {
@@ -345,7 +334,7 @@ static void start_spl(const ImageHeader *spl, uint32_t boot_source)
                    "D33x boot ROM: SPI NOR SPL\r\n" :
                    "D33x boot ROM: SPI NAND SPL\r\n");
     }
-#elif defined(ARTINCHIP_D126_ROM)
+#elif defined(ARTINCHIP_ROM_D12P)
     boot_print("D126 boot ROM: SPI NOR SPL\r\n");
 #else
     boot_print(boot_source == BOOT_SPI0_NOR ?
@@ -358,7 +347,7 @@ static void start_spl(const ImageHeader *spl, uint32_t boot_source)
                                       : NULL);
 }
 
-#ifdef ARTINCHIP_D33X_ROM
+#ifdef ARTINCHIP_ROM_D33X
 static bool d33x_mmc_wait(uint32_t done)
 {
     for (unsigned retry = 0; retry < POLL_LIMIT; retry++) {
@@ -634,7 +623,7 @@ static void d33x_boot(uint32_t boot_source)
     start_spl(image, boot_source);
 }
 #else
-#ifndef ARTINCHIP_D126_ROM
+#ifndef ARTINCHIP_ROM_D12P
 unsigned d13x_pbp_spi_index(void)
 {
     return MMIO32(D13X_ROM_SPI_INDEX);
@@ -892,7 +881,7 @@ static void nand_load_spl(const uint8_t *buffer, size_t length,
 static void nand_boot(uint8_t *buffer, bool run_pbp)
 {
     NandPageTable *table = (NandPageTable *)PAGE_TABLE_ADDR;
-#ifndef ARTINCHIP_D126_ROM
+#ifndef ARTINCHIP_ROM_D12P
     const ImageHeader *pbp = (const ImageHeader *)buffer;
 #endif
     uint32_t last_checksum = 0;
@@ -926,7 +915,7 @@ static void nand_boot(uint8_t *buffer, bool run_pbp)
             boot_print("Demo88 boot ROM: invalid NAND image page\r\n");
             return;
         }
-#ifndef ARTINCHIP_D126_ROM
+#ifndef ARTINCHIP_ROM_D12P
         if (run_pbp && pbp->image_len <= index * NAND_PAGE_BYTES) {
             if (!image_valid(pbp, index * NAND_PAGE_BYTES) || pbp->firmware_len ||
                 pbp->loader_offset < pbp->image_len ||
@@ -941,7 +930,7 @@ static void nand_boot(uint8_t *buffer, bool run_pbp)
         }
 #endif
     }
-#ifndef ARTINCHIP_D126_ROM
+#ifndef ARTINCHIP_ROM_D12P
     if (run_pbp) {
         boot_print("Demo88 boot ROM: invalid PBP header\r\n");
         return;
@@ -984,7 +973,7 @@ static void nor_boot(uint8_t *buffer, bool run_pbp)
         return;
     }
 
-#ifndef ARTINCHIP_D126_ROM
+#ifndef ARTINCHIP_ROM_D12P
     if (run_pbp) {
         d13x_run_pbp(image, BOOT_SPI0_NOR);
         return;
@@ -1001,12 +990,12 @@ static void nor_boot(uint8_t *buffer, bool run_pbp)
 
 #endif
 
-void demo88_boot(void)
+void artinchip_boot(void)
 {
-#if defined(ARTINCHIP_D33X_ROM)
-    d33x_boot(DEMO88_BOOT_MMC ? BOOT_SDMC0 :
-              DEMO88_BOOT_NOR ? BOOT_SPI0_NOR : BOOT_SPI0_NAND);
-#elif defined(ARTINCHIP_D126_ROM)
+#if defined(ARTINCHIP_ROM_D33X)
+    d33x_boot(ARTINCHIP_BOOT_MMC ? BOOT_SDMC0 :
+              ARTINCHIP_BOOT_NOR ? BOOT_SPI0_NOR : BOOT_SPI0_NAND);
+#elif defined(ARTINCHIP_ROM_D12P)
     ImageHeader *header = (ImageHeader *)IMAGE_BUFFER_ADDR;
     uint32_t *private = (uint32_t *)PRIVATE_ADDR;
     uint32_t *pbp = (uint32_t *)(PBP_ENTRY - AUX_HEADER_LEN);
@@ -1076,7 +1065,7 @@ void demo88_boot(void)
 
     MMIO32(CMU_QSPI0) = 0x3100;
     MMIO32(QSPI_CFG) = 0x83;
-    if (DEMO88_BOOT_NOR) {
+    if (ARTINCHIP_BOOT_NOR) {
         nor_boot(buffer, run_pbp);
     } else {
         nand_boot(buffer, run_pbp);

@@ -31,7 +31,7 @@ class ArtInChipD33x(QemuSystemTest):
     def build_boot_rom(self, hart_test=False, rt_test=False, nor=False,
                        mmc=False):
         gcc, objcopy = self.riscv64_tools()
-        source = Path(self.data_file()).parents[1] / 'roms' / 'artinchip-demo88'
+        source = Path(self.data_file()).parents[1] / 'roms' / 'artinchip'
         elf = self.scratch_file('d33x-rom.elf')
         rom = self.scratch_file('d33x-rom.bin')
         if rt_test:
@@ -233,13 +233,13 @@ park:
             sources = [source / 'start.S', source / 'boot.c']
         arch = 'rv32i' if rt_test else 'rv64imac'
         abi = 'ilp32' if rt_test else 'lp64'
-        subprocess.run([gcc, '-DARTINCHIP_D33X_ROM',
-                        f'-DDEMO88_BOOT_NOR={int(nor)}',
-                        f'-DDEMO88_BOOT_MMC={int(mmc)}',
+        subprocess.run([gcc, '-DARTINCHIP_ROM_D33X',
+                        f'-DARTINCHIP_BOOT_NOR={int(nor)}',
+                        f'-DARTINCHIP_BOOT_MMC={int(mmc)}',
                         f'-march={arch}_zicsr_zifencei',
                         f'-mabi={abi}', '-Os', '-ffreestanding', '-fno-pie',
                         '-fno-stack-protector', '-nostdlib', '-static',
-                        '-Wl,--build-id=none', '-T', source / 'demo88.ld',
+                        '-Wl,--build-id=none', '-T', source / 'boot.ld',
                         *sources, '-o', elf],
                        check=True)
         subprocess.run([objcopy, '-O', 'binary', elf, rom], check=True)

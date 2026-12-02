@@ -78,16 +78,11 @@ common ROM using the SDK cross compiler or an equivalent RV64 compiler::
   out=$sdk/output/d33x_demo_nand
   work=/path/to/existing/work-directory
   cross=$out/host/bin/riscv64-unknown-linux-gnu-
-  rom=roms/artinchip-demo88
-  python3 scripts/artinchip-d33x-demo-nand.py "$sdk" \
+  python3 scripts/artinchip-d33x-nand.py "$sdk" \
       "$out/images/d33x_demo_nand_page_2k_block_128k_v1.0.0.img" \
       "$work/d33x_demo_nand.raw"
-  "${cross}gcc" -march=rv64imac_zicsr_zifencei -mabi=lp64 \
-      -DARTINCHIP_D33X_ROM -Os -ffreestanding -fno-pie \
-      -fno-stack-protector -nostdlib -static -Wl,--build-id=none \
-      -T "$rom/demo88.ld" "$rom/start.S" "$rom/boot.c" \
-      -o "$work/d33x-nand.elf"
-  "${cross}objcopy" -O binary "$work/d33x-nand.elf" "$work/d33x-nand.bin"
+  make -C roms/artinchip CROSS_COMPILE="$cross" BUILD_DIR="$work" \
+      "$work/artinchip-d33x-nand-rom.bin"
 
 The importer validates component CRCs and packs the original payloads
 using the SDK's AICP table and UBI tools. The resulting backend contains
@@ -97,7 +92,7 @@ QEMU Boot ROM diagnostics from the first serial backend::
 
   qemu-system-riscv64 -M artinchip-d33x-demo -display none -monitor none \
       -serial "file:$work/boot-rom.log" -serial stdio \
-      -bios "$work/d33x-nand.bin" \
+      -bios "$work/artinchip-d33x-nand-rom.bin" \
       -global artinchip-d33x-ddr.experimental-demo132-training=on \
       -drive "if=none,id=nand,format=raw,snapshot=on,file=$work/d33x_demo_nand.raw" \
       -device w25n01gv,bus=qspi0,drive=nand
@@ -221,8 +216,8 @@ at the configured offsets and check their component CRCs. A local check
 verified all six component CRCs and sampled their flash offsets through
 QSPI0, including four-byte addressing above 16 MiB.
 
-Build the shared ROM with the same command as for NAND and add
-``-DDEMO88_BOOT_NOR=1``. Name the resulting ROM binary ``d33x-nor.bin``.
+Build the shared ROM with the same command as for NAND, using
+``$work/artinchip-d33x-nor-rom.bin`` as the target.
 This compile-time selection exercises the NOR transport while sharing the
 PBP2, private data and SPL validation with NAND. Runtime strap selection
 and secondary-slot fallback remain unimplemented. The NOR experiment uses
@@ -230,7 +225,7 @@ the same explicit DDR training replay as NAND::
 
   qemu-system-riscv64 -M artinchip-d33x-demo -display none -monitor none \
       -serial "file:$work/nor-rom.log" -serial stdio \
-      -bios "$work/d33x-nor.bin" \
+      -bios "$work/artinchip-d33x-nor-rom.bin" \
       -global artinchip-d33x-ddr.experimental-demo132-training=on \
       -drive "if=none,id=nor,format=raw,snapshot=on,file=$work/d33x_demo_nor.raw" \
       -device w25q256,bus=qspi0,drive=nor
@@ -266,7 +261,7 @@ runs calibration on every boot and the read-only root cannot store
 Demo MMC reset transport
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Build the shared D33x ROM with ``-DDEMO88_BOOT_MMC=1`` and attach a
+Build the ``artinchip-d33x-mmc-rom.bin`` profile and attach a
 sector-addressed eMMC image to ``sdmc0``. The experimental ROM reads the
 primary SPL at LBA 34 using programmed I/O in legacy one-bit mode. It
 uses the same PBP2, private data, and DDR checks as SPI boot. The SDK SPL
@@ -275,7 +270,7 @@ The card image must include the SDK GPT and the original target payloads::
 
   qemu-system-riscv64 -M artinchip-d33x-demo -display none -monitor none \
       -serial "file:$work/mmc-rom.log" -serial stdio \
-      -bios "$work/d33x-mmc.bin" \
+      -bios "$work/artinchip-d33x-mmc-rom.bin" \
       -global artinchip-d33x-ddr.experimental-demo132-training=on \
       -global artinchip-artvg.experimental-affine-clip=on \
       -drive "if=none,id=card,format=raw,snapshot=on,file=$work/d33x_demo_mmc.raw" \
@@ -315,7 +310,7 @@ See the `D33x SDMC register reference
 for the clock-domain update command.
 
 Demo132 NAND (``artinchip-d33x-demo132-nand``)
---------------------------------------------
+----------------------------------------------
 
 This experimental machine models the Luban ``d33x_demo132_nand_defconfig``
 configuration with two RV64 T-Head C907FD harts, 128 MiB of DDR3 and a
@@ -650,24 +645,20 @@ The SDK DRM helper submitted two distinct framebuffer IDs in sequence.
 Each vblank-completed submission produced the expected 614,400 pixels.
 
 Building and running the boot ROM
---------------------------------
+---------------------------------
 
 Set ``CROSS_COMPILE`` to the prefix of a RISC-V GCC toolchain that supports
 RV64 and the LP64 ABI. From the QEMU source directory, build the ROM with::
 
-  rom=roms/artinchip-demo88
-  "${CROSS_COMPILE}gcc" -march=rv64imac_zicsr_zifencei -mabi=lp64 \
-      -DARTINCHIP_D33X_ROM -Os -ffreestanding -fno-pie \
-      -fno-stack-protector -nostdlib -static -Wl,--build-id=none \
-      -T "$rom/demo88.ld" "$rom/start.S" "$rom/boot.c" -o d33x-rom.elf
-  "${CROSS_COMPILE}objcopy" -O binary d33x-rom.elf d33x-rom.bin
+  make -C roms/artinchip CROSS_COMPILE="$CROSS_COMPILE" BUILD_DIR="$PWD" \
+      "$PWD/artinchip-d33x-nand-rom.bin"
 
 The flash backend contains 65,536 pages, each with 2,048 data bytes followed
 by 64 spare bytes. It uses the stock firmware's partition layout. An AIC.FW
 production container must first be converted to this layout. Then run::
 
   qemu-system-riscv64 -M artinchip-d33x-demo132-nand -nographic \
-      -bios d33x-rom.bin \
+      -bios artinchip-d33x-nand-rom.bin \
       -drive if=none,id=nand,format=raw,snapshot=on,file=demo132-nand.raw \
       -device w25n01gv,bus=qspi0,drive=nand
 
@@ -675,7 +666,7 @@ For direct Linux debugging, supply the SDK's ``fw_dynamic.elf`` with
 ``-bios``, ``Image`` with ``-kernel`` and ``u-boot.dtb`` with ``-dtb``.
 
 Experimental Demo132 DDR3 training replay
-----------------------------------------
+-----------------------------------------
 
 The downstream property ``experimental-demo132-training`` allows the stock
 Demo132 NAND to exercise the full boot path from PBP2 through Linux. Add

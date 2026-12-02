@@ -26,12 +26,13 @@ class ArtInChipD126(QemuSystemTest):
         if not gcc or not objcopy:
             self.skipTest('RISC-V bare-metal toolchain is unavailable')
 
-        source = Path(self.data_file()).parents[1] / 'roms' / 'artinchip-demo88'
+        source = Path(self.data_file()).parents[1] / 'roms' / 'artinchip'
         elf = self.scratch_file('d126-rom.elf')
         rom = self.scratch_file('d126-rom.bin')
-        subprocess.run([gcc, '-DARTINCHIP_D126_ROM', '-march=rv32imac_zifencei',
+        subprocess.run([gcc, '-DARTINCHIP_ROM_D12P', '-DARTINCHIP_BOOT_NOR=1',
+                        '-march=rv32imac_zifencei',
                         '-mabi=ilp32', '-Os', '-ffreestanding', '-nostdlib',
-                        '-Wl,--build-id=none', '-T', source / 'demo88.ld',
+                        '-Wl,--build-id=none', '-T', source / 'boot.ld',
                         source / 'start.S', source / 'boot.c', '-o', elf],
                        check=True)
         subprocess.run([objcopy, '-O', 'binary', elf, rom], check=True)

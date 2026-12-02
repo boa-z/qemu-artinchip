@@ -1,5 +1,5 @@
 ArtInChip D133CBV-QFN88-V1-0 and D13x Demo88 NAND
-================================================
+=================================================
 
 The experimental ``artinchip-d13x-demo88-nand`` and ``artinchip-d13x-d133cbv-nor``
 machines run on the RV32 system target. Both supply 8 MiB of PSRAM at
@@ -97,13 +97,13 @@ Preparing a physical NAND image
 The packaged SDK ``.img`` is an AIC.FW upgrade container. The importer
 is provided by the `artinchip-flash Demo88 branch
 <https://github.com/boa-z/artinchip-flash/tree/feat/demo88-image-import>`__.
-The compatibility command locates a sibling ``artinchip-flash`` checkout or uses
+The importer wrapper locates a sibling ``artinchip-flash`` checkout or uses
 ``ARTINCHIP_FLASH_DIR``. Import the complete Demo88 2 KiB/128 KiB image
 from the QEMU source directory::
 
   sdk=/path/to/luban-lite
   images=$sdk/output/d13x_demo88-nand_rt-thread_helloworld/images
-  python3 scripts/artinchip-demo88-nand.py "$sdk" \
+  python3 scripts/artinchip-d13x-nand.py "$sdk" \
     "$images/d13x_demo88-nand_page_2k_block_128k_v1.0.0.img" demo88-oob.raw
 
 The importer checks the target partition layout and payload CRCs and
@@ -152,18 +152,12 @@ from the SDK burner layout::
 For ROM development, rebuild it with the SDK toolchain from the QEMU
 source directory::
 
-  riscv64-unknown-elf-gcc -march=rv32imac_zifencei -mabi=ilp32 -Os \
-    -ffreestanding -fno-pic -msmall-data-limit=0 -nostdlib \
-    -Wl,--build-id=none -T roms/artinchip-demo88/demo88.ld \
-    roms/artinchip-demo88/start.S roms/artinchip-demo88/boot.c \
-    -o demo88-rom.elf
-  riscv64-unknown-elf-objcopy -O binary demo88-rom.elf demo88-rom.bin
+  make -C roms/artinchip BUILD_DIR=/tmp \
+      /tmp/artinchip-d13x-nand-rom.bin /tmp/artinchip-d13x-nor-rom.bin
 
-For the NOR ROM, add ``-DDEMO88_BOOT_NOR=1`` to the compiler invocation.
-
-For a custom ROM, use ``-M artinchip-d13x-demo88-nand -bios demo88-rom.bin``
-in the boot command. Omitting both ROM options leaves the machine
-available for direct boot with the generic loader.
+For a custom NAND ROM, omit ``boot-nand=on`` and add
+``-bios /tmp/artinchip-d13x-nand-rom.bin``. Omitting both ROM options leaves
+the machine available for direct boot with the generic loader.
 
 The ROM checks the first two OOB bytes of each SPL candidate block in
 the order used by the SDK NAND writer in ``nand_fwc_spl.c``. It reads the
