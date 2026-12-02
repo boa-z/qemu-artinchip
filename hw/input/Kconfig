@@ -1,6 +1,11 @@
 config ADB
     bool
 
+config GT911
+    bool
+    default y if TEST_DEVICES
+    depends on I2C
+
 config PCKBD
     bool
     select PS2
