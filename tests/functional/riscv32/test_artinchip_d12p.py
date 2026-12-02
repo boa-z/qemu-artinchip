@@ -67,6 +67,9 @@ class ArtInChipD126(QemuSystemTest):
         with socket.socket(socket.AF_UNIX) as video:
             video.connect(path)
             video.sendall(bytes(range(16)))
+            wait_for_console_pattern(self, 'DVP next',
+                                     failure_message='DVP no HNUM')
+            video.sendall(bytes(range(16, 32)))
             wait_for_console_pattern(self, 'DVP NV16 passed',
                                      failure_message='DVP plane mismatch')
 
