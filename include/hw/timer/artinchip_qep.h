@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#ifndef HW_TIMER_ARTINCHIP_QEP_H
+#define HW_TIMER_ARTINCHIP_QEP_H
+
+#define TYPE_ARTINCHIP_QEP "artinchip-qep"
+
+enum {
+    ARTINCHIP_QEP_INPUT_A,
+    ARTINCHIP_QEP_INPUT_B,
+    ARTINCHIP_QEP_INPUT_INDEX,
+    ARTINCHIP_QEP_INPUT_STROBE,
+    ARTINCHIP_QEP_INPUTS,
+};
+
+#endif
