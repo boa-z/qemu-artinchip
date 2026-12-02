@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "qemu/osdep.h"
-#include "libqtest.h"
-#include "qobject/qdict.h"
+#include "artinchip-migration.h"
 
 typedef struct I2SMachine {
     const char *name;
@@ -16,16 +15,9 @@ static void test_i2s_migration(gconstpointer opaque)
     const uint32_t base = 0x18600000;
     const uint32_t gate = 0x18020820;
     const uint32_t divider = 0x18020230;
-    g_autofree char *directory = g_dir_make_tmp("artinchip-i2s-XXXXXX", NULL);
-    g_autofree char *socket_path = NULL;
-    g_autofree char *uri = NULL;
     g_autofree char *args = g_strdup_printf("-M %s -bios none", machine->name);
     QTestState *source, *target;
-    bool complete = false;
 
-    g_assert_nonnull(directory);
-    socket_path = g_build_filename(directory, "migration", NULL);
-    uri = g_strdup_printf("unix:%s", socket_path);
     source = qtest_init(args);
     target = qtest_initf("%s -incoming defer", args);
 
@@ -45,24 +37,7 @@ static void test_i2s_migration(gconstpointer opaque)
     qtest_writel(source, base, 0x6011f);
     g_assert_cmpuint(qtest_readl(source, base + 0x2c), ==, 0);
 
-    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
-                             "'arguments':{'uri':%s}}", uri);
-    qtest_qmp_assert_success(source, "{'execute':'migrate',"
-                             "'arguments':{'uri':%s}}", uri);
-    for (unsigned attempt = 0; attempt < 300 && !complete; attempt++) {
-        QDict *reply = qtest_qmp_assert_success_ref(target,
-                                    "{'execute':'query-migrate'}");
-        const char *status = qdict_get_try_str(reply, "status");
-
-        g_assert_cmpstr(status, !=, "failed");
-        g_assert_cmpstr(status, !=, "cancelled");
-        complete = g_strcmp0(status, "completed") == 0;
-        qobject_unref(reply);
-        if (!complete) {
-            g_usleep(50000);
-        }
-    }
-    g_assert_true(complete);
+    artinchip_migrate(source, target);
 
     if (machine->audio_divider) {
         g_assert_cmphex(qtest_readl(target, divider), ==, 1);
@@ -75,8 +50,6 @@ static void test_i2s_migration(gconstpointer opaque)
     g_assert_cmphex(qtest_readl(target, base + 0x10), ==, 0x87654321);
     qtest_quit(target);
     qtest_quit(source);
-    unlink(socket_path);
-    g_assert_cmpint(rmdir(directory), ==, 0);
 }
 
 int main(int argc, char **argv)

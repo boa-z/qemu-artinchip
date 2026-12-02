@@ -3,8 +3,7 @@
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
 #include "qemu/sockets.h"
-#include "libqtest.h"
-#include "qobject/qdict.h"
+#include "artinchip-migration.h"
 
 #define D13X_MACHINE "artinchip-d13x-d133cbv-nor"
 #define D12P_MACHINE "artinchip-d12p-d126-demo124-nor"
@@ -27,36 +26,6 @@
 #define DVP_FULL BIT(3)
 #define DVP_ERROR BIT(6)
 #define DVP_UPDATE BIT(7)
-
-static void migrate(QTestState *source, QTestState *target)
-{
-    g_autofree char *directory = g_dir_make_tmp("aic-capture-XXXXXX", NULL);
-    g_autofree char *path = g_build_filename(directory, "migration", NULL);
-    g_autofree char *uri = g_strdup_printf("unix:%s", path);
-    bool complete = false;
-
-    g_assert_nonnull(directory);
-    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
-                             "'arguments':{'uri':%s}}", uri);
-    qtest_qmp_assert_success(source, "{'execute':'migrate',"
-                             "'arguments':{'uri':%s}}", uri);
-    for (unsigned attempt = 0; attempt < 300 && !complete; attempt++) {
-        QDict *reply = qtest_qmp_assert_success_ref(target,
-                                     "{'execute':'query-migrate'}");
-        const char *status = qdict_get_try_str(reply, "status");
-
-        g_assert_cmpstr(status, !=, "failed");
-        g_assert_cmpstr(status, !=, "cancelled");
-        complete = g_strcmp0(status, "completed") == 0;
-        qobject_unref(reply);
-        if (!complete) {
-            g_usleep(50000);
-        }
-    }
-    g_assert_true(complete);
-    unlink(path);
-    g_assert_cmpint(rmdir(directory), ==, 0);
-}
 
 static void setup_cap(QTestState *qts, uint32_t channel, uint32_t mode,
                       uint32_t irq_enable)
@@ -152,7 +121,7 @@ static void test_d13x_cap_migration(void)
     d13x_pin(source, 5, 0);
     g_assert_cmpuint(qtest_readl(source, channel + 0x0c), ==, 0);
 
-    migrate(source, target);
+    artinchip_migrate(source, target);
     g_assert_cmpuint(qtest_readl(target, channel + 0x08), ==, 32);
     g_assert_cmphex(qtest_readl(target, D13X_CAP_IRQ), ==, BIT(5));
     g_assert_cmpuint(qtest_readb(target, D13X_CAP_PENDING), ==, 1);
@@ -204,7 +173,7 @@ static void test_d13x_cap_timer(void)
     g_assert_cmpuint(qtest_readl(source, D13X_CAP + 0x08), ==, 12);
     g_assert_cmpuint(qtest_readl(source, D13X_CAP + 0x0c), ==, 5);
 
-    migrate(source, target);
+    artinchip_migrate(source, target);
     qtest_clock_set(target, start + 10);
     g_assert_cmphex(qtest_readl(target, D13X_CAP + 0x24), ==, BIT(7) | 1);
     g_assert_cmpuint(qtest_readb(target, D13X_CAP_PENDING), ==, 1);
@@ -317,7 +286,7 @@ static void test_d12p_cap_migration(void)
     d12p_pin(source, 1, 0);
     g_assert_cmpuint(qtest_readl(source, channel + 0x0c), ==, 0);
 
-    migrate(source, target);
+    artinchip_migrate(source, target);
     g_assert_cmpuint(qtest_readl(target, channel + 0x08), ==, 100);
     g_assert_cmphex(qtest_readl(target, D12P_CAP_IRQ), ==, BIT(1));
     g_assert_cmpuint(qtest_readb(target, D12P_CAP_PENDING(1)), ==, 1);
@@ -515,7 +484,7 @@ static void test_dvp_migration(gconstpointer opaque)
 
     setup_dvp(source, machine);
     qtest_writel(source, luma, 0x5a5a5a5a);
-    migrate(source, target);
+    artinchip_migrate(source, target);
     g_assert_cmphex(qtest_readl(target, luma), ==, 0x5a5a5a5a);
     g_assert_cmphex(qtest_readl(target, DVP + 0x138), ==, 1);
     g_assert_cmphex(qtest_readl(target, DVP + 0x158), ==, luma);
@@ -564,7 +533,7 @@ static void test_dvp_stream_migration(gconstpointer opaque)
     g_assert_cmphex(qtest_readl(source, machine->memory), ==, 0x07050301);
     dvp_destination(source, next, next + 0x1000);
     source_time = qtest_clock_step(source, 1);
-    migrate(source, target);
+    artinchip_migrate(source, target);
     qtest_clock_set(target, source_time);
     g_assert_cmphex(qtest_readl(target, DVP + 0x158), ==, machine->memory);
     qtest_clock_step(target, 1000000);

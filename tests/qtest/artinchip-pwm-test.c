@@ -2,8 +2,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
-#include "libqtest.h"
-#include "qobject/qdict.h"
+#include "artinchip-migration.h"
 
 #define PWM_CMU        0x18020990
 #define PWM_GATES      (BIT(8) | BIT(12) | BIT(13) | 23)
@@ -121,38 +120,6 @@ static void pwm_waveform(void)
     qtest_quit(qts);
 }
 
-static void migrate(QTestState *source, QTestState *target)
-{
-    g_autofree char *dir = g_dir_make_tmp("artinchip-pwm-XXXXXX", NULL);
-    g_autofree char *path = NULL;
-    g_autofree char *uri = NULL;
-    bool completed = false;
-
-    g_assert_nonnull(dir);
-    path = g_build_filename(dir, "migration", NULL);
-    uri = g_strdup_printf("unix:%s", path);
-    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
-                            " 'arguments':{'uri':%s}}", uri);
-    qtest_qmp_assert_success(source, "{'execute':'migrate',"
-                            " 'arguments':{'uri':%s}}", uri);
-    for (unsigned retry = 0; retry < 500; retry++) {
-        QDict *result = qtest_qmp_assert_success_ref(
-            target, "{'execute':'query-migrate'}");
-        const char *status = qdict_get_try_str(result, "status");
-
-        completed = g_strcmp0(status, "completed") == 0;
-        g_assert_cmpstr(status, !=, "failed");
-        qobject_unref(result);
-        if (completed) {
-            break;
-        }
-        g_usleep(10000);
-    }
-    g_assert_true(completed);
-    unlink(path);
-    g_assert_cmpint(rmdir(dir), ==, 0);
-}
-
 static void pwm_migration(void)
 {
     QTestState *source = pwm_start("");
@@ -162,7 +129,7 @@ static void pwm_migration(void)
     pwm_setup(source);
     qtest_irq_intercept_out_named(target, "/machine/soc/pwm", "pwm");
     source_time = qtest_clock_step(source, 2001);
-    migrate(source, target);
+    artinchip_migrate(source, target);
     qtest_clock_set(target, source_time);
     g_assert_true(qtest_get_irq(target, 6));
     g_assert_cmpuint(qtest_readl(target, PWM_CH(3) + PWM_COUNT), ==, 2);
@@ -323,7 +290,7 @@ static void xpwm_migration(gconstpointer opaque)
     qtest_writel(source, base, config | XPWM_ENABLE);
     qtest_writel(source, base + XPWM_FIFO, 40);
     source_time = qtest_clock_step(source, 25000);
-    migrate(source, target);
+    artinchip_migrate(source, target);
     qtest_clock_set(target, source_time);
     g_assert_true(qtest_get_irq(target, board->line));
     g_assert_cmphex(qtest_readl(target, base + XPWM_FIFO_COUNT), ==, 1 << 16);

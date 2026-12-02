@@ -7,8 +7,7 @@
 #include "hw/block/w25n01gv.h"
 #include "hw/riscv/artinchip_d33x_boot.h"
 #include "hw/ssi/artinchip_qspi.h"
-#include "libqtest.h"
-#include "qobject/qdict.h"
+#include "artinchip-migration.h"
 
 #define MACHINE "-M artinchip-d33x-demo132-nand -bios none"
 #define DEMO_MACHINE "-M artinchip-d33x-demo"
@@ -2681,9 +2680,6 @@ static void test_peripheral_migration(void)
                           "property=experimental-replay-completions,value=on"
                           " -blockdev driver=null-co,node-name=sdmc-card"
                           " -device sd-card,bus=sdmc1,drive=sdmc-card";
-    g_autofree char *directory = g_dir_make_tmp("d33x-migrate-XXXXXX", NULL);
-    g_autofree char *socket_path = g_build_filename(directory, "stream", NULL);
-    g_autofree char *uri = g_strdup_printf("unix:%s", socket_path);
     const hwaddr can = 0x102c0000;
     const hwaddr ram = 0x102c8000;
     const hwaddr dma_channel = DMA0 + 0x100 + 11 * 0x80;
@@ -2703,9 +2699,7 @@ static void test_peripheral_migration(void)
     QTestState *target = qtest_initf("%s -incoming defer", machine);
     int64_t source_time;
     int64_t de_start;
-    bool complete = false;
 
-    g_assert_nonnull(directory);
     qtest_writel(source, CMU + 0xf10, BIT(16) | BIT(18) | (49 << 8));
     qtest_writel(source, CMU + 0x418,
                  BIT(24) | BIT(22) | BIT(21) | BIT(17) | BIT(16));
@@ -2811,25 +2805,7 @@ static void test_peripheral_migration(void)
     qtest_writel(source, SDMC1 + 0x0c, BIT(31) | BIT(21));
     qtest_writel(source, SDMC1 + 0x34, 0);
 
-    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
-                             "'arguments':{'uri':%s}}", uri);
-    qtest_qmp_assert_success(source, "{'execute':'migrate',"
-                             "'arguments':{'uri':%s}}", uri);
-    for (unsigned attempt = 0; attempt < 300; attempt++) {
-        QDict *result = qtest_qmp_assert_success_ref(target,
-                                      "{'execute':'query-migrate'}");
-        const char *status = qdict_get_try_str(result, "status");
-
-        g_assert_cmpstr(status, !=, "failed");
-        g_assert_cmpstr(status, !=, "cancelled");
-        complete = g_strcmp0(status, "completed") == 0;
-        qobject_unref(result);
-        if (complete) {
-            break;
-        }
-        g_usleep(50000);
-    }
-    g_assert_true(complete);
+    artinchip_migrate(source, target);
 
     g_assert_cmphex(qtest_readl(target, SDMC1 + 0x34), ==, 0);
     qtest_writel(target, SDMC1 + 0x08, 0x1aa);
@@ -2920,8 +2896,6 @@ static void test_peripheral_migration(void)
     g_assert_cmphex(qtest_readl(target, DE + 0x10108), ==, BIT(1));
     qtest_quit(source);
     qtest_quit(target);
-    unlink(socket_path);
-    g_assert_cmpint(rmdir(directory), ==, 0);
 }
 #endif
 
