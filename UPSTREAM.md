@@ -84,6 +84,23 @@ The QSPI bulk receive bounds and the DE direct-update acknowledgement
 can each be evaluated independently of the ROM transports. The VE PNG
 boundary tests follow the documented v5.1 output end-address register.
 
+## Development branches
+
+The fork stacks `feat/qemu-common` on QEMU upstream `master`, then
+`feat/artinchip` on `feat/qemu-common`.
+
+- `feat/qemu-common` carries reusable QEMU changes, T-Head CPU and CLIC
+  support, and standalone CPU validation on `virt`.
+- `feat/artinchip` carries the integration for all supported ArtInChip SoCs,
+  their peripherals, boards, boot ROMs and board-level validation.
+- `feat/artinchip-d21x` is a compatibility branch for existing checkouts.
+  New ArtInChip work goes to `feat/artinchip`.
+
+When updating the upstream base, rebase `feat/qemu-common` first. Then
+rebase `feat/artinchip` onto the updated shared branch using the former
+shared tip as the old base. Run the standalone tests on the shared branch
+and the board tests on the integration branch before updating the fork.
+
 ## Imported community patches
 
 | Patch | Revision and source | Dependency and status |
@@ -119,11 +136,11 @@ trigger, which allows the DMA handshake to progress. The D213 QTests exercise
 the UART DMA path.
 
 The USB token hook keeps existing USB devices on core control-transfer handling
-unless their class selects raw tokens. The EHCI interrupt mask fix has its own
-commit with a Demo88 QTest. The WAV exit fix includes the standalone audio test
-linkage, and the PPM screenshot row fix includes the D213 pixel-size assertion.
-The digital video source interface stays in a separate commit from the SoC and
-board wiring. The [C906/C907FD CPU validation](docs/system/riscv/artinchip-c9xx-cpu.rst)
+unless their class selects raw tokens. The shared branch contains the EHCI
+interrupt mask and PPM screenshot fixes. The integration branch carries the
+corresponding Demo88 and D213 QTests. The WAV exit fix includes the standalone
+audio test linkage. The shared branch also carries the digital video source
+interface. The [C906/C907FD CPU validation](docs/system/riscv/artinchip-c9xx-cpu.rst)
 describes the CPU-only probes and shared RISC-V findings. Fork-specific code
 remains experimental and is subject to the code provenance requirements in
 `docs/devel/code-provenance.rst` for any upstream contribution.
