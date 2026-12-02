@@ -356,6 +356,24 @@ The latter also printed an MPP decoder error. Both reached the startup
 banner without answering a serial ``version`` probe in the observation
 window, so codec availability alone does not explain the shell timeout.
 
+To diagnose the shell timeout, pause the guest via QMP ``stop``, read
+``xp /1gx 0x2000bff8`` (MTIME), ``xp /1gx 0x20004000`` (MTIMECMP)
+and ``info registers`` via HMP, then resume with ``cont``. Divide the
+signed counter difference by 4,000,000 for overdue time in seconds.
+The NOR SDK's ``SysTick_Handler`` advances MTIMECMP from the previous
+deadline by one tick. At 32.3 and 72.6 seconds into one instrumented
+run, the comparator was already 9.04 and 36.32 seconds behind. The
+interrupted PC remained in ``aic_udelay`` while samples repeatedly
+landed in ``SysTick_Handler``. In a paired ordinary run the comparator
+was within 1 ms of MTIME at these points and the shell started. This
+identifies timer catch-up as a source of starvation on that host.
+For a controlled comparison, add ``-icount shift=8,align=off,sleep=off``
+to the same command line. With the same instrumented binary and firmware,
+``test_vendor_nor_pbp_reset`` completed all three boots. MSH answered
+``version`` on each boot. This comparison changes the
+relationship between instruction execution and virtual time. Keep the
+ordinary clock run when testing guest timing.
+
 With libjpeg and the stock NAND firmware, the boot logo animation
 finishes and the unmodified LVGL hub appears on the 1024 by 600 console.
 The guest reads GT911 ID and panel dimensions on I2C2 at address ``0x5d``.

@@ -101,6 +101,17 @@ range. QMP clicks open the instrument panel and the video demo, which
 shows decoded frames from the SDK's MJPEG clip.
 The test enters at the ELF entry point and has no ROM or SPL stage.
 
+For the stock NAND tinySPL boot, distinguish a slow first-boot NFTL
+scan from a stalled device with ``-trace enable=blk_co_preadv,file=nftl.log``.
+Start both runs from the same raw image using ``snapshot=on`` and compare
+the offsets of complete 2112-byte page reads in sequence. An ordinary
+run reached MSH after 37,098 page reads in 106.5 s. In a 900 s ASan/UBSan
+observation all 9,549 page offsets matched that prefix, while serial still
+showed ``NFTL remap FATFS start``. Guest PC samples decoded against the
+matching SDK ELF included the tick handler, QSPI transfer polling and DMA
+status reads. There was ongoing media progress within that window. The
+instrumented boot has yet to demonstrate completion.
+
 The SDK's ``pic_test`` can exercise JPEG downscaling. Enable
 ``CONFIG_AIC_MPP_VE_TEST=y`` in a separate SDK build of the Demo128
 RT-Thread configuration. Put a baseline JPEG on an SD image, attach
