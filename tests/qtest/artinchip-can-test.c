@@ -3,8 +3,7 @@
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
 #include "qemu/bswap.h"
-#include "libqtest.h"
-#include "qobject/qdict.h"
+#include "artinchip-migration.h"
 
 #define D12P_CAN 0x102c0000
 #define D12P_PEER 0x27000000
@@ -192,46 +191,14 @@ static void test_d33x_dmu(void)
     qtest_quit(qts);
 }
 
-static void wait_for_migration(QTestState *qts)
-{
-    int64_t deadline = g_get_monotonic_time() + 15 * G_TIME_SPAN_SECOND;
-
-    do {
-        g_autoptr(QDict) result = qtest_qmp_assert_success_ref(
-            qts, "{'execute':'query-migrate'}");
-        const char *status = qdict_get_try_str(result, "status");
-
-        g_assert_cmpstr(status, !=, "failed");
-        g_assert_cmpstr(status, !=, "cancelled");
-        if (g_strcmp0(status, "completed") == 0) {
-            return;
-        }
-        g_usleep(10000);
-    } while (g_get_monotonic_time() < deadline);
-    g_error("Timed out waiting for ArtInChip CAN migration");
-}
-
 static QTestState *migrate_d33x_can(QTestState *source)
 {
     int64_t now = qtest_clock_step(source, 1);
-    g_autofree char *filename = NULL;
-    int fd = g_file_open_tmp("d33x-dmu-XXXXXX", &filename, NULL);
-    g_autofree char *uri = NULL;
-    QTestState *target;
+    QTestState *target = qtest_init(D33X_CAN_MACHINE " -incoming defer");
 
-    g_assert_cmpint(fd, >=, 0);
-    close(fd);
-    uri = g_strdup_printf("file:%s", filename);
-    qtest_qmp_assert_success(source, "{'execute':'migrate',"
-                             "'arguments':{'uri':%s}}", uri);
-    wait_for_migration(source);
-    target = qtest_init(D33X_CAN_MACHINE " -incoming defer");
-    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
-                             "'arguments':{'uri':%s}}", uri);
-    wait_for_migration(target);
+    artinchip_migrate(source, target);
     qtest_clock_set(target, now);
     qtest_quit(source);
-    unlink(filename);
     return target;
 }
 
