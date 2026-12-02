@@ -65,6 +65,10 @@
 #define PNG_IRQ_ENABLE      0x00
 #define PNG_STATUS          0x04
 #define PNG_START           0x08
+#define PNG_ERROR_STATE     0x0c
+#define PNG_BS_LAST_ERR     BIT(24)
+#define PNG_INFLATE_ERR     BIT(25)
+#define PNG_DEFILTER_ERR    BIT(26)
 #define PNG_CONTROL         0x10
 #define PNG_SIZE            0x14
 #define PNG_STRIDE          0x18
@@ -92,6 +96,7 @@
 #define PNG_DONE            BIT(0)
 #define PNG_ERROR           BIT(1)
 #define PNG_OVERFLOW        BIT(4)
+#define PNG_V51_DECODE_ERROR BIT(4)
 #define PNG_STATE_DONE      BIT(11)
 #define PNG_VALID           BIT(31)
 #define PNG_FIRST_LAST      (BIT(0) | BIT(1))
@@ -304,11 +309,6 @@ static bool ve_write_png(const VEPNGLayout *layout, uint32_t palette_address,
                          sizeof(palette), attrs) != MEMTX_OK)) {
         return false;
     }
-    for (unsigned row = 0; row < layout->height; row++) {
-        if (raw[row * scanline] > 4) {
-            return false;
-        }
-    }
     for (unsigned row = 0; row < layout->clip_y + layout->clip_height; row++) {
         uint8_t *line = raw + row * scanline + 1;
         hwaddr address;
@@ -397,6 +397,11 @@ static unsigned ve_decode(ArtInChipVEState *s)
         return PNG_ERROR | PNG_OVERFLOW;
     }
     if (result != Z_STREAM_END) {
+        if (result == Z_DATA_ERROR) {
+            regs[PNG_ERROR_STATE / 4] = PNG_INFLATE_ERR;
+        } else if (result == Z_BUF_ERROR && !stream.avail_in) {
+            regs[PNG_ERROR_STATE / 4] = PNG_BS_LAST_ERR;
+        }
         return PNG_ERROR;
     }
     if (checksum == 1) {
@@ -405,8 +410,16 @@ static unsigned ve_decode(ArtInChipVEState *s)
         regs[PNG_CHECKSUM / 4] = crc32(0, output, stream.total_out);
     }
     if (png) {
-        if (stream.total_out != capacity ||
-            !ve_write_png(&layout, regs[PNG_PALETTE_ADDR / 4], output)) {
+        if (stream.total_out != capacity) {
+            return PNG_ERROR;
+        }
+        for (unsigned row = 0; row < layout.height; row++) {
+            if (output[row * (layout.row_bytes + 1)] > 4) {
+                regs[PNG_ERROR_STATE / 4] = PNG_DEFILTER_ERR;
+                return PNG_ERROR;
+            }
+        }
+        if (!ve_write_png(&layout, regs[PNG_PALETTE_ADDR / 4], output)) {
             return PNG_ERROR;
         }
         regs[PNG_OUT_COUNT / 4] = layout.clip_width * layout.clip_height *
@@ -567,6 +580,9 @@ static void ve_finish(void *opaque)
     ArtInChipVEState *s = opaque;
     unsigned status = ve_decode(s);
 
+    if (s->version == 0x501 && (status & PNG_ERROR)) {
+        status |= PNG_V51_DECODE_ERROR;
+    }
     s->png[PNG_STATUS / 4] |= status;
     s->png[PNG_IN_VALID / 4] &= ~PNG_VALID;
     s->pending = false;
@@ -1016,7 +1032,8 @@ static uint64_t ve_read(void *opaque, hwaddr offset, unsigned size)
     if (offset >= VE_JPEG_BASE && offset <= VE_JPEG_BASE + JPG_STREAM_BLOCKS) {
         return s->jpeg.regs[(offset - VE_JPEG_BASE) / 4];
     }
-    if (ve_png_rw(reg, s->v30) || reg <= PNG_START || reg == PNG_OUT_COUNT ||
+    if ((s->version == 0x501 && reg == PNG_ERROR_STATE) ||
+        ve_png_rw(reg, s->v30) || reg <= PNG_START || reg == PNG_OUT_COUNT ||
         reg == PNG_CHECKSUM || reg == PNG_IN_VALID || reg == PNG_STATE ||
         reg == PNG_CONSUMED_BITS || reg == PNG_RESET) {
         return s->png[reg / 4];
@@ -1183,7 +1200,8 @@ static void ve_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
         ve_update_irq(s);
         return;
     case PNG_STATUS:
-        s->png[reg / 4] &= ~(value & (PNG_IRQ_MASK | PNG_OVERFLOW));
+        s->png[reg / 4] &= ~(value & (s->version == 0x501 ? PNG_IRQ_MASK :
+                                      PNG_IRQ_MASK | PNG_OVERFLOW));
         ve_update_irq(s);
         return;
     case PNG_RESET:
@@ -1195,6 +1213,10 @@ static void ve_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
         if (!s->pending) {
             s->png[reg / 4] = value & 7;
             s->png[PNG_STATE / 4] = 0;
+            s->png[PNG_ERROR_STATE / 4] = 0;
+            if (s->version == 0x501) {
+                s->png[PNG_STATUS / 4] &= ~PNG_V51_DECODE_ERROR;
+            }
             s->png[PNG_OUT_COUNT / 4] = 0;
             s->png[PNG_CHECKSUM / 4] = 0;
         }
