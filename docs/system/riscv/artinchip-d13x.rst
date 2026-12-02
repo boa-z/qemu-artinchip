@@ -377,6 +377,12 @@ The v1.1 PWMCS has twelve EPWM, six CAP and ten QEP channels. EPWM A/B
 outputs connect to PD pinmux and can feed CAP. EPWM also triggers the two
 PSADC queues. EPWM, CAP and QEP use CLIC 25, 26 and 27 respectively.
 Six muxed fault inputs drive the EPWM protection logic and CLIC 24.
+In CAP PWM mode, writes to the period and compare shadow registers
+(channel offsets ``0x10`` and ``0x14``) take effect at the end of the
+current period. The CAP timer QTest changes both values while counting,
+migrates before the boundary, checks the compare and period IRQs and
+pauses the channel clock before a second update. The test covers the
+counter and interrupt behavior. CAP PWM pad output and DMA remain open.
 Ordinary PWM uses its own clock and reset and CLIC 90. QOUT and SDFM
 remain pending. The SDK pin list identifies signals for these blocks,
 while the channel register layouts and board routes need confirmation.

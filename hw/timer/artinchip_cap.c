@@ -98,6 +98,7 @@ struct ArtInChipCAPState {
     uint8_t pin_levels;
     uint8_t enabled;
     uint8_t released;
+    uint8_t shadow_pending[CAP_V11_CHANNELS];
     ArtInChipCAPChannel channels[CAP_V11_CHANNELS];
     ArtInChipCAPFilter filters[CAP_V11_CHANNELS];
 };
@@ -170,6 +171,32 @@ static void cap_filter_reset(ArtInChipCAPState *s, unsigned index)
     filter->pre_level = filter->level;
 }
 
+static void cap_load_shadows(ArtInChipCAPState *s, unsigned index, int64_t now)
+{
+    ArtInChipCAPChannel *channel = &s->channels[index];
+    uint32_t period = channel->latch[0];
+    uint64_t ticks, delay;
+
+    if (!s->shadow_pending[index] || !period || !cap_running(s, index)) {
+        return;
+    }
+    ticks = period - channel->count % period;
+    if (now <= channel->epoch ||
+        clock_ns_to_ticks(s->clock, now - channel->epoch) < ticks) {
+        return;
+    }
+    delay = clock_ticks_to_ns(s->clock, ticks);
+    channel->epoch += delay + (clock_ns_to_ticks(s->clock, delay) < ticks);
+    channel->count = 0;
+    channel->flags |= CAP_PERIOD_FLAG;
+    for (unsigned reg = 0; reg < 2; reg++) {
+        if (s->shadow_pending[index] & BIT(reg)) {
+            channel->latch[reg] = channel->latch[reg + 2];
+        }
+    }
+    s->shadow_pending[index] = 0;
+}
+
 static uint32_t cap_count(ArtInChipCAPState *s, unsigned index, int64_t now)
 {
     ArtInChipCAPChannel *channel = &s->channels[index];
@@ -192,6 +219,7 @@ static void cap_snapshot(ArtInChipCAPState *s)
     for (unsigned index = 0; index < cap_channel_count(s); index++) {
         ArtInChipCAPChannel *channel = &s->channels[index];
 
+        cap_load_shadows(s, index, now);
         channel->count = cap_count(s, index, now);
         channel->epoch = now;
     }
@@ -242,7 +270,7 @@ static uint64_t cap_next_counter_event(ArtInChipCAPState *s, unsigned index,
         return ticks;
     }
     count %= period;
-    if (!(channel->flags & CAP_PERIOD_FLAG)) {
+    if (!(channel->flags & CAP_PERIOD_FLAG) || s->shadow_pending[index]) {
         ticks = period - count;
         *flags = CAP_PERIOD_FLAG;
     }
@@ -294,6 +322,7 @@ static void cap_counter_tick(void *opaque)
         return;
     }
     channel->flags |= filter->counter_flags;
+    cap_load_shadows(s, index, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
     cap_counter_schedule(s, index);
     cap_update_irq(s);
 }
@@ -534,8 +563,18 @@ static void cap_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case CAP_LATCH0 ... CAP_LATCH3:
         if (channel->conf2 & CAP_PWM_MODE) {
-            cap_snapshot(s);
-            channel->latch[(offset % CAP_STRIDE - CAP_LATCH0) / 4] = value;
+            unsigned reg = (offset % CAP_STRIDE - CAP_LATCH0) / 4;
+            int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+            cap_load_shadows(s, index, now);
+            if (!reg) {
+                channel->count = cap_count(s, index, now);
+                channel->epoch = now;
+            }
+            channel->latch[reg] = value;
+            if (reg >= 2) {
+                s->shadow_pending[index] |= BIT(reg - 2);
+            }
         }
         break;
     case CAP_CONF1:
@@ -550,6 +589,9 @@ static void cap_write(void *opaque, hwaddr offset, uint64_t value,
             cap_filter_reset(s, index);
         }
         channel->conf2 = value & (0xfff & ~(CAP_SW_SYNC | CAP_EVENT_RESET));
+        if (!(value & CAP_PWM_MODE)) {
+            s->shadow_pending[index] = 0;
+        }
         if (value & CAP_EVENT_RESET) {
             channel->stopped = false;
             channel->next_event = 0;
@@ -645,6 +687,7 @@ static void cap_global_write(void *opaque, hwaddr offset, uint64_t value,
         for (unsigned index = 0; index < cap_channel_count(s); index++) {
             if (!(s->released & BIT(index))) {
                 memset(&s->channels[index], 0, sizeof(s->channels[index]));
+                s->shadow_pending[index] = 0;
                 s->filters[index].config = 0;
                 cap_filter_reset(s, index);
                 timer_del(&s->filters[index].counter_timer);
@@ -673,6 +716,7 @@ static void cap_reset(Object *obj, ResetType type)
     ArtInChipCAPState *s = ARTINCHIP_CAP(obj);
 
     memset(s->channels, 0, sizeof(s->channels));
+    memset(s->shadow_pending, 0, sizeof(s->shadow_pending));
     for (unsigned index = 0; index < cap_channel_count(s); index++) {
         s->filters[index].config = 0;
         cap_filter_reset(s, index);
@@ -774,12 +818,16 @@ static int cap_post_load(void *opaque, int version_id)
         ArtInChipCAPFilter *filter = &s->filters[index];
 
         if (s->channels[index].next_event >= 4 || filter->phase >= 510 ||
-            filter->samples >= 15 || filter->pre_samples >= 15) {
+            filter->samples >= 15 || filter->pre_samples >= 15 ||
+            s->shadow_pending[index] > 3 ||
+            (s->shadow_pending[index] &&
+             !(s->channels[index].conf2 & CAP_PWM_MODE))) {
             return -EINVAL;
         }
         if (version_id == 1) {
             cap_filter_reset(s, index);
         }
+        cap_load_shadows(s, index, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
         cap_counter_schedule(s, index);
     }
     cap_update_irq(s);
@@ -892,7 +940,7 @@ static const VMStateDescription vmstate_cap_v12 = {
 
 static const VMStateDescription vmstate_cap = {
     .name = TYPE_ARTINCHIP_CAP,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .post_load = cap_post_load,
     .fields = (const VMStateField[]) {
@@ -900,6 +948,8 @@ static const VMStateDescription vmstate_cap = {
         VMSTATE_UINT8(pin_levels, ArtInChipCAPState),
         VMSTATE_UINT8(enabled, ArtInChipCAPState),
         VMSTATE_UINT8(released, ArtInChipCAPState),
+        VMSTATE_UINT8_ARRAY_V(shadow_pending, ArtInChipCAPState,
+                              CAP_V11_CHANNELS, 3),
         VMSTATE_STRUCT_SUB_ARRAY(channels, ArtInChipCAPState, 0,
                                  ARTINCHIP_CAP_CHANNELS, 1,
                                  vmstate_cap_channel, ArtInChipCAPChannel),
