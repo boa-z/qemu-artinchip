@@ -8,6 +8,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "hw/pci/pci_regs.h"
 #include "libqtest-single.h"
 #include "libqos/pci-pc.h"
 #include "hw/usb/uhci-regs.h"
@@ -95,8 +96,33 @@ static void pci_ehci_port_1(void)
 
 static void pci_ehci_config(void)
 {
+    QPCIDevice *dev = ehci1.dev;
+    QPCIBar bar = ehci1.bar;
+    uint8_t opregs = qpci_io_readb(dev, bar, CAPLENGTH);
+
     /* hands over all ports from companion uhci to ehci */
-    qpci_io_writel(ehci1.dev, ehci1.bar, 0x60, 1);
+    qpci_io_writel(dev, bar, opregs + CONFIGFLAG, 1);
+    g_assert_cmphex(qpci_io_readl(dev, bar, opregs + USBSTS) & USBSTS_PCD,
+                    ==, USBSTS_PCD);
+    g_assert_cmphex(qpci_config_readw(dev, PCI_STATUS) & PCI_STATUS_INTERRUPT,
+                    ==, 0);
+
+    qpci_io_writel(dev, bar, opregs + USBINTR, USBSTS_PCD);
+    g_assert_cmphex(qpci_config_readw(dev, PCI_STATUS) & PCI_STATUS_INTERRUPT,
+                    ==, PCI_STATUS_INTERRUPT);
+    qpci_io_writel(dev, bar, opregs + USBINTR, 0);
+    g_assert_cmphex(qpci_config_readw(dev, PCI_STATUS) & PCI_STATUS_INTERRUPT,
+                    ==, 0);
+    g_assert_cmphex(qpci_io_readl(dev, bar, opregs + USBSTS) & USBSTS_PCD,
+                    ==, USBSTS_PCD);
+
+    qpci_io_writel(dev, bar, opregs + USBINTR, USBSTS_PCD);
+    g_assert_cmphex(qpci_config_readw(dev, PCI_STATUS) & PCI_STATUS_INTERRUPT,
+                    ==, PCI_STATUS_INTERRUPT);
+    qpci_io_writel(dev, bar, opregs + USBSTS, USBSTS_PCD);
+    g_assert_cmphex(qpci_config_readw(dev, PCI_STATUS) & PCI_STATUS_INTERRUPT,
+                    ==, 0);
+    qpci_io_writel(dev, bar, opregs + USBINTR, 0);
 }
 
 static void pci_uhci_port_2(void)
