@@ -267,23 +267,10 @@ static bool de_draw_yuv(ArtInChipDEState *s, DisplaySurface *surface,
             unsigned col_uv = scaled ?
                 de_scaled_coord(chroma + DE_SCALE_H_PHASE, col, chroma_width) :
                 col / layout->hsub;
-            int luma_sample = line_y[col_y];
-            int cb = 128, cr = 128;
 
-            if (packed) {
-                unsigned offset = artinchip_yuv422_cb_offset(layout);
-
-                luma_sample = line_y[2 * col_y + layout->chroma_first];
-                cb = packed_uv[4 * col_uv + offset];
-                cr = packed_uv[4 * col_uv + (offset ^ 2)];
-            } else if (planar) {
-                cb = line_uv[col_uv];
-                cr = line_v[col_uv];
-            } else if (layout->chroma_planes) {
-                cb = line_uv[2 * col_uv + layout->swap_uv];
-                cr = line_uv[2 * col_uv + !layout->swap_uv];
-            }
-            dst[col] = artinchip_yuv_rgb(matrix, luma_sample, cb, cr);
+            dst[col] = artinchip_yuv_sample(layout, matrix, line_y, col_y,
+                                            packed ? packed_uv : line_uv,
+                                            col_uv, line_v);
         }
     }
     return true;

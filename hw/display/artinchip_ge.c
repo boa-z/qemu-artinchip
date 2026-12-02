@@ -286,8 +286,6 @@ static uint8_t *ge_read_yuv(const uint32_t *regs, GESurface *src,
     bool has_chroma = packed || layout->chroma_planes;
     unsigned hsub = layout->hsub;
     unsigned vsub = layout->vsub;
-    unsigned packed_cb = artinchip_yuv422_cb_offset(layout);
-    unsigned packed_cr = packed_cb ^ 2;
     unsigned uv_width = DIV_ROUND_UP(src->width, hsub);
     unsigned uv_height = DIV_ROUND_UP(src->height, vsub);
     const uint32_t *chroma_regs = regs + GE_SCALER_BANK / 4;
@@ -367,9 +365,6 @@ static uint8_t *ge_read_yuv(const uint32_t *regs, GESurface *src,
         for (unsigned col = 0; col < out_w; col++) {
             unsigned x = col;
             unsigned uv_x = col / hsub;
-            unsigned chroma;
-            unsigned cb = 128, cr = 128;
-            unsigned sample_y;
             uint32_t pixel;
 
             if (scaling) {
@@ -381,20 +376,9 @@ static uint8_t *ge_read_yuv(const uint32_t *regs, GESurface *src,
                     uv_x = uv_width - 1 - uv_x;
                 }
             }
-            chroma = uv_y * uv_width + uv_x;
-            sample_y = luma[(y * src->width + x) * y_plane.bpp +
-                            layout->chroma_first];
-            if (packed) {
-                cb = luma[4 * chroma + packed_cb];
-                cr = luma[4 * chroma + packed_cr];
-            } else if (planar) {
-                cb = uv[chroma];
-                cr = v[chroma];
-            } else if (has_chroma) {
-                cb = uv[2 * chroma + layout->swap_uv];
-                cr = uv[2 * chroma + !layout->swap_uv];
-            }
-            pixel = artinchip_yuv_rgb(matrix, sample_y, cb, cr);
+            pixel = artinchip_yuv_sample(layout, matrix, luma,
+                                         y * src->width + x, packed ? luma : uv,
+                                         uv_y * uv_width + uv_x, v);
             stl_le_p(pixels + (row * out_w + col) * 4, 0xff000000 | pixel);
         }
     }

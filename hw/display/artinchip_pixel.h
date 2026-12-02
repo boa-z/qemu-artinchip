@@ -75,12 +75,6 @@ static inline const ArtInChipYUVLayout *artinchip_yuv_layout(unsigned format)
            &layouts[format] : NULL;
 }
 
-static inline unsigned artinchip_yuv422_cb_offset(
-    const ArtInChipYUVLayout *layout)
-{
-    return !layout->chroma_first + 2 * layout->swap_uv;
-}
-
 static inline void artinchip_yuv_matrix(int matrix[3][4],
                                          const uint32_t *regs)
 {
@@ -108,6 +102,31 @@ static inline uint32_t artinchip_yuv_rgb(const int matrix[3][4],
         pixel = (pixel << 8) | CLAMP(value, 0, 255);
     }
     return pixel;
+}
+
+static inline uint32_t artinchip_yuv_sample(const ArtInChipYUVLayout *layout,
+                                           const int matrix[3][4],
+                                           const uint8_t *luma, unsigned y,
+                                           const uint8_t *chroma, unsigned uv,
+                                           const uint8_t *cr_plane)
+{
+    unsigned sample_y = luma[y];
+    unsigned cb = 128, cr = 128;
+
+    if (layout->packed) {
+        unsigned offset = !layout->chroma_first + 2 * layout->swap_uv;
+
+        sample_y = luma[2 * y + layout->chroma_first];
+        cb = chroma[4 * uv + offset];
+        cr = chroma[4 * uv + (offset ^ 2)];
+    } else if (layout->chroma_planes == 2) {
+        cb = chroma[uv];
+        cr = cr_plane[uv];
+    } else if (layout->chroma_planes) {
+        cb = chroma[2 * uv + layout->swap_uv];
+        cr = chroma[2 * uv + !layout->swap_uv];
+    }
+    return artinchip_yuv_rgb(matrix, sample_y, cb, cr);
 }
 
 static inline unsigned artinchip_rgb_bytes(unsigned format)
