@@ -106,6 +106,9 @@ static void artinchip_d13x_board_init(MachineState *machine)
                                 D13X_TOUCH_RESET,
                                 qdev_get_gpio_in_named(DEVICE(touch),
                                                        "reset-drive", 0));
+    qdev_connect_gpio_out_named(board->soc.gpio, "pin-drive", D13X_TOUCH_IRQ,
+                                qdev_get_gpio_in_named(DEVICE(touch),
+                                                       "int-drive", 0));
     qdev_connect_gpio_out_named(DEVICE(touch), "irq", 0,
                                 qdev_get_gpio_in_named(board->soc.gpio,
                                                        "pin-in",

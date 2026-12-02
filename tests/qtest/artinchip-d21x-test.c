@@ -1250,6 +1250,21 @@ static void test_gt911(void)
     g_assert_cmpmem(data, sizeof(id), id, sizeof(id));
     gt911_read_registers(qts, 0x814e, data, 1);
     g_assert_cmphex(data[0], ==, 0);
+
+    qtest_writel(qts, GPIO_BASE + GPIO_OUT_CLR, BIT(8));
+    qtest_writel(qts, GPIO_BASE + GPIO_PIN0 + 8 * 4, 0x20001);
+    qtest_writel(qts, GPIO_BASE + GPIO_OUT_SET, BIT(9));
+    qtest_writel(qts, GPIO_BASE + GPIO_PIN0 + 9 * 4, 0x20001);
+    qtest_writel(qts, GPIO_BASE + GPIO_OUT_SET, BIT(8));
+    qtest_writel(qts, GPIO_BASE + GPIO_PIN0 + 9 * 4, 0x10001);
+    qtest_writel(qts, I2C3_BASE + I2C_DATA, I2C_STOP);
+    g_assert_cmphex(qtest_readl(qts, I2C3_BASE + I2C_ABORT), ==, 1);
+    qtest_writel(qts, I2C3_BASE + I2C_IRQ_CLEAR, I2C_IRQ_ABORT);
+    qtest_writel(qts, I2C3_BASE + I2C_ENABLE, 0);
+    qtest_writel(qts, I2C3_BASE + I2C_TARGET, 0x14);
+    qtest_writel(qts, I2C3_BASE + I2C_ENABLE, 1);
+    gt911_read_registers(qts, 0x8140, data, sizeof(id));
+    g_assert_cmpmem(data, sizeof(id), id, sizeof(id));
     qtest_quit(qts);
 }
 
