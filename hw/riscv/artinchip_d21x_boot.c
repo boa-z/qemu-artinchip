@@ -6,13 +6,13 @@
 #include "hw/block/w25n01gv.h"
 #include "hw/intc/riscv_aclint.h"
 #include "hw/riscv/artinchip_d21x.h"
+#include "hw/riscv/artinchip_nand_boot.h"
 #include "system/address-spaces.h"
 
 #define NAND_DATA_SIZE W25N01GV_DATA_BYTES
-#define AICP_HEADER_SIZE 20
-#define AICP_ENTRY_SIZE 20
-#define AICP_ENTRY_COUNT 101
 #define AICP_MAX_PAGES (2 * AICP_ENTRY_COUNT)
+
+QEMU_BUILD_BUG_ON(sizeof(ArtInChipNandPageTable) != NAND_DATA_SIZE);
 
 #define AIC_HEADER_SIZE 256
 #define AIC_VERSION 0x08
@@ -208,7 +208,7 @@ bool artinchip_d21x_nand_boot(SSIBus *bus, uint64_t ram_size, bool run_pbp,
                              Error **errp)
 {
     DeviceState *nand = ssi_get_cs(bus, 0);
-    uint8_t table[NAND_DATA_SIZE];
+    ArtInChipNandPageTable table;
     g_autofree uint8_t *image = NULL;
     uint32_t checksums[AICP_MAX_PAGES - 1];
     uint32_t pages, first_length, spl_offset, spl_length, total;
@@ -218,13 +218,14 @@ bool artinchip_d21x_nand_boot(SSIBus *bus, uint64_t ram_size, bool run_pbp,
         error_setg(errp, "SPI NAND boot requires w25n01gv on qspi0, CS0");
         return false;
     }
-    if (!artinchip_boot_page(nand, 0, table) || memcmp(table, "AICP", 4) ||
-        lduw_le_p(table + 8) != NAND_DATA_SIZE ||
-        artinchip_boot_checksum(table, sizeof(table)) != 0) {
+    if (!artinchip_boot_page(nand, 0, (uint8_t *)&table) ||
+        ldl_le_p(&table.magic) != AICP_TABLE_MAGIC ||
+        lduw_le_p(&table.page_bytes) != NAND_DATA_SIZE ||
+        artinchip_boot_checksum((const uint8_t *)&table, sizeof(table)) != 0) {
         error_setg(errp, "invalid AICP NAND page table");
         return false;
     }
-    pages = ldl_le_p(table + 4);
+    pages = ldl_le_p(&table.page_count);
     if (pages < 2 || pages > AICP_MAX_PAGES) {
         error_setg(errp, "invalid AICP page count %u", pages);
         return false;
@@ -233,12 +234,13 @@ bool artinchip_d21x_nand_boot(SSIBus *bus, uint64_t ram_size, bool run_pbp,
     available = (pages - 1) * NAND_DATA_SIZE;
     image = g_malloc(available);
     for (uint32_t index = 1; index < pages; index++) {
-        const uint8_t *entry = table + AICP_HEADER_SIZE +
-                              (index % AICP_ENTRY_COUNT) * AICP_ENTRY_SIZE;
+        const ArtInChipNandPageEntry *entry =
+            &table.entries[index % AICP_ENTRY_COUNT];
         bool second_bank = index >= AICP_ENTRY_COUNT;
-        uint32_t row = ldl_le_p(entry + (second_bank ? 4 : 0));
+        uint32_t row = ldl_le_p(second_bank ? &entry->second : &entry->first);
 
-        checksums[index - 1] = ldl_le_p(entry + (second_bank ? 8 : 16));
+        checksums[index - 1] = ldl_le_p(second_bank ? &entry->second_checksum :
+                                                      &entry->first_checksum);
         if (row == 0 || !artinchip_boot_page(nand, row,
                                              image + (index - 1) *
                                              NAND_DATA_SIZE)) {
