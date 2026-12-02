@@ -221,6 +221,7 @@ bool artinchip_d21x_nand_boot(SSIBus *bus, uint64_t ram_size, bool run_pbp,
     if (!artinchip_boot_page(nand, 0, (uint8_t *)&table) ||
         ldl_le_p(&table.magic) != AICP_TABLE_MAGIC ||
         lduw_le_p(&table.page_bytes) != NAND_DATA_SIZE ||
+        ldl_le_p(&table.entries[0].first) != 0 ||
         artinchip_boot_checksum((const uint8_t *)&table, sizeof(table)) != 0) {
         error_setg(errp, "invalid AICP NAND page table");
         return false;
