@@ -478,7 +478,11 @@ data pointer. The first physical NAND page must contain the AICP table.
 This profile supports word-aligned images. It has no secondary-slot search.
 
 The functional tests exercise an SPL reset and restart, a marked bad block
-and a bad page checksum with an intact AICP table. Two malformed PBP images
+and a table whose first entry points at a different row despite a valid
+checksum. Both D21x ROM paths read the table at row zero and verify its
+self-reference, as emitted by the SDK's ``img_gen_page_table``. The guest
+ROM tests also cover a bad page checksum with an intact AICP table.
+Two malformed PBP images
 have valid checksums but locate the inner header four bytes before the end
 of the last NAND page or outside the SRAM staging area. Both produce the
 invalid-image diagnostic on the guest UART.

@@ -195,12 +195,33 @@ class ArtInChipD213(QemuSystemTest):
             image.seek(36)
             image.write(bytes([checksum ^ 1]))
 
+        self._expect_host_rom_bad_table(nand)
+
+    def _expect_host_rom_bad_table(self, nand):
         self.vm.add_args('-drive', f'if=none,id=nand,format=raw,file={nand}',
                          '-device', 'w25n01gv,bus=qspi0,drive=nand', '-S')
         self.vm.launch()
         self.vm.shutdown()
         self.assertIn('D213 boot ROM: invalid AICP NAND page table',
                       self.vm.get_log())
+
+    def _misaddressed_table(self):
+        self._set_nand_boot()
+        nand = self._nand_image(bytes(32))
+        with open(nand, 'r+b') as image:
+            table = bytearray(image.read(2048))
+            struct.pack_into('<I', table, 20, 64)
+            struct.pack_into('<I', table, 36, 0)
+            struct.pack_into('<I', table, 36, self._checksum(table))
+            image.seek(0)
+            image.write(table)
+        return nand
+
+    def test_nand_table_row(self):
+        self._expect_host_rom_bad_table(self._misaddressed_table())
+
+    def test_guest_rom_table_row(self):
+        self._expect_guest_rom_media_error(self._misaddressed_table(), 'nand')
 
     def test_guest_rom_bad_block(self):
         self._guest_rom_invalid_media(True)
