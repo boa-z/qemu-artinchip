@@ -61,19 +61,17 @@ was used. Real-board comparison for these paths remains unverified.
      - SDK PBP2, XSPI and PSRAM on D126FxR NOR boot. QTest LUT
        and mapped data path.
    * - PWM and timers
-     - Partial EPWM and three CAP v1.0 channels. QTest checks pad and
-       EPWM capture, software phase synchronization, clock gating, PLIC,
-       reset and migration.
-       PWM, QEP and FAULT missing.
-     - Six EPWM and three CAP channels. SDK internal EPWM capture. QTest
-       EPWM up, down and up/down waveforms, CAP pad mux and filter,
-       AP XPWM0–7 and RT PWM0–3 waveforms, and GPT0–3 automatic counting.
-       QEP and additional IRQ/DMA routes missing.
-     - Six CAP v1.1 inputs from GPIO. QTest edge filtering, pad routing
-       and migration. Ordinary PWM and the rest of PWMCS are missing.
-     - QTest XPWM0–7 waveform, clock gate, CLIC and reset. Two CAP v1.2
-       channels with separate CLIC interrupts and filtered-edge migration.
-       XPWM DMA and the rest of PWMCS are missing.
+     - Partial support. Six EPWM v1.0, three CAP and two QEP channels,
+       ordinary PWM and six EPWM fault inputs. EPWM can trigger PSADC.
+     - Partial support. Six EPWM, three CAP, ten QEP, AP XPWM0–7,
+       RT PWM0–3 and GPT0–3. XPWM has FIFO DMA and GPT has pinmuxed
+       trigger and compare signals. QEP pad routing covers channel 0.
+     - Partial support. Twelve EPWM v1.1, six CAP and ten QEP channels,
+       ordinary PWM and six EPWM fault inputs. GPIO exposes EPWM and
+       ordinary PWM outputs, and EPWM can trigger PSADC.
+     - Partial support. Three EPWM v1.2, two CAP, two QEP and eight
+       XPWM v1.1 channels. XPWM has FIFO DMA. EPWM and QEP pad routing
+       requires confirmation.
    * - ADC and sensors
      - ADCIM, TSEN, PSADC and GPAI. SDK PSADC and GPAI samples. GPAI
        uses a diagnostic DTB. QTest GPAI conversion and IRQ. RTP v1.0
@@ -165,6 +163,17 @@ different clock, compare and action registers from PWMCS. The Demo128
 Linux DTS leaves this controller disabled. Driver validation requires an
 enabled device tree or an SDK image with the ordinary PWM test.
 
+The D33x GPT pin mux uses the function values from ``d33x-pinctrl-ic.dtsi``
+and ``pinctrl-aic-v21-ic.c``. The PWMCS and CAP register guides document
+period, compare and overflow events. The D13x CAP input selector covers
+both outputs of all twelve EPWM channels. The D33x fault register guide
+documents immediate output overrides and delayed output modes. The model
+implements immediate protection. Delayed protection, electrical high-Z,
+external sync routing and QEP input filter and watchdog remain open.
+D12P lists EPWM DMA requests 24–26 and CAP requests 27–28. D33x lists
+EPWM requests 64–69 and CAP requests 120, 122 and 123. These paths still
+require FIFO and handshake modeling.
+
 The D21x and D13x Luban-Lite Kconfig files select RTP v1.0 and the
 D33x DTSI selects v2.0 (PLIC 149, DMA0 request 79). D12P selects v2.1,
 with MMIO at ``0x18403000`` (CLIC 93, DMA request 49) instead of
@@ -175,8 +184,10 @@ selects v2.2 with a different capture register layout.
 
 The D13x SDK lists SDFM0–3 on PA4–7 and PA12–15, with a PWMCS/SDFM
 divider at CMU offset ``0x0240`` and an SDFM gate at ``0x087c``.
-It lists QOUT0/1 A, B and Z signals on PD4–9. These chip pad mux
-definitions leave board routing and QFN88 availability to be verified.
+It lists QOUT0/1 A, B and Z signals on PD4–9. The PWMCS manual gives
+QOUT clock gates at global offset ``0x2c`` and IRQ status at ``0x90``.
+The channel register layout, SDFM sampling and DMA behavior, and QFN88
+board routing still require evidence before implementing these paths.
 The D12P audio HAL uses DMA request 35 for both playback and DMIC capture,
 with separate FIFO addresses. JY6311 control is on I2C1 with the external
 amplifier enabled through PE17. The D126 helloworld defconfig selects
@@ -212,8 +223,20 @@ in addition to clock gating, reset and DMA completion and error IRQs.
 Validation snapshot
 -------------------
 
+* **PASS** PWMCS QTests on RV32 and RV64 cover timed PWM edges, dead
+  time, FAULT, EPWM11-to-CAP, EPWM-to-PSADC DMA samples, CAP wrap and
+  timer IRQs, QEP position and speed latches, XPWM FIFO DMA and D33x GPT
+  pad trigger and compare. The migration cases cover pending dead time,
+  capture, ordinary PWM, QEP and XPWM FIFO state. Run with
+  ``meson test -C /path/to/build 'qtest-riscv*/artinchip-*'``.
+  The standard build passed 267 cases. The ASan/UBSan build passed 265
+  cases, with leak detection disabled. Its configuration omits the
+  D213 and D33x AVC tests.
+* **SKIP** Standalone SDK PWMCS samples and physical waveform comparison.
+  The stock firmware checks exercise board boot and existing drivers.
+
 * **PASS** RV32 and RV64 system builds and the four board QTest suites.
-  D126, D133CBV, D213 and D33x ran 35, 47, 72 and 79 cases respectively.
+  D126, D133CBV, D213 and D33x ran 35, 48, 72 and 79 cases respectively.
   The tests include functional data transfers, CMU reset and interrupt
   paths. The D33x peripheral migration test covers in-flight GPT and
   other existing device state. The capture, CAN and I2S migration

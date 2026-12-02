@@ -376,6 +376,17 @@ Allow the guest to service the press before sending the release. A second
 using both stock flash images. The NAND image was tested after its first
 FAT remap.
 
+Real-time control
+-----------------
+
+The v1.1 PWMCS has twelve EPWM, six CAP and ten QEP channels. EPWM A/B
+outputs connect to PD pinmux and can feed CAP. EPWM also triggers the two
+PSADC queues. EPWM, CAP and QEP use CLIC 25, 26 and 27 respectively.
+Six muxed fault inputs drive the EPWM protection logic and CLIC 24.
+Ordinary PWM uses its own clock and reset and CLIC 90. QOUT and SDFM
+remain pending. The SDK pin list identifies signals for these blocks,
+while the channel register layouts and board routes need confirmation.
+
 Digital microphone capture
 --------------------------
 

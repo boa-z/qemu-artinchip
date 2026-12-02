@@ -1001,11 +1001,11 @@ the software test coverage. Every row is pending physical board comparison.
        Software-forced synchronization loads the v1.0 phase register
        and selects the post-sync direction in up/down mode. QTest checks
        the resulting output edges and phase register migration.
-       Global interrupt status is readable. Global status writes,
-       pulse-count events, quadrature decoding, fault protection,
-       external sync routing, pinmux routing, and CPM trigger sources
-       remain open.
-       The separate PWM controller also remains unimplemented. See the
+       Six pinmuxed fault inputs can override A/B output levels and
+       assert PLIC source 24. Two QEP channels at ``0x18202000`` use
+       PLIC source 27. Ordinary PWM at ``0x19240000`` uses PLIC source
+       90 and has a separate CMU gate and reset. Ordinary PWM pad
+       mux assignments and external EPWM sync remain open. See the
        `D21x ePWM register guide
        <https://aicdoc.artinchip.com/topics/ic/pwmcs/d21x/pwmcs-epwm-register-d21x.html>`__.
    * - PWMCS CAP

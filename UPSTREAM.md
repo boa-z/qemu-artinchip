@@ -37,6 +37,13 @@ the shared PWMCS window. The Luban-Lite CAN FD HAL exposes distinct RX/TX
 windows and byte-wide control registers on D12P. The D33x Bosch M_CAN
 register and Message RAM model cannot be used for that interface.
 
+The downstream PWMCS work shares EPWM, CAP and QEP models across the
+four SoCs. Keep the versioned register behavior and virtual-time engines
+in the device models, with pad mux, clocks, reset, interrupt and DMA
+routes in the SoC bindings. The ordinary PWM block has a separate
+register interface. See the [coverage matrix](docs/system/riscv/artinchip-coverage.rst)
+for confirmed routes and the remaining register evidence for QOUT and SDFM.
+
 The downstream RTP model shares the sampling logic across IP versions
 1.0, 2.0 and 2.1, with SoC-specific clock, IRQ and DMA wiring. CAP v1.1
 and v1.2 extend the shared timer model and have independent GPIO/CLIC
