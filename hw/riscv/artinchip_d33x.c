@@ -492,6 +492,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *cmu = qdev_new(TYPE_ARTINCHIP_CMU_V31);
     DeviceState *sid = qdev_new(TYPE_ARTINCHIP_SID);
     DeviceState *ce = qdev_new(TYPE_ARTINCHIP_CE);
+    DeviceState *dma0 = qdev_new(TYPE_ARTINCHIP_DMA);
     DeviceState *epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
     DeviceState *cap = qdev_new(TYPE_ARTINCHIP_CAP);
     DeviceState *qep = qdev_new(TYPE_ARTINCHIP_QEP);
@@ -526,6 +527,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     char plic_contexts[] = "MS,MS";
     Object *app_parent = OBJECT(soc);
 
+    object_property_add_child(OBJECT(soc), "dma0", OBJECT(dma0));
     if (soc->experimental_rt) {
         object_initialize_child(OBJECT(soc), "app-cluster", &soc->app_cluster,
                                 TYPE_CPU_CLUSTER);
@@ -618,6 +620,14 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
         sysbus_mmio_map(busdev, 0, base + port * 0x1000);
         sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(plic, irq));
         sysbus_connect_irq(busdev, 1, qdev_get_gpio_in(plic, irq + 1));
+        for (unsigned fifo = 0; fifo < 2; fifo++) {
+            unsigned request = (rt ? 12 : 25) + 5 * port + fifo;
+            hwaddr window = base + port * 0x1000 + 0x280 + 0x80 * fifo;
+
+            artinchip_dma_set_port(dma0, request, window, 0);
+            qdev_connect_gpio_out_named(mcan, "rx-request", fifo,
+                qdev_get_gpio_in_named(dma0, "rx-request", request));
+        }
     }
     for (unsigned index = 0; index < D33X_GMAC_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("gmac%u", index);
@@ -878,7 +888,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                        qdev_get_gpio_in(plic, D33X_CE_IRQ));
 
     for (unsigned index = 0; index < 3; index++) {
-        DeviceState *dma = qdev_new(TYPE_ARTINCHIP_DMA);
+        DeviceState *dma = index ? qdev_new(TYPE_ARTINCHIP_DMA) : dma0;
         bool rt = index == 2;
         unsigned gate = rt ? 0 : index;
         DeviceState *clock_controller = rt ? prcm : cmu;
@@ -890,8 +900,10 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                              (rt ? 1 : index + 1);
         qemu_irq axi_enable = qdev_get_gpio_in_named(dma, "axi-enable", 0);
 
-        object_property_add_child(OBJECT(soc), rt ? "r-dma" : clock_name,
-                                  OBJECT(dma));
+        if (index) {
+            object_property_add_child(OBJECT(soc), rt ? "r-dma" : clock_name,
+                                      OBJECT(dma));
+        }
         qdev_prop_set_bit(dma, "v30", true);
         qdev_prop_set_uint8(dma, "v32-channels", index ? 4 : 12);
         artinchip_dma_set_accounting(dma, artinchip_mtop_account, mtop,
