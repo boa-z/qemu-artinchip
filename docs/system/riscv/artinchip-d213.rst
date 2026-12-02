@@ -47,6 +47,10 @@ arithmetic, a machine timer trap, a UART0 interrupt and C906 Sv39 MAEE
 translation with MXSTATUS.MAEE enabled and disabled. It also checks the
 C906 MXSTATUS.MM reset value, misaligned scalar RAM access, and alignment
 traps with MM disabled or for MMIO.
+The board defaults MXSTATUS.MAEE to 1 at reset, matching the public
+openC906 RTL and the behavior required by the stock D213 Linux NAND image.
+See :ref:`artinchip-c9xx-cpu` for tests that run on ``virt`` and for the
+openC906 references used to audit the CPU model.
 
 The dual-target regression passed 11 suites, including 46 D213 and 10
 Demo88 QTest cases, both board functional suites, and the E907 and
