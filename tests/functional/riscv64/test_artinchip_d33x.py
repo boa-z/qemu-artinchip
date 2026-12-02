@@ -492,8 +492,10 @@ park:
         for interface in ('can0', 'can1'):
             device = f'/sys/class/net/{interface}/device'
             exec_command_and_wait_for_pattern(
-                self, f'echo 1 >{device}/enable_dmu && '
-                f'echo 0 >{device}/enable_dma && '
+                self, f'echo 0 >{device}/enable_dma && '
+                f'echo 1 >{device}/enable_dmu && '
+                f'test "$(cat {device}/enable_dma)" = 0 && '
+                f'test "$(cat {device}/enable_dmu)" = 1 && '
                 f'ip link set {interface} type can bitrate 500000 '
                 f'dbitrate 2000000 fd on && ip link set {interface} up && '
                 f'echo CAN_READY_{interface[-1]}_$(cat /sys/class/net/'
@@ -518,6 +520,12 @@ park:
         fd = ('01234567##1', '01234567##5', bytes(range(63)).hex().upper())
         exchange('can0', 'can1', *classic)
         exchange('can1', 'can0', *fd)
+        for counter in ('0x102c03c8', '0x102c13c8'):
+            exec_command_and_wait_for_pattern(
+                self, f'test "$(( $(devmem {counter} 32) ))" '
+                '= $((0x0c000c0c)) && printf "CAN_%s\\n" PIO '
+                '|| printf "CAN_%s\\n" FAILED', 'CAN_PIO',
+                failure_message='CAN_FAILED')
         exec_command_and_wait_for_pattern(
             self, 'ip link set can1 down && '
             'echo 1 >/sys/class/net/can1/device/enable_dma && '
@@ -526,6 +534,8 @@ park:
             failure_message='CAN_FAILED')
         exchange('can0', 'can1', *classic)
         exchange('can0', 'can1', *fd)
+        exchange('can1', 'can0', *classic)
+        exchange('can1', 'can0', *fd)
 
     def test_vendor_demo_falcon_nor(self):
         self.check_vendor_demo_nor('QEMU_TEST_D33X_DEMO_FALCON_NOR',
