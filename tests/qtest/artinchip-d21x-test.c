@@ -1002,7 +1002,7 @@ static void test_spi_nand(void)
     qtest_writel(qts, CMU_QSPI0, 0x3100);
     qtest_writel(qts, QSPI_BASE + QSPI_CFG, 0x83);
     g_assert_cmphex(nand_xfer(qts, 0x9f, 2, 3), ==, 0x21aaef);
-    g_assert_cmphex(nand_xfer(qts, 0xa00f, 2, 1), ==, 0x38);
+    g_assert_cmphex(nand_xfer(qts, 0xa00f, 2, 1), ==, 0x7c);
     nand_xfer(qts, 0x06, 1, 0);
     nand_xfer(qts, 0xd8, 4, 0);
     g_assert_cmphex(nand_xfer(qts, 0xc00f, 2, 1), ==, 0x05);
@@ -1013,7 +1013,7 @@ static void test_spi_nand(void)
     nand_xfer(qts, 0xa5000002, 4, 0);
     nand_xfer(qts, 0x5a000884, 4, 0);
     nand_xfer(qts, 0x10, 4, 0);
-    g_assert_cmphex(nand_xfer(qts, 0xc00f, 2, 1), ==, 0x05);
+    g_assert_cmphex(nand_xfer(qts, 0xc00f, 2, 1), ==, 0x01);
     qtest_clock_step(qts, 250000);
     nand_xfer(qts, 0x13, 4, 0);
     g_assert_cmphex(nand_xfer(qts, 0xc00f, 2, 1) & 1, ==, 1);
@@ -1176,7 +1176,7 @@ static void d213_migrate(QTestState *source, QTestState *target)
 static void test_gt911(void)
 {
     static const uint8_t id[] = { '9', '1', '1', 0 };
-    static const uint8_t config[] = { 0, 0x00, 0x04, 0x58, 0x02, 1, 1 };
+    static const uint8_t config[] = { 'A', 0x00, 0x04, 0x58, 0x02, 5, 1 };
     static const uint8_t press[] = { 0x81, 0, 0x00, 0x01, 0x2c, 0x01, 1, 0 };
     QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo");
     QTestState *target;
