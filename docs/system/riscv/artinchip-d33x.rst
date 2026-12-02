@@ -618,11 +618,13 @@ separate validation.
 Unrotated RGB copies can fetch an A8 mask through a separate DMA address
 and stride. The mask scales the alpha of each output pixel. QTest checks
 partial and zero alpha, row stride and rejection of MMIO as mask input.
-ARTVG also fetches semiplanar YUV through separate luma and chroma DMA
-addresses and converts it to packed RGB using the selected CSC3 color
-space and range. QTest covers NV12, NV21 and invalid chroma DMA. An SDK
-library test blits NV12 to a DRM framebuffer and compares both the DMA
-result and the panel scanout. The conversion uses fixed-point BT.601 and
+ARTVG also fetches semiplanar and planar YUV through separate luma and
+chroma DMA addresses and converts it to packed RGB using the selected CSC3
+color space and range. QTest covers NV12, NV21, planar 4:2:0, 4:2:2 and
+4:4:4 inputs with padded strides, and invalid chroma DMA. On the SDK Linux
+diagnostic kernel, userspace probes of NV12 and YUV420P use the SDK
+library to blit to a DRM framebuffer. The YUV420P probe compares all 2,048
+DMA pixels and all 614,400 panel pixels. The conversion uses fixed-point BT.601 and
 BT.709 matrices. Silicon rounding and chroma filtering need validation.
 Linear gradient fills sample the 16-, 64- or 256-entry color table loaded
 by CMDQ. The model implements pad, reflect and repeat using the signed
@@ -630,6 +632,18 @@ gradient origin and steps. QTest checks DMA output for all three spread
 modes, including negative phase. The model selects one table entry per
 pixel without interpolation. The unmodified SDK gradient DRM test checks
 the 1024-by-600 scanout with a 256-entry color table and edge padding.
+
+DVP v2.1 port 0 can capture packed 24-bit RGB through the SDK's parallel
+RGB input mode with its default channel mapping. For example, send raw
+frames of 640 by 480 RGB triplets through this socket::
+
+  -chardev socket,id=camera,path=/tmp/d33x-camera.sock,server=on,wait=off
+  -device digital-video-input,chardev=camera,sink=/machine/soc/dvp,encoding=rgb24,width=640,height=480
+
+The guest must enable the DVP and configure the dimensions, line stride,
+and DMA address. The Demo132 SDK device tree disables the DVP. QTest
+checks pixel order, stride padding and the single-plane DMA write.
+
 DE v2.0 port 0 fetches its command
 descriptors and scanout buffer from guest RAM. The display clock drives
 vblank and the pending buffer becomes active at the frame boundary. The

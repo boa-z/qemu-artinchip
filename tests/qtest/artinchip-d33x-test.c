@@ -3421,6 +3421,18 @@ static void test_artvg(const void *opaque)
     const uint32_t invalid_chroma[] = {
         0x00240005, CMU,
     };
+    uint32_t planar[] = {
+        0x00100020, 0, 0x00020002, 0x0008000c, 0, input, lut, lut + 0x100, 0,
+        0x00d00005, 0, 0,
+    };
+    const struct {
+        unsigned format;
+        uint32_t top_right, bottom_left, bottom_right;
+    } planar_cases[] = {
+        { 0x20, 0xff7c1e00, 0xffab4d0b, 0xffffeaa8 },
+        { 0x23, 0xff7c1e00, 0xff616161, 0xfffefefe },
+        { 0x2b, 0xff333333, 0xff616161, 0xfffefefe },
+    };
     const uint32_t gradient[] = {
         0x08000040, 0xff000000, 0xff000001, 0xff000002, 0xff000003,
         0xff000004, 0xff000005, 0xff000006, 0xff000007,
@@ -3572,6 +3584,28 @@ static void test_artvg(const void *opaque)
     artvg_submit(qts, invalid_chroma, ARRAY_SIZE(invalid_chroma), 0);
     artvg_complete(qts, 2);
     g_assert_cmphex(qtest_readl(qts, output + 24), ==, 0xffffeaa8);
+
+    qtest_writew(qts, lut, 0x8055);
+    qtest_writew(qts, lut + 8, 0x8080);
+    qtest_writew(qts, lut + 0x100, 0x80ae);
+    qtest_writew(qts, lut + 0x108, 0x8080);
+    for (unsigned idx = 0; idx < ARRAY_SIZE(planar_cases); idx++) {
+        planar[1] = (planar_cases[idx].format << 8) | BIT(6) | 1;
+        artvg_submit(qts, planar, ARRAY_SIZE(planar), 0);
+        artvg_complete(qts, 1);
+        g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0xff490000);
+        g_assert_cmphex(qtest_readl(qts, output + 8), ==,
+                        planar_cases[idx].top_right);
+        g_assert_cmphex(qtest_readl(qts, output + 20), ==,
+                        planar_cases[idx].bottom_left);
+        g_assert_cmphex(qtest_readl(qts, output + 24), ==,
+                        planar_cases[idx].bottom_right);
+    }
+    planar[7] = CMU;
+    qtest_writel(qts, output + 4, 0x12345678);
+    artvg_submit(qts, planar, ARRAY_SIZE(planar), 0);
+    artvg_complete(qts, 2);
+    g_assert_cmphex(qtest_readl(qts, output + 4), ==, 0x12345678);
 
     artvg_submit(qts, gradient, ARRAY_SIZE(gradient), 0);
     artvg_complete(qts, 1);
