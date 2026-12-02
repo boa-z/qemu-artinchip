@@ -1027,6 +1027,8 @@ static void riscv_cpu_reset_hold(Object *obj, ResetType type)
     env->two_stage_lookup = false;
     env->thead_maee = cpu->cfg.thead_maee && cpu->cfg.thead_maee_reset;
     env->thead_mm = cpu->cfg.thead_mm;
+    env->thead_isa_disabled = false;
+    env->thead_ucme_disabled = false;
 
     env->menvcfg = (cpu->cfg.ext_svpbmt ? MENVCFG_PBMTE : 0) |
                    (!cpu->cfg.ext_svade && cpu->cfg.ext_svadu ?
@@ -3660,6 +3662,7 @@ static const TypeInfo riscv_cpu_type_infos[] = {
         .cfg.satp_ppn_bits = 28,
 #if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
         .cfg.thead_mm = true,
+        .cfg.thead_c906_xstatus = true,
         .custom_csrs = th_csr_list,
 #endif
     ),

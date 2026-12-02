@@ -1309,6 +1309,11 @@ static void decode_opc(CPURISCVState *env, DisasContext *ctx)
 
         for (guint i = 0; i < ctx->decoders->len; ++i) {
             riscv_cpu_decode_fn func = g_ptr_array_index(ctx->decoders, i);
+            if (func == decode_xthead &&
+                FIELD_EX64(ctx->base.tb->cs_base, EXT_TB_FLAGS,
+                           THEAD_ISA_DISABLED)) {
+                continue;
+            }
             if (func(ctx, opcode)) {
                 return;
             }

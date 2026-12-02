@@ -280,15 +280,6 @@ static const VMStateDescription vmstate_kvmtimer = {
     }
 };
 
-static int riscv_cpu_kvm_pre_load(void *opaque)
-{
-    RISCVCPU *cpu = opaque;
-
-    cpu->env.kvm_timer_frequency_loaded = false;
-    cpu->env.kvm_mp_state_loaded = false;
-    return 0;
-}
-
 static bool kvm_mp_state_needed(void *opaque)
 {
     return kvm_enabled() && kvm_riscv_has_mp_state();
@@ -381,6 +372,19 @@ static const VMStateDescription vmstate_sdext = {
         VMSTATE_END_OF_LIST()
     }
 };
+
+static int riscv_cpu_pre_load(void *opaque)
+{
+    RISCVCPU *cpu = opaque;
+
+#ifdef CONFIG_KVM
+    cpu->env.kvm_timer_frequency_loaded = false;
+    cpu->env.kvm_mp_state_loaded = false;
+#endif
+    cpu->env.thead_isa_disabled = false;
+    cpu->env.thead_ucme_disabled = false;
+    return 0;
+}
 
 static int riscv_cpu_post_load(void *opaque, int version_id)
 {
@@ -608,13 +612,30 @@ static const VMStateDescription vmstate_thead_mm = {
     }
 };
 
+static bool thead_c906_xstatus_needed(void *opaque)
+{
+    RISCVCPU *cpu = opaque;
+
+    return cpu->env.thead_isa_disabled || cpu->env.thead_ucme_disabled;
+}
+
+static const VMStateDescription vmstate_thead_c906_xstatus = {
+    .name = "cpu/thead-c906-xstatus",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = thead_c906_xstatus_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(env.thead_isa_disabled, RISCVCPU),
+        VMSTATE_BOOL(env.thead_ucme_disabled, RISCVCPU),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 const VMStateDescription vmstate_riscv_cpu = {
     .name = "cpu",
     .version_id = 12,
     .minimum_version_id = 12,
-#ifdef CONFIG_KVM
-    .pre_load = riscv_cpu_kvm_pre_load,
-#endif
+    .pre_load = riscv_cpu_pre_load,
     .post_load = riscv_cpu_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT64_ARRAY(env.gpr, RISCVCPU, 32),
@@ -694,6 +715,7 @@ const VMStateDescription vmstate_riscv_cpu = {
         &vmstate_sdext,
         &vmstate_thead_maee,
         &vmstate_thead_mm,
+        &vmstate_thead_c906_xstatus,
         NULL
     }
 };
