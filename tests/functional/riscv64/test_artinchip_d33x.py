@@ -490,16 +490,17 @@ park:
         self.vm.launch()
         wait_for_console_pattern(self, '[aic@] #')
         for interface in ('can0', 'can1'):
+            device = f'/sys/class/net/{interface}/device'
             exec_command_and_wait_for_pattern(
-                self, f'ip link set {interface} type can bitrate 500000 '
+                self, f'echo 1 >{device}/enable_dmu && '
+                f'echo 0 >{device}/enable_dma && '
+                f'ip link set {interface} type can bitrate 500000 '
                 f'dbitrate 2000000 fd on && ip link set {interface} up && '
                 f'echo CAN_READY_{interface[-1]}_$(cat /sys/class/net/'
-                f'{interface}/mtu)', f'CAN_READY_{interface[-1]}_72')
+                f'{interface}/mtu) || printf "CAN_%s\\n" FAILED',
+                f'CAN_READY_{interface[-1]}_72', failure_message='CAN_FAILED')
 
-        for sender, receiver, tx, rx, payload in (
-                ('can0', 'can1', '321#', '321#', 'A1B2C3'),
-                ('can1', 'can0', '01234567##1', '01234567##5',
-                 bytes(range(63)).hex().upper())):
+        def exchange(sender, receiver, tx, rx, payload):
             exec_command_and_wait_for_pattern(
                 self, f'candump -L -n 12 -T 5000 {receiver} >/tmp/can.rx & '
                 'listener=$!; sleep 1; : >/tmp/can.expected; '
@@ -512,6 +513,19 @@ park:
                 f'&& printf "CAN_%s_%s\\n" {receiver} MATCHED '
                 '|| printf "CAN_%s\\n" FAILED',
                 f'CAN_{receiver}_MATCHED', failure_message='CAN_FAILED')
+
+        classic = ('321#', '321#', 'A1B2C3')
+        fd = ('01234567##1', '01234567##5', bytes(range(63)).hex().upper())
+        exchange('can0', 'can1', *classic)
+        exchange('can1', 'can0', *fd)
+        exec_command_and_wait_for_pattern(
+            self, 'ip link set can1 down && '
+            'echo 1 >/sys/class/net/can1/device/enable_dma && '
+            'ip link set can1 up && printf "CAN_%s\\n" DMA '
+            '|| printf "CAN_%s\\n" FAILED', 'CAN_DMA',
+            failure_message='CAN_FAILED')
+        exchange('can0', 'can1', *classic)
+        exchange('can0', 'can1', *fd)
 
     def test_vendor_demo_falcon_nor(self):
         self.check_vendor_demo_nor('QEMU_TEST_D33X_DEMO_FALCON_NOR',
