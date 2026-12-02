@@ -13,6 +13,11 @@ config FDC_SYSBUS
 config SSI_M25P80
     bool
 
+config SSI_W25N01GV
+    bool
+    default y if TEST_DEVICES
+    depends on SSI
+
 config PFLASH_CFI01
     bool
 
