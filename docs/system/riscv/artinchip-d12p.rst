@@ -99,6 +99,11 @@ Model coverage
    * - PWMCS
      - Three EPWM v1.2 channels on CLIC 108–110, two CAP channels and
        two QEP channels on CLIC 119–120. EPWM outputs can feed CAP.
+       The SDK RT-Thread ``pwm`` and ``test_cap`` commands exercised
+       EPWM0A to CAP0 with its interrupt on CLIC 113. At a programmed
+       period of 1 ms and high time of 250 us, the second three-second
+       capture reported 1000 Hz and 24.99 percent duty. With EPWM
+       disabled, the same input produced no captures in two seconds.
      - Confirm external EPWM and QEP pad routes on D126FxR.
    * - DMA v3.0
      - Linked descriptor memory transfer, QSPI FIFO handshake,
@@ -120,10 +125,22 @@ Model coverage
      - QTest 64-byte bidirectional frame transfer with a separate bus
        peer, acceptance filtering, CLIC 106 and reset. For a host CAN
        connection, attach the backend to ``-object can-bus,id=canfd0``.
-     - DMA request 30 and stock SDK CAN FD transfers remain open.
+       The Luban-Lite HAL probe exercises the transmit buffer and drains
+       the receive FIFO in internal loopback for 8- and 64-byte payloads.
+       An SDK RT-Thread build with ``CONFIG_AIC_USING_CANFD0`` and
+       ``CONFIG_AIC_CANFD_DRV_TEST`` enabled also exchanged frames with a
+       Linux ``vcan`` interface. The host received the SDK ``canfd_tx``
+       sample's classic frame (ID ``0x1a3``, eight bytes). ``canfd_rx``
+       returned the host's extended FD frame (ID ``0x12345``, 64 bytes),
+       including all payload bytes. This used the SDK's interrupt-driven
+       PIO configuration and ``can-host-socketcan`` on an isolated bus.
+     - DMA request 30 remains unverified.
    * - CAP, DVP and RTP
      - QTest filtered capture events and CLIC, NV12 pixel DMA from a
        synthetic video source, and RTP sampling, IRQ and DMA request 49.
+       With ``QEMU_TEST_LUBAN_LITE`` pointing to the SDK checkout, the
+       functional suite builds its unmodified DVP v2 HAL and checks a
+       complete NV16 capture against known input bytes in both planes.
      - Board-level capture timing, camera input and resistive touch
        have yet to be compared against hardware.
    * - GPIO, PINMUX, I2C
@@ -133,8 +150,11 @@ Model coverage
      - Other board I2C targets including the audio codec are unmodeled
    * - DE, GE, DSI
      - DCS sleep/display state and 1024x600 scanout of the stock LVGL UI
-     - GE dithering and some DE v1.1 registers are unsupported. The VE
-       v3.0 compatibility path covers a subset of the SDK's v3.1 IP
+     - GE dithering and some DE v1.1 registers are unsupported. In the
+       stock NOR trace, a queued blit with output control ``0xe10`` sets
+       ``DITHER_EN`` and reports GE error status 2. Capture the same input
+       and output pixels on hardware to characterize dithering. The VE
+       v3.0 compatibility path covers a subset of the SDK's v3.1 IP.
    * - SDMC1
      - FAT mount, host-to-guest read and guest-to-host persistent write
      - SDMC0 and alternate pin routing have limited coverage
