@@ -17,8 +17,8 @@ board. Its [reviewed patch](https://patchew.org/QEMU/cover.1781246408.git.chao.l
 is a reference for scope. E907 CLIC and fast-interrupt entry, independent
 ISA changes, and board wiring each need their own review and tests.
 
-The downstream series was rebased onto the fork's `master` at
-`fae886567b48`. The prior baseline was `9cda597a1a39`.
+The downstream series is based on QEMU upstream `master` at
+`3c061218fcf3`. The immediately preceding baseline was `fae886567b48`.
 
 See the [downstream peripheral coverage matrix](docs/system/riscv/artinchip-coverage.rst)
 for instance counts, validation paths and open gaps. The shared ArtInChip
@@ -88,8 +88,8 @@ boundary tests follow the documented v5.1 output end-address register.
 
 | Patch | Revision and source | Dependency and status |
 | --- | --- | --- |
-| `hw/char/dw8250: implement the UART status register` | Chao Liu, RK3588 v2 01/20, [original mail](https://patchew.org/QEMU/cover.1795893747.git.w-yf22@mails.tsinghua.edu.cn/e5b4867a457e5e2adaf17ea82781b13fce5d3489.1795893747.git.w-yf22@mails.tsinghua.edu.cn/) | Based on the mainline DW8250 model from `f543fa5d5818`. Imported as `88ef2d5139`. |
-| `hw/char/dw8250: expose the baudbase property` | Chao Liu, RK3588 v2 02/20, [original mail](https://patchew.org/QEMU/cover.1795893747.git.w-yf22@mails.tsinghua.edu.cn/369a0eac27aee26b517c022307594994f6ace13d.1795893747.git.w-yf22@mails.tsinghua.edu.cn/) | Applied after 01/20 as `91d0763759`. The ArtInChip board sets the input rate through this alias. |
+| `hw/char/dw8250: implement the UART status register` | Chao Liu, RK3588 v2 01/20, [original mail](https://patchew.org/QEMU/cover.1795893747.git.w-yf22@mails.tsinghua.edu.cn/e5b4867a457e5e2adaf17ea82781b13fce5d3489.1795893747.git.w-yf22@mails.tsinghua.edu.cn/) | Based on the mainline DW8250 model from `f543fa5d5818`. |
+| `hw/char/dw8250: expose the baudbase property` | Chao Liu, RK3588 v2 02/20, [original mail](https://patchew.org/QEMU/cover.1795893747.git.w-yf22@mails.tsinghua.edu.cn/369a0eac27aee26b517c022307594994f6ace13d.1795893747.git.w-yf22@mails.tsinghua.edu.cn/) | Applied after 01/20. The ArtInChip board sets the input rate through this alias. |
 
 Both patches come from the [RK3588 v2 archive](https://patchew.org/QEMU/cover.1795893747.git.w-yf22@mails.tsinghua.edu.cn/).
 They retain the original authorship, sign-offs, and message IDs. They replace
@@ -119,11 +119,14 @@ trigger, which allows the DMA handshake to progress. The D213 QTests exercise
 the UART DMA path.
 
 The USB token hook keeps existing USB devices on core control-transfer handling
-unless their class selects raw tokens. WAV recording header finalization and the
-digital video source interface stay in separate commits from the SoC and board
-wiring. Fork-specific code remains experimental and is subject to the code
-provenance requirements in `docs/devel/code-provenance.rst` for any upstream
-contribution.
+unless their class selects raw tokens. The EHCI interrupt mask fix has its own
+commit with a Demo88 QTest. The WAV exit fix includes the standalone audio test
+linkage, and the PPM screenshot row fix includes the D213 pixel-size assertion.
+The digital video source interface stays in a separate commit from the SoC and
+board wiring. The [C906/C907FD CPU validation](docs/system/riscv/artinchip-c9xx-cpu.rst)
+describes the CPU-only probes and shared RISC-V findings. Fork-specific code
+remains experimental and is subject to the code provenance requirements in
+`docs/devel/code-provenance.rst` for any upstream contribution.
 
 ## Validation of the integration
 
