@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import time
 
@@ -13,6 +14,68 @@ from qemu_test import exec_command_and_wait_for_pattern
 
 class ArtInChipD126(QemuSystemTest):
     timeout = 90
+
+    def _build_sdk_probe(self, probe, hal_source):
+        sdk = os.getenv('QEMU_TEST_LUBAN_LITE')
+        if not sdk:
+            self.skipTest('Set QEMU_TEST_LUBAN_LITE to the Luban-Lite SDK')
+        sdk = Path(sdk).resolve()
+        hal = sdk / 'bsp/artinchip/hal' / hal_source
+        compiler = sdk / 'toolchain/bin/riscv64-unknown-elf-gcc'
+        directory = Path(self.scratch_file('rtconfig.h')).parent
+        (directory / 'rtconfig.h').write_text(
+            '#define KERNEL_BAREMETAL\n#define PLATFORM_LUBANLITE\n'
+            '#define CPU_BASE 0x20000000\n#define CACHE_LINE_SIZE 32\n'
+            '#define AIC_LOG_LEVEL 0\n#define AIC_CANFD_FILTER_MAX_CNT 16\n')
+        entry = directory / 'start.S'
+        entry.write_text('.text\n.globl _start\n_start:\n'
+                         'li sp, 0x30048000\ncall run_probe\n1: j 1b\n')
+        firmware = directory / 'probe.elf'
+        includes = [directory, hal.parent, sdk / 'bsp/common/include',
+                    sdk / 'bsp/artinchip/sys/d12p/include',
+                    sdk / 'bsp/artinchip/include/hal',
+                    sdk / 'bsp/artinchip/include/uapi',
+                    sdk / 'bsp/artinchip/include/drv_bare',
+                    sdk / 'kernel/common/include/osal',
+                    sdk / 'packages/artinchip/mpp/include']
+        subprocess.run([compiler, '-march=rv32imac', '-mabi=ilp32', '-Os',
+                        '-nostdlib', '-fno-builtin', '-msmall-data-limit=0',
+                        '-ffunction-sections', '-Wl,--gc-sections,--no-relax',
+                        '-Wl,-Ttext=0x30040000', *(f'-I{p}' for p in includes),
+                        entry, self.data_file('riscv32', probe), hal,
+                        '-o', firmware], check=True)
+        return firmware
+
+    def _launch_sdk_probe(self, firmware, *args):
+        self.set_machine('artinchip-d12p-d126-demo124-nor')
+        self.require_accelerator('tcg')
+        self.vm.set_console()
+        self.vm.add_args('-bios', 'none', '-device',
+                         f'loader,file={firmware},cpu-num=0', *args)
+        self.vm.launch()
+
+    def test_sdk_dvp_nv16(self):
+        firmware = self._build_sdk_probe('artinchip_d12p_dvp.c',
+                                         'dvp/v2/hal_dvp.c')
+        path = os.path.join(self.socket_dir().name, 'video.sock')
+        self._launch_sdk_probe(
+            firmware, '-chardev',
+            f'socket,id=video,path={path},server=on,wait=off', '-device',
+            'digital-video-input,chardev=video,sink=/machine/soc/dvp,'
+            'encoding=yuv422,width=4,height=2')
+        wait_for_console_pattern(self, 'DVP ready')
+        with socket.socket(socket.AF_UNIX) as video:
+            video.connect(path)
+            video.sendall(bytes(range(16)))
+            wait_for_console_pattern(self, 'DVP NV16 passed',
+                                     failure_message='DVP plane mismatch')
+
+    def test_sdk_canfd_pio(self):
+        firmware = self._build_sdk_probe('artinchip_d12p_canfd.c',
+                                         'canfd/aic_hal_canfd.c')
+        self._launch_sdk_probe(firmware)
+        wait_for_console_pattern(self, 'CAN FD loopback passed',
+                                 failure_message='CAN FD mismatch')
 
     def _vendor_nor(self):
         image = os.environ.get('QEMU_TEST_D126_NOR')
