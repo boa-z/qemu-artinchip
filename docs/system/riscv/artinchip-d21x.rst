@@ -21,6 +21,7 @@ Configure from a separate build directory with the host dependencies listed
 in the QEMU build documentation. The bare-metal test additionally uses
 ``riscv64-unknown-elf-gcc`` and ``riscv64-unknown-elf-objcopy``.
 Install the host libjpeg development package to enable VE JPEG codecs.
+Use ``--enable-artinchip-ve-jpeg`` when the build must include them.
 Install the host libavcodec and libavutil development packages to enable
 the optional VE H.264 decoder. Use ``--disable-artinchip-ve-avc`` to omit it.
 Install the host GMP development package to enable CE RSA operations.

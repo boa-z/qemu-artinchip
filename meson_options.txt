@@ -148,6 +148,8 @@ option('attr', type : 'feature', value : 'auto',
        description: 'attr/xattr support')
 option('artinchip_ve_avc', type: 'feature', value: 'auto',
        description: 'ArtInChip VE H.264 decoder (libavcodec)')
+option('artinchip_ve_jpeg', type: 'feature', value: 'auto',
+       description: 'ArtInChip VE JPEG codec (libjpeg)')
 option('auth_pam', type : 'feature', value : 'auto',
        description: 'PAM access control')
 option('brlapi', type : 'feature', value : 'auto',
