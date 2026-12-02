@@ -3201,6 +3201,16 @@ static void test_ve_png(void)
         1, 255, 0, 0, 1, 255, 0,
         2, 1, 0, 255, 255, 0, 255,
     };
+    const struct {
+        unsigned offset;
+        uint8_t byte;
+        unsigned length;
+        uint32_t detail;
+    } errors[] = {
+        { 0, 7, sizeof(deflate), BIT(25) },
+        { 0, 1, sizeof(deflate) - 1, BIT(24) },
+        { 12, 5, sizeof(deflate), BIT(26) },
+    };
 
     qtest_memwrite(qts, DDR, deflate, sizeof(deflate));
     qtest_memset(qts, output, 0x5a, 24);
@@ -3253,7 +3263,7 @@ static void test_ve_png(void)
         qtest_writel(qts, VE_PNG + 0x48, BIT(31) | 3);
         qtest_clock_step(qts, 10000);
 
-        g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x04), ==, BIT(1));
+        g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x04), ==, BIT(4) | BIT(1));
         g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x38), ==, 0);
         qtest_memread(qts, output, actual, sizeof(actual));
         g_assert_cmpmem(actual, sizeof(actual), expected, sizeof(expected));
@@ -3263,8 +3273,27 @@ static void test_ve_png(void)
         g_assert_cmpuint(qtest_readl(qts, PLIC + 0x200004), ==, 0);
     }
 
+    qtest_writel(qts, VE_PNG + 0x34, output + output_extent);
+    for (unsigned index = 0; index < ARRAY_SIZE(errors); index++) {
+        qtest_memwrite(qts, DDR, deflate, sizeof(deflate));
+        qtest_writeb(qts, DDR + errors[index].offset, errors[index].byte);
+        qtest_writel(qts, VE_PNG + 0x2c, errors[index].length * 8);
+        qtest_writel(qts, VE_PNG + 0x08, 1);
+        g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x0c), ==, 0);
+        qtest_writel(qts, VE_PNG + 0x48, BIT(31) | 3);
+        qtest_clock_step(qts, 10000);
+        g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x04), ==, BIT(4) | BIT(1));
+        g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x0c), ==,
+                        errors[index].detail);
+        g_assert_cmphex(qtest_readl(qts, output), ==, 0xa5a5a5a5);
+        g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x38), ==, 0);
+        qtest_writel(qts, VE_PNG + 0x04, BIT(4) | BIT(1));
+        g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x04), ==, BIT(4));
+    }
+
     qtest_writel(qts, CMU + 0x8c8, (gate & ~BIT(24)) | 1);
     qtest_writel(qts, CMU + 0x8c8, gate | 1);
+    g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x0c), ==, 0);
     g_assert_cmphex(qtest_readl(qts, VE + 0x18), ==, 0);
     g_assert_cmphex(qtest_readl(qts, VE_PNG + 0x30), ==, 0);
     qtest_quit(qts);
