@@ -506,19 +506,10 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
                     if (src_yuv) {
                         unsigned chroma_index = src_row / src_yuv->vsub *
                             chroma_width + src_col / src_yuv->hsub;
-                        uint8_t cb, cr;
 
-                        if (src_cr) {
-                            cb = src_chroma[chroma_index];
-                            cr = src_cr[chroma_index];
-                        } else {
-                            const uint8_t *pair = src_chroma + 2 * chroma_index;
-
-                            cb = pair[src_yuv->swap_uv];
-                            cr = pair[!src_yuv->swap_uv];
-                        }
-                        pixel = 0xff000000 | artinchip_yuv_rgb(
-                            csc3, src_pixels[src_index], cb, cr);
+                        pixel = 0xff000000 | artinchip_yuv_sample(
+                            src_yuv, csc3, src_pixels, src_index, src_chroma,
+                            chroma_index, src_cr);
                     } else {
                         pixel = artinchip_rgb_load(src_pixels + src_index *
                                                   input.bpp, input.format);

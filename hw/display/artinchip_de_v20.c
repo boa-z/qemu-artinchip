@@ -242,23 +242,10 @@ static bool de_v20_draw_yuv(DisplaySurface *surface, const uint32_t *layer,
             unsigned uv = scaled ? de_v20_sample(scaler + 6, col,
                                                  chroma_width) :
                                    col / layout->hsub;
-            unsigned y_sample = line_y[col_y];
-            unsigned u = 128, v = 128;
 
-            if (packed) {
-                unsigned offset = artinchip_yuv422_cb_offset(layout);
-
-                y_sample = line_y[2 * col_y + layout->chroma_first];
-                u = packed_uv[4 * uv + offset];
-                v = packed_uv[4 * uv + (offset ^ 2)];
-            } else if (planar) {
-                u = line_uv[uv];
-                v = line_v[uv];
-            } else if (layout->chroma_planes) {
-                u = line_uv[2 * uv + layout->swap_uv];
-                v = line_uv[2 * uv + !layout->swap_uv];
-            }
-            out[col] = artinchip_yuv_rgb(matrix, y_sample, u, v);
+            out[col] = artinchip_yuv_sample(layout, matrix, line_y, col_y,
+                                            packed ? packed_uv : line_uv,
+                                            uv, line_v);
         }
     }
     return true;
