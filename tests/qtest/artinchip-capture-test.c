@@ -167,6 +167,58 @@ static void test_d13x_cap_migration(void)
     qtest_quit(source);
 }
 
+static void test_d13x_cap_timer(void)
+{
+    QTestState *source = qtest_init("-M " D13X_MACHINE " -bios none");
+    QTestState *target = qtest_init("-M " D13X_MACHINE " -bios none "
+                                    "-incoming defer");
+    int64_t start;
+
+    setup_d13x_clock(source);
+    qtest_writel(source, D13X_CAP_CLOCK, BIT(0));
+    setup_cap(source, D13X_CAP, 0, 0);
+    qtest_writel(source, D13X_CAP + 0x20, BIT(5));
+    qtest_writel(source, D13X_CAP, UINT32_MAX - 2);
+    qtest_clock_step(source, 29);
+    g_assert_cmpuint(qtest_readb(source, D13X_CAP_PENDING), ==, 0);
+    qtest_clock_step(source, 1);
+    g_assert_cmpuint(qtest_readl(source, D13X_CAP), ==, 0);
+    g_assert_cmphex(qtest_readl(source, D13X_CAP + 0x24), ==, BIT(5) | 1);
+    g_assert_cmpuint(qtest_readb(source, D13X_CAP_PENDING), ==, 1);
+    qtest_writel(source, D13X_CAP + 0x28, BIT(5));
+    g_assert_cmpuint(qtest_readb(source, D13X_CAP_PENDING), ==, 0);
+    qtest_clock_step(source, 20);
+    g_assert_cmpuint(qtest_readl(source, D13X_CAP), ==, 2);
+
+    qtest_writel(source, D13X_CAP + 0x1c, BIT(9));
+    qtest_writel(source, D13X_CAP + 0x08, 12);
+    qtest_writel(source, D13X_CAP + 0x0c, 5);
+    qtest_writel(source, D13X_CAP + 0x20, BIT(6) | BIT(7));
+    qtest_writel(source, D13X_CAP, 0);
+    qtest_writel(source, D13X_CAP + 0x1c, BIT(9) | BIT(4));
+    start = qtest_clock_step(source, 40);
+    g_assert_cmpuint(qtest_readl(source, D13X_CAP), ==, 4);
+    g_assert_cmpuint(qtest_readb(source, D13X_CAP_PENDING), ==, 0);
+
+    migrate(source, target);
+    qtest_clock_set(target, start + 10);
+    g_assert_cmphex(qtest_readl(target, D13X_CAP + 0x24), ==, BIT(7) | 1);
+    g_assert_cmpuint(qtest_readb(target, D13X_CAP_PENDING), ==, 1);
+    qtest_writel(target, D13X_CAP + 0x28, BIT(7));
+    qtest_clock_step(target, 69);
+    g_assert_cmpuint(qtest_readb(target, D13X_CAP_PENDING), ==, 0);
+    qtest_clock_step(target, 1);
+    g_assert_cmpuint(qtest_readl(target, D13X_CAP), ==, 0);
+    g_assert_cmphex(qtest_readl(target, D13X_CAP + 0x24), ==, BIT(6) | 1);
+    g_assert_cmpuint(qtest_readb(target, D13X_CAP_PENDING), ==, 1);
+    qtest_writel(target, PWMCS_CMU, 0x1100);
+    qtest_writel(target, PWMCS_CMU, 0x3100);
+    g_assert_cmpuint(qtest_readb(target, D13X_CAP_PENDING), ==, 0);
+    g_assert_cmpuint(qtest_readl(target, D13X_CAP + 0x08), ==, 0);
+    qtest_quit(target);
+    qtest_quit(source);
+}
+
 static void test_d12p_cap(void)
 {
     QTestState *qts = qtest_init("-M " D12P_MACHINE " -bios none");
@@ -455,6 +507,7 @@ int main(int argc, char **argv)
     if (qtest_has_machine(D13X_MACHINE)) {
         qtest_add_func("/d13x/cap", test_d13x_cap);
         qtest_add_func("/d13x/cap-migration", test_d13x_cap_migration);
+        qtest_add_func("/d13x/cap-timer", test_d13x_cap_timer);
     }
     if (qtest_has_machine(D12P_MACHINE)) {
         qtest_add_func("/d12p/cap", test_d12p_cap);
