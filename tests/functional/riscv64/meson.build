@@ -9,6 +9,7 @@ test_riscv64_timeouts = {
 
 tests_riscv64_system_quick = [
   'thead_c907fd',
+  'thead_c9xx',
   'migration',
   'opensbi',
 ]
