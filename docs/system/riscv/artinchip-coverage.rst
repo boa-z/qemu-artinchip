@@ -12,6 +12,56 @@ of SDK board defaults and package pin availability.
 The SDK snapshots used for the audit were Luban D21x ``42fe3bc9e26f``,
 Luban D33x ``c7d8dde7c800`` and Luban-Lite ``90a740fe9c1b``.
 
+.. _artinchip-governance-regression:
+
+Data-path and governance regression, 2 December 2026
+----------------------------------------------------
+
+Compared with ``eaab21ce0d``, the four board QTest files went from 11,651
+to 11,475 lines. Five D33x DDR cases moved into a dedicated executable.
+Two new cases reject mismatched replay policy; a third check resumes the
+existing training case after migration. All eight freestanding Boot ROM
+profiles rebuilt byte-for-byte identically across the AICP layout change.
+
+RV32 and RV64 built with the normal multimedia backends. Across both
+targets the ArtInChip selection passed 16 QTest programs, 276 subtests.
+This includes 35 D12P, 47 D13x, 72 D21x and 74 D33x board cases plus the
+seven separate D33x DDR cases and shared-device programs. Device-specific
+SDK comparisons and the outstanding real-board captures are recorded in
+:doc:`artinchip-d33x` and :doc:`artinchip-d21x`.
+
+The normal-build functional run passed 5/5 D12P and 16/16 D13x cases.
+The D21x suite passed 21/21 with the extra two host/guest ROM table-row
+checks. The first D33x full run passed 23/24. The diagnostic RT peer
+echoed all 40 first-session messages, then failed to rediscover the
+channel after detach and attach. Three independent repetitions completed
+all 44 echoes. Four further trace-enabled runs produced three passes and
+one failure. In the failing trace, two RCOMP acknowledgements reached
+the same AP status bit before the SDK's final W1C. The AP never wrote the
+STOP word. See :doc:`artinchip-d33x` for the silicon comparison.
+
+The subsequent full D33x run using the binary with the new Mailbox
+tracepoints passed 24/24, including both reconnects. D12P and D13x were
+rerun with the same source revision. The last runs of the four suites
+therefore passed 66/66 without skips. The earlier failed trace remains
+relevant when investigating a successful detach with a missing channel.
+
+Eight fresh D33x boots using the SDK kernel and diagnostic CAN device tree
+passed ``/linuxrc`` and completed the SocketCAN test. The intermittent init
+stall remains unexplained. The independent T-Head functional suites passed
+30 cases, RISC-V CSR QTest passed two, GT911 on i.MX25 passed seven and
+W25N01GV on SiFive U passed eleven.
+
+The ASan/UBSan build with leak detection passed 239 cases in seven QTest
+programs. Its missing AVC backend removes one registered case each from
+D21x and D33x. Dedicated D13x libjpeg and virtual-clock comparisons and
+the D21x NAND address traces are in the respective board chapters. Normal
+QMP shutdown and an invalid-drive startup error on each of the four SoCs
+produced no leak report in these runs.
+
+Peripheral inventory
+--------------------
+
 **Missing** means no device mapping for the indicated IP or instance.
 **Register** means register state is available without the complete data path.
 **QTest** means that the described modeled path has device-level coverage.
@@ -379,6 +429,7 @@ From a build directory configured for both RISC-V system targets, run::
       qtest-riscv32/artinchip-i2s-migration-test \
       qtest-riscv32/artinchip-can-test qtest-riscv32/artinchip-capture-test \
       qtest-riscv64/artinchip-d21x-test qtest-riscv64/artinchip-d33x-test \
+       qtest-riscv64/artinchip-d33x-ddr-test \
       qtest-riscv64/artinchip-can-test qtest-riscv64/artinchip-capture-test \
       func-riscv32-artinchip_d12p func-riscv32-artinchip_d13x \
       func-riscv64-artinchip_d21x func-riscv64-artinchip_d33x \

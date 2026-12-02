@@ -49,7 +49,11 @@ The downstream RTP model shares the sampling logic across IP versions
 and v1.2 extend the shared timer model and have independent GPIO/CLIC
 tests. DVP v2.1 and v2.2 share capture conversion and DMA with the
 earlier DVP versions. The D12P CAN FD device is independent of the
-D33x M_CAN DMU PIO transmit extension. The D12P codec binding reuses
+D33x M_CAN DMU windows and TX, TX-event and RX DMA wiring. The register
+layout, transfer counters and AP/RT request routes are D33x-specific.
+The eight-byte TX-event comparison with the stock SDK is recorded in the
+[D33x board chapter](docs/system/riscv/artinchip-d33x.rst).
+The D12P codec binding reuses
 the shared PCM and DMIC model. Device models, SoC bindings and tests
 should be reviewed against the applicable SDK register definitions.
 
@@ -105,6 +109,11 @@ updating the fork.
 
 The [ArtInChip maintenance guide](docs/system/riscv/artinchip.rst) records
 the family, machine and ROM naming conventions and the SDK fixture inputs.
+Its experimental-path inventory identifies the evidence needed to retire
+each replay or diagnostic option. The graphics RAM checks, AICP table layout
+and migration test fixtures are shared between ArtInChip devices or ROM
+profiles within `feat/artinchip`. The independent GT911 and SPI NAND
+regressions continue to exercise the devices maintained on `feat/qemu-common`.
 Use it when updating launch commands after a machine rename or adding
 another board or boot-medium profile.
 

@@ -140,8 +140,97 @@ device wiring and functional tests with SDK images for reset-to-firmware
 and guest-visible behavior. Keep downstream AI-assisted changes on this
 fork. See ``UPSTREAM.md`` for the branch workflow and provenance inventory.
 
-December 2026 regression results
---------------------------------
+Experimental paths and acceptance criteria
+------------------------------------------
+
+Select an experiment explicitly when collecting evidence and include its
+options, board profile, media revision and guest changes in the result.
+The machine chapters give the launches and register-level observations.
+
+.. list-table:: Evidence and outstanding comparisons
+   :header-rows: 1
+   :widths: 19 39 42
+
+   * - Path
+     - Evidence exercised in QEMU
+     - Evidence needed to change the default
+   * - D33x DDR replay
+     - Vendor PBP2 issues the DDR3 936 MHz requests. The opt-in sequence
+       supplies synthetic completion and lane results and reaches SPL.
+     - Record ZQ, lane status, completion ordering and recovery on matching
+       memory configurations. Keep the default pending where evidence ends.
+   * - D33x Mailbox completion replay
+     - FIFO and interrupt QTests exercise W1C after a partial drain. Replay
+       retains completion for each unread notification.
+     - Queue five completion-generating words, drain four, acknowledge and
+       inspect both endpoints before consuming the last word on silicon.
+   * - ARTVG affine clipping
+     - The SDK submits out-of-crop samples. The experimental path preserves
+       destination pixels. The LVGL operation aliases output and background.
+     - Compare independent source, background and destination buffers at
+       negative and odd crop boundaries on hardware; record individual pixels.
+   * - D33x three-hart and remoteproc
+     - The diagnostic RT peer services timer and Mailbox interrupts. SDK
+       Linux exercises RPMsg with that peer. The stock RT image stops at its
+       first interrupt under the observed NAND boot conditions.
+     - Compare PRCM release address, PM/main execution order and both stack
+       pointers before MIE and at vector entry on the board.
+   * - Replacement ROM and direct SPL launches
+     - D13x can execute the original PBP with ``run-pbp``. D21x has separate
+       ready-DDR and vendor-PBP paths. D33x direct SPL supplies an entry
+       context for driver diagnostics. Each has a different starting state.
+     - Retire a host path only after the executable ROM passes the same
+       good and malformed media corpus and boots the same stock releases.
+       D213 clock callback selection and training still need capture.
+
+Keep driver diagnostics repeatable by recording any modified DT, loadable
+module, direct kernel entry, and synthetic peer separately. A register map
+establishes offsets. A driver run can establish which words it transfers;
+silicon-specific timing, independent request pins or error recovery require
+separate evidence. For example, the D12P SDK assigns request 30 while its
+deassertion timing is still unknown. The D33x chapter describes the DMU
+single-only and burst-only measurements and the eight-byte TX-event test.
+
+Sharing device and test code
+----------------------------
+
+The SoC owns clock authorization, reset groups and interrupt and DMA routing.
+Use the bidirectional FIFO wiring helper when both pins belong to the same
+peripheral. D33x RT UART and RT SPI reach different DMACs. Keep these routes
+visible at their call sites. The protected PRCM and the AP CMU have different
+write semantics. For PWMCS and ADC, check register layout, FIFO address and
+request direction per revision before sharing configuration.
+
+The SoC realize functions currently span 299 lines (D12P), 678 (D13x),
+658 (D21x) and 668 (D33x), including pin tables. Twelve UART, QSPI and
+I2S wiring sites across those functions and their helpers now describe
+the same pair of DMA requests once per instance. Further changes should
+preserve the SoC's clock, interrupt and reset checks independently. For
+example, the three D33x DMA instances have 12, 4 and 4 channels. GPAI v2.2
+has separate interrupt enable and status registers; v1.0 packs them into
+one register. The shared conversion path already supports both layouts.
+
+DE, GE and ARTVG share pixel unpacking. DE v2.0, GE, ARTVG and VE share the
+contiguous RAM check while retaining the IP's address width and command
+validation. DVP uses memory-only transactions and its own plane constraints.
+Host and guest NAND readers share the SDK AICP wire layout. The guest reader
+accesses the controller and the D21x host reader accesses the block backend;
+their transfer errors and reset contexts need separate tests. A useful next
+cross-check is the same NAND corpus with relocated tables, truncated pages
+and non-word-aligned image lengths in both paths.
+
+Register device cases once per compatible layout, with a SoC fixture for its
+MMIO, clocks and IRQs. Keep distinct assertions for each physical route.
+The D33x DDR suite owns the APB, DFI, training and replay migration cases.
+Shared QTest migration code checks both endpoints on success and exposes
+the destination error on failure. SDK functional tests own reset-to-shell
+and guest driver transactions. Record their asset set and skips explicitly.
+
+Historical December 2026 regression results
+-------------------------------------------
+
+This snapshot predates the device-suite split and the DMA and graphics
+changes. See :ref:`artinchip-governance-regression` for the later validation.
 
 The test builds used upstream ``3c061218fcf3`` as the branch baseline.
 Both RISC-V system targets built successfully. ``-machine help`` listed
