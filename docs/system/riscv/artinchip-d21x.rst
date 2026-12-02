@@ -1,5 +1,5 @@
 ArtInChip D213ECV-DEMO-V4-0 (``artinchip-d21x-d213ecv-demo``)
-====================================================
+=============================================================
 
 The machine models one RV64 T-Head C906 hart and 128 MiB of DDR3 at
 ``0x40000000``. The hart resets at ``0x00000000``. QEMU installs a reset

@@ -103,6 +103,17 @@ test commits when they form one logical change. Run the standalone tests
 on the shared branch and the board tests on the integration branch before
 updating the fork.
 
+The [ArtInChip maintenance guide](docs/system/riscv/artinchip.rst) records
+the family, machine and ROM naming conventions and the SDK fixture inputs.
+Use it when updating launch commands after a machine rename or adding
+another board or boot-medium profile.
+
+The board series uses the shared branch's RISC-V CPU target, system
+memory core and UI core. It carries the GT911 and W25N01GV device models
+and the serial reset and baud-rate hooks used by D33x. These have board
+coverage here. Review them independently with
+standalone device coverage when considering promotion to the shared branch.
+
 ## Imported community patches
 
 | Patch | Revision and source | Dependency and status |
