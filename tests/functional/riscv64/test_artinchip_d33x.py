@@ -461,6 +461,58 @@ park:
     def test_vendor_demo_nor(self):
         self.check_vendor_demo_nor('QEMU_TEST_D33X_DEMO_NOR')
 
+    def test_linux_socketcan_ap_pair(self):
+        nand = os.getenv('QEMU_TEST_D33X_NAND')
+        sdk_images = os.getenv('QEMU_TEST_D33X_SDK_IMAGES')
+        if not nand or not sdk_images or not shutil.which('fdtput'):
+            self.skipTest('Requires Demo132 NAND, SDK images and fdtput')
+        images = Path(sdk_images)
+        dtb = self.scratch_file('can-pair.dtb')
+        shutil.copyfile(images / 'u-boot.dtb', dtb)
+        for address in ('102C0000', '102C1000'):
+            subprocess.run(['fdtput', '-t', 's', dtb, f'/soc/mcan@{address}',
+                            'status', 'okay'], check=True)
+
+        self.set_machine('artinchip-d33x-demo132-nand')
+        self.vm.set_console()
+        self.vm.add_args('-machine', 'canbus0=pair,canbus1=pair',
+                         '-object', 'can-bus,id=pair', '-nic', 'none',
+                         '-bios', str(images / 'fw_dynamic.bin'),
+                         '-kernel', str(images / 'Image'), '-dtb', dtb,
+                         '-drive', f'if=none,id=nand,format=raw,snapshot=on,file={nand}',
+                         '-device', 'w25n01gv,bus=qspi0,drive=nand',
+                         '-append', 'console=ttyS0,115200n8 earlycon=sbi '
+                         'init=/linuxrc clk_ignore_unused mtdparts=spi0.0:'
+                         '512k(spl),1536k(uboot),256k(userid),256k(bbt),'
+                         '256k(env),256k(env_r),256k(falcon),768K(logo),'
+                         '32m(kernel),16m(recovery),64m(ubiroot),-(ubisystem) '
+                         'ubi.mtd=10 root=ubi0:rootfs rootfstype=ubifs')
+        self.vm.launch()
+        wait_for_console_pattern(self, '[aic@] #')
+        for interface in ('can0', 'can1'):
+            exec_command_and_wait_for_pattern(
+                self, f'ip link set {interface} type can bitrate 500000 '
+                f'dbitrate 2000000 fd on && ip link set {interface} up && '
+                f'echo CAN_READY_{interface[-1]}_$(cat /sys/class/net/'
+                f'{interface}/mtu)', f'CAN_READY_{interface[-1]}_72')
+
+        for sender, receiver, tx, rx, payload in (
+                ('can0', 'can1', '321#', '321#', 'A1B2C3'),
+                ('can1', 'can0', '01234567##1', '01234567##5',
+                 bytes(range(63)).hex().upper())):
+            exec_command_and_wait_for_pattern(
+                self, f'candump -L -n 12 -T 5000 {receiver} >/tmp/can.rx & '
+                'listener=$!; sleep 1; : >/tmp/can.expected; '
+                'for i in $(seq 1 12); do tail=$(printf %02X $i); '
+                f'echo {rx}{payload}$tail >>/tmp/can.expected; '
+                f'cansend {sender} {tx}{payload}$tail || break; done; '
+                'wait "$listener" && awk \'{print $NF}\' /tmp/can.rx '
+                '>/tmp/can.frames && test "$(wc -l </tmp/can.frames)" -eq 12 '
+                '&& test "$(cat /tmp/can.frames)" = "$(cat /tmp/can.expected)" '
+                f'&& printf "CAN_%s_%s\\n" {receiver} MATCHED '
+                '|| printf "CAN_%s\\n" FAILED',
+                f'CAN_{receiver}_MATCHED', failure_message='CAN_FAILED')
+
     def test_vendor_demo_falcon_nor(self):
         self.check_vendor_demo_nor('QEMU_TEST_D33X_DEMO_FALCON_NOR',
                                    squashfs=True)

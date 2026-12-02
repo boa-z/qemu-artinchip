@@ -812,6 +812,14 @@ DMA controllers, RT UART0, MTOP, AXICFG, UDC, I2C3, the mailbox and GPAI probe.
 Linux detects the SPI NAND chip and enumerates its partitions. Its remoteproc
 driver attaches to the shared rings. Linux registers the ALSA sound card,
 mounts the NAND UBIFS root filesystem and enters the stock Luban shell.
+The ``test_linux_socketcan_ap_pair`` functional test takes the Demo132 raw
+NAND in ``QEMU_TEST_D33X_NAND`` and the matching SDK images directory in
+``QEMU_TEST_D33X_SDK_IMAGES``. It uses ``fdtput`` to enable the two AP
+controllers in a copy of the board DTB and boots the SDK kernel directly.
+Guest SocketCAN tools compare twelve ordered Classical CAN payloads in
+one direction and twelve extended-ID 64-byte FD/BRS payloads in the
+other direction over one QEMU CAN bus.
+
 Set ``QEMU_TEST_D33X_SPL`` to the vendor ``u-boot-spl-dtb.bin`` and
 ``QEMU_TEST_D33X_SPL_ROM`` to the diagnostic ROM that starts the loaded SPL
 at ``0x40060100``. With ``QEMU_TEST_D33X_NAND`` set, the shell test checks
