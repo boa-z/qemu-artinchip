@@ -131,6 +131,7 @@ static void test_d33x_dmu(void)
         mcan_configure(qts, source, 0);
         mcan_configure(qts, peer, 0x1000);
         qtest_writel(qts, source + 0x3e0, BIT(10) | BIT(9));
+        qtest_writel(qts, peer + 0x3e0, BIT(10) | BIT(9));
         g_assert_cmphex(qtest_readl(qts, source + 0x3c4), ==, 1);
         qtest_writel(qts, source + 0x200, id_header);
         qtest_writel(qts, source + 0x204, BIT(23) | (0x3f << 16));
@@ -146,7 +147,24 @@ static void test_d33x_dmu(void)
         g_assert_cmphex(qtest_readl(qts, ram + 0x300), ==, id_header);
         qtest_memread(qts, ram + 0x1108, rx, sizeof(rx));
         g_assert_cmpmem(tx, sizeof(tx), rx, sizeof(rx));
-        qtest_writel(qts, peer + 0xa8, 0);
+        g_assert_cmphex(qtest_readl(qts, peer + 0x3c4), ==, 3);
+        g_assert_cmphex(qtest_readl(qts, source + 0x3c4), ==, 9);
+        g_assert_cmphex(qtest_readl(qts, peer + 0x280), ==, id_header);
+        g_assert_cmphex(qtest_readl(qts, peer + 0x284), ==,
+                        BIT(31) | (0x3f << 16));
+        qtest_writel(qts, peer + 0x50, UINT32_MAX);
+        for (unsigned offset = 0; offset < sizeof(tx); offset += 4) {
+            g_assert_cmphex(qtest_readl(qts, peer + 0x3c4), ==, 3);
+            g_assert_cmphex(qtest_readl(qts, peer + 0x288 + offset), ==,
+                            (uint32_t)ldl_le_p(tx + offset));
+        }
+        g_assert_cmphex(qtest_readl(qts, peer + 0x3c4), ==, 1);
+        g_assert_cmphex(qtest_readl(qts, peer + 0xa4) & 0x7f, ==, 0);
+        g_assert_cmphex(qtest_readl(qts, source + 0x380), ==, id_header);
+        g_assert_cmphex(qtest_readl(qts, source + 0x3c4), ==, 9);
+        g_assert_cmphex(qtest_readl(qts, source + 0x384), ==,
+                        BIT(22) | (0x3f << 16));
+        g_assert_cmphex(qtest_readl(qts, source + 0x3c4), ==, 1);
 
         qtest_writel(qts, source + 0x200, 0x321 << 18);
         qtest_writel(qts, source + 0x204, 5 << 16);
@@ -202,10 +220,17 @@ static void test_d33x_dmu_migration(void)
     mcan_configure(source, mcan, 0);
     mcan_configure(source, peer, 0x1000);
     qtest_writel(source, mcan + 0x3e0, BIT(10) | BIT(9));
+    qtest_writel(source, peer + 0x3e0, BIT(10) | BIT(9));
+    qtest_writel(source, mcan + 0x200, 0x123 << 18);
+    qtest_writel(source, mcan + 0x204, BIT(23) | (1 << 16));
+    qtest_writel(source, mcan + 0x208, 0x99);
+    g_assert_cmphex(qtest_readl(source, mcan + 0x380), ==, 0x123 << 18);
+    g_assert_cmphex(qtest_readl(source, peer + 0x280), ==, 0x123 << 18);
+    g_assert_cmphex(qtest_readl(source, peer + 0x284), ==, BIT(31) | BIT(16));
     qtest_writel(source, mcan + 0x200, 0x321 << 18);
     qtest_writel(source, mcan + 0x204, 5 << 16);
     qtest_writel(source, mcan + 0x208, 0x44332211);
-    g_assert_cmphex(qtest_readl(source, peer + 0xa4) & 0x7f, ==, 0);
+    g_assert_cmphex(qtest_readl(source, peer + 0xa4) & 0x7f, ==, 1);
 
     qtest_qmp_assert_success(source, "{'execute':'migrate',"
                              "'arguments':{'uri':%s}}", uri);
@@ -215,6 +240,14 @@ static void test_d33x_dmu_migration(void)
                              "'arguments':{'uri':%s}}", uri);
     wait_for_migration(target);
     g_assert_cmphex(qtest_readl(target, mcan + 0x3e0), ==, BIT(10) | BIT(9));
+    g_assert_cmphex(qtest_readl(target, mcan + 0x384), ==, BIT(22) | BIT(16));
+    g_assert_cmphex(qtest_readl(target, mcan + 0x3c4), ==, 1);
+    g_assert_cmphex(qtest_readl(target, peer + 0x288), ==, 0x99);
+    for (unsigned offset = 4; offset < 64; offset += 4) {
+        g_assert_cmphex(qtest_readl(target, peer + 0x3c4), ==, 3);
+        g_assert_cmphex(qtest_readl(target, peer + 0x288 + offset), ==, 0);
+    }
+    g_assert_cmphex(qtest_readl(target, peer + 0x3c4), ==, 1);
     g_assert_cmphex(qtest_readl(target, peer + 0xa4) & 0x7f, ==, 0);
     qtest_writel(target, mcan + 0x20c, 0xffffff55);
     g_assert_cmphex(qtest_readl(target, peer + 0xa4) & 0x7f, ==, 1);

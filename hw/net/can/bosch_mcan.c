@@ -40,12 +40,16 @@ enum {
 #define HEADER_FDF BIT(21)
 #define HEADER_EFC BIT(23)
 #define D33X_DMU_TX_ELEMENT 0x200
+#define D33X_DMU_RX0_ELEMENT 0x280
+#define D33X_DMU_TXE_ELEMENT 0x380
 #define D33X_DMU_ITN 0x3c4
 #define D33X_DMU_DMACFG 0x3e0
 #define D33X_DMU_TXR BIT(0)
+#define D33X_DMU_RX0R BIT(1)
+#define D33X_DMU_TXER BIT(3)
 #define D33X_DMU_WBAE BIT(9)
 #define D33X_DMU_DTPEN BIT(10)
-#define D33X_DMU_TX_BYTES 72
+#define D33X_DMU_DATA_BYTES 72
 
 OBJECT_DECLARE_SIMPLE_TYPE(BoschMCanState, BOSCH_MCAN)
 
@@ -69,7 +73,8 @@ struct BoschMCanState {
     bool d33x_dmu;
     uint32_t dmu_config;
     uint8_t dmu_tx_words;
-    uint8_t dmu_tx_data[D33X_DMU_TX_BYTES];
+    uint8_t dmu_read_words[3];
+    uint8_t dmu_tx_data[D33X_DMU_DATA_BYTES];
 };
 
 static const unsigned fifo_config[] = { RXF0C, RXF1C, TXEFC };
@@ -133,6 +138,7 @@ static void mcan_fifo_push(BoschMCanState *s, unsigned fifo,
     memory_region_set_dirty(s->ram, (config & 0xfffc) + put * bytes, bytes);
     if (queue->count == capacity) {
         queue->head = (queue->head + 1) % capacity;
+        s->dmu_read_words[fifo] = 0;
     } else {
         queue->count++;
     }
@@ -386,6 +392,45 @@ static void dmu_tx_write(BoschMCanState *s, unsigned offset, uint32_t value)
     }
 }
 
+static bool dmu_read_ready(BoschMCanState *s, unsigned fifo)
+{
+    return (s->dmu_config & D33X_DMU_DTPEN) &&
+           !(s->reg[CCCR / 4] & CCCR_INIT) && s->fifo[fifo].count;
+}
+
+static unsigned dmu_element_bytes(BoschMCanState *s, unsigned fifo)
+{
+    return fifo == 2 ? 8 : 8 + payload_sizes[s->reg[RXESC / 4] & 7];
+}
+
+static uint32_t dmu_read_element(BoschMCanState *s, unsigned fifo,
+                                 unsigned offset)
+{
+    MCanFifo *queue = &s->fifo[fifo];
+    unsigned bytes = dmu_element_bytes(s, fifo);
+    uint32_t config = s->reg[fifo_config[fifo] / 4];
+    uint8_t *entry;
+
+    if (offset >= bytes || !dmu_read_ready(s, fifo)) {
+        return 0;
+    }
+    entry = mcan_ram(s, config, queue->head, bytes);
+    if (!entry) {
+        mcan_irq_update(s);
+        return 0;
+    }
+    if (!offset) {
+        s->dmu_read_words[fifo] = 0;
+    }
+    if (offset == s->dmu_read_words[fifo] * 4 &&
+        ++s->dmu_read_words[fifo] == bytes / 4) {
+        queue->head = (queue->head + 1) % mcan_fifo_size(fifo, config);
+        queue->count--;
+        s->dmu_read_words[fifo] = 0;
+    }
+    return ldl_le_p(entry + offset);
+}
+
 static uint64_t mcan_read(void *opaque, hwaddr offset, unsigned size)
 {
     BoschMCanState *s = opaque;
@@ -395,10 +440,20 @@ static uint64_t mcan_read(void *opaque, hwaddr offset, unsigned size)
     }
     if (s->d33x_dmu) {
         if (offset == D33X_DMU_ITN) {
-            return dmu_tx_ready(s) ? D33X_DMU_TXR : 0;
+            return (dmu_tx_ready(s) ? D33X_DMU_TXR : 0) |
+                   (dmu_read_ready(s, 0) ? D33X_DMU_RX0R : 0) |
+                   (dmu_read_ready(s, 2) ? D33X_DMU_TXER : 0);
         }
         if (offset == D33X_DMU_DMACFG) {
             return s->dmu_config;
+        }
+        if (offset >= D33X_DMU_RX0_ELEMENT &&
+            offset < D33X_DMU_RX0_ELEMENT + D33X_DMU_DATA_BYTES) {
+            return dmu_read_element(s, 0, offset - D33X_DMU_RX0_ELEMENT);
+        }
+        if (offset >= D33X_DMU_TXE_ELEMENT &&
+            offset < D33X_DMU_TXE_ELEMENT + 8) {
+            return dmu_read_element(s, 2, offset - D33X_DMU_TXE_ELEMENT);
         }
     }
     if (offset >= sizeof(s->reg)) {
@@ -445,11 +500,12 @@ static void mcan_write(void *opaque, hwaddr offset, uint64_t value,
         s->dmu_config = value & (D33X_DMU_DTPEN | D33X_DMU_WBAE);
         if (!(s->dmu_config & D33X_DMU_DTPEN)) {
             s->dmu_tx_words = 0;
+            memset(s->dmu_read_words, 0, sizeof(s->dmu_read_words));
         }
         return;
     }
     if (s->d33x_dmu && offset >= D33X_DMU_TX_ELEMENT &&
-        offset < D33X_DMU_TX_ELEMENT + D33X_DMU_TX_BYTES) {
+        offset < D33X_DMU_TX_ELEMENT + D33X_DMU_DATA_BYTES) {
         dmu_tx_write(s, offset, value);
         mcan_irq_update(s);
         return;
@@ -491,6 +547,7 @@ static void mcan_write(void *opaque, hwaddr offset, uint64_t value,
             if (consumed <= queue->count) {
                 queue->count -= consumed;
                 queue->head = (index + 1) % capacity;
+                s->dmu_read_words[fifo] = 0;
             }
         }
         break;
@@ -512,6 +569,7 @@ static void mcan_write(void *opaque, hwaddr offset, uint64_t value,
             unsigned fifo = offset == RXF0C ? 0 : offset == RXF1C ? 1 : 2;
 
             s->fifo[fifo] = (MCanFifo){};
+            s->dmu_read_words[fifo] = 0;
             s->reg[offset / 4] = value;
         }
         break;
@@ -537,10 +595,15 @@ static void mcan_write(void *opaque, hwaddr offset, uint64_t value,
     case XIDFC:
     case XIDAM:
     case RXBC:
-    case RXESC:
     case TXESC:
         if (config) {
             s->reg[offset / 4] = value;
+        }
+        break;
+    case RXESC:
+        if (config) {
+            s->reg[RXESC / 4] = value;
+            s->dmu_read_words[0] = 0;
         }
         break;
     }
@@ -562,6 +625,7 @@ static void mcan_reset(Object *object, ResetType type)
     memset(s->reg, 0, sizeof(s->reg));
     memset(s->fifo, 0, sizeof(s->fifo));
     memset(s->dmu_tx_data, 0, sizeof(s->dmu_tx_data));
+    memset(s->dmu_read_words, 0, sizeof(s->dmu_read_words));
     s->dmu_config = 0;
     s->dmu_tx_words = 0;
     s->tx_put = 0;
@@ -625,7 +689,7 @@ static int mcan_post_load(void *opaque, int version)
     BoschMCanState *s = opaque;
 
     if (s->tx_put >= MAX(1, mcan_tx_fifo(s)) ||
-        s->dmu_tx_words >= D33X_DMU_TX_BYTES / 4 ||
+        s->dmu_tx_words >= D33X_DMU_DATA_BYTES / 4 ||
         (s->dmu_config & ~(D33X_DMU_DTPEN | D33X_DMU_WBAE)) ||
         (s->dmu_config && !s->d33x_dmu) ||
         (s->dmu_tx_words && !(s->dmu_config & D33X_DMU_DTPEN))) {
@@ -636,6 +700,12 @@ static int mcan_post_load(void *opaque, int version)
 
         if (s->fifo[fifo].count > capacity ||
             s->fifo[fifo].head >= MAX(1, capacity)) {
+            return -EINVAL;
+        }
+        if (s->dmu_read_words[fifo] &&
+            (fifo == 1 || !s->fifo[fifo].count ||
+             !(s->dmu_config & D33X_DMU_DTPEN) ||
+             s->dmu_read_words[fifo] >= dmu_element_bytes(s, fifo) / 4)) {
             return -EINVAL;
         }
     }
@@ -664,13 +734,14 @@ static bool mcan_dmu_needed(void *opaque)
 
 static const VMStateDescription vmstate_mcan_dmu = {
     .name = TYPE_BOSCH_MCAN "/d33x-dmu",
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .needed = mcan_dmu_needed,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(dmu_config, BoschMCanState),
         VMSTATE_UINT8(dmu_tx_words, BoschMCanState),
-        VMSTATE_UINT8_ARRAY(dmu_tx_data, BoschMCanState, D33X_DMU_TX_BYTES),
+        VMSTATE_UINT8_ARRAY(dmu_tx_data, BoschMCanState, D33X_DMU_DATA_BYTES),
+        VMSTATE_UINT8_ARRAY_V(dmu_read_words, BoschMCanState, 3, 2),
         VMSTATE_END_OF_LIST()
     },
 };
