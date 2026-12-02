@@ -1,6 +1,6 @@
 # QEMU upstream integration for ArtInChip
 
-This inventory covers the November 2026 review of `feat/artinchip-d21x`
+This inventory covers the November 2026 review of the ArtInChip development series
 against QEMU mainline `9751c62358073580cbf330a4df22077a7c6a407c`.
 Additional sources checked include the QEMU mailing-list archive on Patchew,
 Alistair Francis's RISC-V `riscv-to-apply.next` at `4ac269ea5c18`, and Peter
@@ -93,13 +93,15 @@ The fork stacks `feat/qemu-common` on QEMU upstream `master`, then
   support, and standalone CPU validation on `virt`.
 - `feat/artinchip` carries the integration for all supported ArtInChip SoCs,
   their peripherals, boards, boot ROMs and board-level validation.
-- `feat/artinchip-d21x` is a compatibility branch for existing checkouts.
-  New ArtInChip work goes to `feat/artinchip`.
 
-When updating the upstream base, rebase `feat/qemu-common` first. Then
-rebase `feat/artinchip` onto the updated shared branch using the former
-shared tip as the old base. Run the standalone tests on the shared branch
-and the board tests on the integration branch before updating the fork.
+Develop changes shared with other QEMU platforms on `feat/qemu-common`.
+When updating the upstream base, rebase `feat/qemu-common` first. After
+either a shared change or a base update, rebase `feat/artinchip` onto the
+new shared tip using the previous shared tip as the old base. Fold
+ArtInChip follow-up fixes into the corresponding SoC, device, board or
+test commits when they form one logical change. Run the standalone tests
+on the shared branch and the board tests on the integration branch before
+updating the fork.
 
 ## Imported community patches
 
