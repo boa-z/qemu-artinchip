@@ -396,10 +396,10 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
             return false;
         }
         if (src[0] & VG_SRC_CSC3) {
-            unsigned chroma_rows, chroma_bytes;
+            unsigned luma_bytes, chroma_rows, chroma_bytes;
 
             src_yuv = artinchip_yuv_layout(extract32(src[0], 8, 7));
-            if (!src_yuv || !src_yuv->chroma_planes ||
+            if (!src_yuv || (src_yuv->packed && (src_width & 1)) ||
                 extract32(src[1], 0, 14) != src_width ||
                 extract32(src[1], 16, 14) != src_height) {
                 return false;
@@ -408,10 +408,14 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
             chroma_rows = DIV_ROUND_UP(src_height, src_yuv->vsub);
             chroma_bytes = src_yuv->chroma_planes == 1 ?
                            2 * chroma_width : chroma_width;
-            src_pixels = vg_read_csc3_plane(src, 0, src_width, src_height);
-            src_chroma = vg_read_csc3_plane(src, 1, chroma_bytes, chroma_rows);
-            if (!src_pixels || !src_chroma) {
-                return false;
+            luma_bytes = src_width * (src_yuv->packed ? 2 : 1);
+            src_pixels = vg_read_csc3_plane(src, 0, luma_bytes, src_height);
+            if (src_yuv->chroma_planes) {
+                src_chroma = vg_read_csc3_plane(src, 1, chroma_bytes,
+                                                chroma_rows);
+                if (!src_chroma) {
+                    return false;
+                }
             }
             if (src_yuv->chroma_planes == 2) {
                 src_cr = vg_read_csc3_plane(src, 2, chroma_bytes, chroma_rows);
@@ -508,7 +512,8 @@ static bool vg_render(ArtInChipARTVGState *s, unsigned *budget)
                             chroma_width + src_col / src_yuv->hsub;
 
                         pixel = 0xff000000 | artinchip_yuv_sample(
-                            src_yuv, csc3, src_pixels, src_index, src_chroma,
+                            src_yuv, csc3, src_pixels, src_index,
+                            src_yuv->packed ? src_pixels : src_chroma,
                             chroma_index, src_cr);
                     } else {
                         pixel = artinchip_rgb_load(src_pixels + src_index *
