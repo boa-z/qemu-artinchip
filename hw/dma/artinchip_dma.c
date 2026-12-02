@@ -323,7 +323,8 @@ static bool artinchip_dma_port_ready(ArtInChipDMAState *s,
 }
 
 static unsigned artinchip_dma_copy(ArtInChipDMAState *s,
-                                  ArtInChipDMAChannel *ch, unsigned count)
+                                  ArtInChipDMAChannel *ch, unsigned count,
+                                  uint8_t *buffer)
 {
     bool source_ram = !(ch->mode & DMA_SRC_REQUEST);
     bool dest_ram = !(ch->mode & DMA_DST_REQUEST);
@@ -334,7 +335,6 @@ static unsigned artinchip_dma_copy(ArtInChipDMAState *s,
     unsigned write_size = dest_ram && dest_fixed ?
                           1 << extract32(ch->config, 25, 2) : count;
     unsigned address_error = s->v30 ? DMA_V30_ADDR_ERR : DMA_IRQ_ERROR;
-    uint8_t buffer[DMA_MAX_CHUNK];
 
     if (dest_ram && !artinchip_dma_ram(ch->dst, write_size, true)) {
         return address_error;
@@ -384,6 +384,7 @@ static unsigned artinchip_dma_copy(ArtInChipDMAState *s,
 static unsigned artinchip_dma_step(ArtInChipDMAState *s,
                                   ArtInChipDMAChannel *ch)
 {
+    uint8_t buffer[DMA_MAX_CHUNK];
     unsigned count, budget, event = 0;
     bool first_half;
 
@@ -405,7 +406,7 @@ static unsigned artinchip_dma_step(ArtInChipDMAState *s,
     }
     budget = ch->mode ? DMA_MAX_CHUNK / count : 1;
     while (ch->left && budget-- && artinchip_dma_port_ready(s, ch)) {
-        event = artinchip_dma_copy(s, ch, count);
+        event = artinchip_dma_copy(s, ch, count, buffer);
         if (event) {
             ch->enabled = false;
             return event;
