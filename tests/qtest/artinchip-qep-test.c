@@ -66,7 +66,7 @@ static void enable_d13x(QTestState *qts)
 static void test_d13x_qep(void)
 {
     const uint32_t base = D13X_PWMCS + QEP_CHANNEL(2);
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor -bios none");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor -bios none");
 
     enable_d13x(qts);
     qtest_writel(qts, D13X_PWMCS + QEP_GLOBAL_CLOCK, UINT32_MAX);
@@ -116,8 +116,9 @@ static void test_d13x_qep_migration(void)
     g_assert_nonnull(dir);
     path = g_build_filename(dir, "migration", NULL);
     uri = g_strdup_printf("unix:%s", path);
-    source = qtest_init("-M artinchip-d133cbv-nor -bios none");
-    target = qtest_init("-M artinchip-d133cbv-nor -bios none -incoming defer");
+    source = qtest_init("-M artinchip-d13x-d133cbv-nor -bios none");
+    target = qtest_init("-M artinchip-d13x-d133cbv-nor "
+                        "-bios none -incoming defer");
     enable_d13x(source);
     qtest_writel(source, D13X_PWMCS + QEP_GLOBAL_CLOCK, BIT(9));
     setup_qep(source, base);
@@ -165,7 +166,8 @@ static void test_d12p_qep(void)
 {
     const uint32_t base0 = D12P_PWMCS + QEP_CHANNEL(0);
     const uint32_t base1 = D12P_PWMCS + QEP_CHANNEL(1);
-    QTestState *qts = qtest_init("-M artinchip-d126-demo124-nor -bios none");
+    QTestState *qts = qtest_init("-M artinchip-d12p-d126-demo124-nor "
+                                "-bios none");
 
     qtest_writel(qts, PWMCS_CMU, BIT(24) | BIT(21));
     qtest_writel(qts, D12P_PWMCS + QEP_GLOBAL_CLOCK, 3);
@@ -187,7 +189,8 @@ static void test_d12p_qep(void)
 static void test_d21x_qep(void)
 {
     const uint32_t base = D21X_PWMCS + QEP_CHANNEL(0);
-    QTestState *qts = qtest_init("-M artinchip-d213-evb -bios none -nic none");
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo "
+                                "-bios none -nic none");
 
     qtest_writel(qts, 0x18020004, 0x80151800);
     qtest_writel(qts, PWMCS_CMU, 0x3105);
@@ -270,16 +273,16 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     if (!strcmp(qtest_get_arch(), "riscv32")) {
-        if (qtest_has_machine("artinchip-d133cbv-nor")) {
+        if (qtest_has_machine("artinchip-d13x-d133cbv-nor")) {
             qtest_add_func("artinchip-d13x/qep-gpio", test_d13x_qep);
             qtest_add_func("artinchip-d13x/qep-migration",
                             test_d13x_qep_migration);
         }
-        if (qtest_has_machine("artinchip-d126-demo124-nor")) {
+        if (qtest_has_machine("artinchip-d12p-d126-demo124-nor")) {
             qtest_add_func("artinchip-d126/qep-clic", test_d12p_qep);
         }
     } else {
-        if (qtest_has_machine("artinchip-d213-evb")) {
+        if (qtest_has_machine("artinchip-d21x-d213ecv-demo")) {
             qtest_add_func("artinchip-d213/qep-shared-clock", test_d21x_qep);
         }
         if (qtest_has_machine("artinchip-d33x-demo")) {

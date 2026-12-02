@@ -104,7 +104,7 @@ Zicclsm, and the T-Head models continue to expose their runtime CSR.
 and read-only in SXSTATUS, independently of MM. The standalone model
 resets MAEE to 0 per the manual. The public ``aq_cp0_ext_csr.v`` resets
 it to 1. ``x-thead-maee-reset=on`` selects that reset behavior, and
-``artinchip-d213-evb`` sets it as its board default. In testing, the
+``artinchip-d21x-d213ecv-demo`` sets it as its board default. In testing, the
 stock D213 Linux NAND image stalled after ``Starting kernel`` with
 MAEE reset to 0. The board default restored the Linux shell and UBIFS
 root mount. C907FD continues to use standard PTEs and reads MAEE as
@@ -223,15 +223,15 @@ From a build configured with ``riscv64-softmmu,riscv32-softmmu`` and
 an RV64 bare-metal GCC and assembler on ``PATH``::
 
   ninja qemu-system-riscv64 qemu-system-riscv32 qemu-img \
-      tests/qtest/artinchip-d213-test tests/qtest/artinchip-d33x-test
+      tests/qtest/artinchip-d21x-test tests/qtest/artinchip-d33x-test
   ./run ./pyvenv/bin/meson test --no-rebuild --print-errorlogs \
       func-riscv64-thead_c9xx func-riscv64-thead_c907fd \
       func-riscv64-opensbi func-riscv64-migration func-riscv32-thead_e907fd \
-      qtest-riscv64/artinchip-d213-test qtest-riscv64/artinchip-d33x-test
+      qtest-riscv64/artinchip-d21x-test qtest-riscv64/artinchip-d33x-test
 
 The ``thead_c9xx`` test loads small M-mode ELFs with the generic loader
 on ``virt``. It can use ``QEMU_TEST_RISCV64_GCC``. The validation used
-GCC 14.2 and binutils 2.44. Run ``func-riscv64-artinchip_d213`` and
+GCC 14.2 and binutils 2.44. Run ``func-riscv64-artinchip_d21x`` and
 ``func-riscv64-artinchip_d33x`` with the SDK fixtures documented in the
 board chapters to cover the vendor firmware paths.
 

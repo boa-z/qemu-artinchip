@@ -6,8 +6,8 @@
 #include "libqtest.h"
 #include "qobject/qdict.h"
 
-#define D13X_MACHINE "artinchip-d133cbv-nor"
-#define D12P_MACHINE "artinchip-d126-demo124-nor"
+#define D13X_MACHINE "artinchip-d13x-d133cbv-nor"
+#define D12P_MACHINE "artinchip-d12p-d126-demo124-nor"
 #define D33X_MACHINE "artinchip-d33x-demo"
 #define PWMCS_CMU 0x18020814
 #define D13X_CAP 0x18201000

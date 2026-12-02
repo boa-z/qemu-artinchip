@@ -30,7 +30,8 @@ static void test_d12p_canfd(void)
 {
     const uint32_t extended_id = 0x1234567;
     uint8_t tx[64], rx[64];
-    QTestState *qts = qtest_init("-M artinchip-d126-demo124-nor -bios none "
+    QTestState *qts = qtest_init("-M artinchip-d12p-d126-demo124-nor "
+                                "-bios none "
                                "-object can-bus,id=canfd-test");
 
     for (unsigned index = 0; index < sizeof(tx); index++) {
@@ -230,7 +231,7 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     if (g_str_equal(qtest_get_arch(), "riscv32")) {
-        qtest_add_func("/artinchip-d126/canfd-v10", test_d12p_canfd);
+        qtest_add_func("/artinchip-d12p/canfd-v10", test_d12p_canfd);
     } else {
         qtest_add_func("/artinchip-d33x/mcan-dmu-pio", test_d33x_dmu);
         qtest_add_func("/artinchip-d33x/mcan-dmu-migration",

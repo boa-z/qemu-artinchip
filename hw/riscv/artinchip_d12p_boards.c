@@ -13,21 +13,21 @@
 #include "system/address-spaces.h"
 #include "system/system.h"
 
-#define TYPE_ARTINCHIP_D126_MACHINE \
-    MACHINE_TYPE_NAME("artinchip-d126-demo124-nor")
+#define TYPE_ARTINCHIP_D12P_BOARD \
+    MACHINE_TYPE_NAME("artinchip-d12p-d126-demo124-nor")
 #define D126_PSRAM_SIZE (16 * MiB)
 #define D126_BACKLIGHT (5 * 32)
 
-OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD126State, ARTINCHIP_D126_MACHINE)
+OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD12PBoardState, ARTINCHIP_D12P_BOARD)
 
-struct ArtInChipD126State {
+struct ArtInChipD12PBoardState {
     MachineState parent_obj;
     ArtInChipD12PState soc;
 };
 
-static void d126_init(MachineState *machine)
+static void d12p_board_init(MachineState *machine)
 {
-    ArtInChipD126State *board = ARTINCHIP_D126_MACHINE(machine);
+    ArtInChipD12PBoardState *board = ARTINCHIP_D12P_BOARD(machine);
     const char *firmware = machine->firmware;
     I2CSlave *touch;
 
@@ -78,13 +78,13 @@ static void d126_init(MachineState *machine)
     }
 }
 
-static void d126_class_init(ObjectClass *klass, const void *data)
+static void d12p_board_class_init(ObjectClass *klass, const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(klass);
     static const char *const cpus[] = { TYPE_RISCV_CPU_THEAD_E907F, NULL };
 
     mc->desc = "ArtInChip D126FxR-DEMO-V1-1 NOR (experimental)";
-    mc->init = d126_init;
+    mc->init = d12p_board_init;
     mc->max_cpus = 1;
     mc->default_cpu_type = TYPE_RISCV_CPU_THEAD_E907F;
     mc->valid_cpu_types = cpus;
@@ -95,11 +95,11 @@ static void d126_class_init(ObjectClass *klass, const void *data)
     mc->no_parallel = true;
 }
 
-static const TypeInfo d126_types[] = {{
-    .name = TYPE_ARTINCHIP_D126_MACHINE,
+static const TypeInfo d12p_board_types[] = {{
+    .name = TYPE_ARTINCHIP_D12P_BOARD,
     .parent = TYPE_MACHINE,
-    .instance_size = sizeof(ArtInChipD126State),
-    .class_init = d126_class_init,
+    .instance_size = sizeof(ArtInChipD12PBoardState),
+    .class_init = d12p_board_class_init,
 } };
 
-DEFINE_TYPES(d126_types)
+DEFINE_TYPES(d12p_board_types)

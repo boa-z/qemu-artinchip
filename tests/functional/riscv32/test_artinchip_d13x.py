@@ -14,7 +14,7 @@ class ArtInChipD13x(QemuSystemTest):
     timeout = 15
 
     def test_nand_boot_missing_image(self):
-        self.set_machine('artinchip-demo88-nand')
+        self.set_machine('artinchip-d13x-demo88-nand')
         self.require_accelerator('tcg')
         self.vm.set_console()
         self.vm.add_args('-accel', 'tcg', '-machine', 'boot-nand=on')
@@ -27,7 +27,7 @@ class ArtInChipD13x(QemuSystemTest):
         if not gcc:
             self.skipTest('RISC-V bare-metal toolchain is unavailable')
 
-        source = self.data_file('riscv32', 'artinchip_demo88.S')
+        source = self.data_file('riscv32', 'artinchip_d13x.S')
         firmware = self.scratch_file('demo88.elf')
         link_address = '0x40000100' if boot_source else '0x40000000'
         link_options = f'-Wl,-n,-Ttext={link_address},--build-id=none'
@@ -95,7 +95,7 @@ class ArtInChipD13x(QemuSystemTest):
         return nand
 
     def _launch_nand(self, nand, *, run_pbp=False):
-        self.set_machine('artinchip-demo88-nand')
+        self.set_machine('artinchip-d13x-demo88-nand')
         self.require_accelerator('tcg')
         self.vm.set_console()
         options = 'boot-nand=on,run-pbp=on' if run_pbp else 'boot-nand=on'
@@ -144,7 +144,7 @@ class ArtInChipD13x(QemuSystemTest):
         self._launch_nor_backend(backend, run_pbp=run_pbp)
 
     def _launch_nor_backend(self, backend, *args, run_pbp=False):
-        self.set_machine('artinchip-d133cbv-nor')
+        self.set_machine('artinchip-d13x-d133cbv-nor')
         self.require_accelerator('tcg')
         self.vm.set_console()
         drive = f'if=none,id=nor,format=raw,snapshot=on,file={backend}'
@@ -179,7 +179,7 @@ class ArtInChipD13x(QemuSystemTest):
             flash.write(fixture[entry_offset:])
             flash.truncate(16 * 1024 * 1024)
 
-        self.set_machine('artinchip-d133cbv-nor')
+        self.set_machine('artinchip-d13x-d133cbv-nor')
         self.require_accelerator('tcg')
         self.vm.set_console()
         self.vm.add_args('-accel', 'tcg', '-bios', str(boot),
@@ -317,7 +317,7 @@ class ArtInChipD13x(QemuSystemTest):
         self._check_vendor_nor_shell(watchdog=True)
 
     def test_nested_interrupts(self):
-        self.set_machine('artinchip-demo88-nand')
+        self.set_machine('artinchip-d13x-demo88-nand')
         self.require_accelerator('tcg')
         firmware = self._build_firmware()
         self.vm.set_console()

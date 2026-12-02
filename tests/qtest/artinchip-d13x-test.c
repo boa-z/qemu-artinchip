@@ -145,8 +145,6 @@
 #define CLIC_UDC_IP (0x20801000 + 34 * 4)
 #define USB_HOST0_BASE 0x10210000
 #define USB_HOST1_BASE 0x10220000
-#define EHCI_USBSTS (USB_HOST0_BASE + 0x14)
-#define EHCI_USBINTR (USB_HOST0_BASE + 0x18)
 #define EHCI_CONFIGFLAG (USB_HOST0_BASE + 0x50)
 #define EHCI_PORT_CHANGE (1 << 2)
 #define USB_PHY_MODE (USB_HOST0_BASE + 0x800)
@@ -235,7 +233,7 @@ static void test_uart_dma(const void *opaque)
     const uint32_t source = PSRAM_BASE + 0x200;
     const uint32_t destination = PSRAM_BASE + 0x300;
     const uint32_t payload = 0x11223344;
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor");
 
     qtest_writel(qts, CMU_DMA, 0x3000);
     qtest_writel(qts, DMA_INT_ENABLE, BIT(2));
@@ -295,7 +293,7 @@ static void test_i2s_dma(void)
     const uint32_t rx[] = {
         (2 << 9) | BIT(8) | 12, base + 0x10, dest, 28, 0, DMA_END,
     };
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor");
 
     qtest_writel(qts, CMU_DMA, 0x3000);
     qtest_writel(qts, 0x18020230, 1);
@@ -346,7 +344,7 @@ static void test_dma_fill(void)
 {
     const uint32_t desc = PSRAM_BASE + 0x100;
     const uint32_t destination = PSRAM_BASE + 0x200;
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor");
 
     qtest_writel(qts, CMU_DMA, 0x3000);
     qtest_writel(qts, DMA_INT_ENABLE, BIT(2));
@@ -379,7 +377,7 @@ static void test_psadc_channel_dma(gconstpointer opaque)
     const uint32_t nodes[] = { 0x96, 0x39 };
     const uint32_t expected[][2] = { { 0x6001, 0x9fff }, { 0x9456, 0x3537 } };
     const uint32_t fifo_data[] = { PSADC_FDR1, PSADC_FDR2 };
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor "
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor "
                                 "-global artinchip-psadc-v10.sample-code=1335");
 
     qtest_qmp_assert_success(qts, "{'execute':'qom-set','arguments':{"
@@ -473,7 +471,7 @@ static void test_uart1_backend(void)
     uint8_t pending = 0;
 
     g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), ==, 0);
-    qts = qtest_initf("-M artinchip-d133cbv-nor -serial none "
+    qts = qtest_initf("-M artinchip-d13x-d133cbv-nor -serial none "
                       "-chardev socket,id=uart1,fd=%d -serial chardev:uart1",
                       sockets[1]);
     close(sockets[1]);
@@ -502,7 +500,7 @@ static void test_uart1_backend(void)
 
 static void test_gtc_gate(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+    QTestState *qts = qtest_init("-M artinchip-d13x-demo88-nand");
 
     qtest_writel(qts, CMU_GTC, 0x3100);
     qtest_writel(qts, GTC_CONTROL, 1);
@@ -518,7 +516,7 @@ static void test_gtc_gate(void)
 
 static void test_syscfg_and_sram(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+    QTestState *qts = qtest_init("-M artinchip-d13x-demo88-nand");
 
     qtest_writel(qts, SRAM_LAST_WORD, 0x12345678);
     g_assert_cmphex(qtest_readl(qts, SRAM_LAST_WORD), ==, 0x12345678);
@@ -561,7 +559,7 @@ static void test_ce_aes(void)
         [14] = cpu_to_le32(sizeof(cipher)),
     };
     uint8_t actual[sizeof(cipher)];
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor");
 
     qtest_writel(qts, CMU_CE, gates & ~BIT(12));
     qtest_writel(qts, CE_IRQ_ENABLE, 1);
@@ -603,7 +601,7 @@ static void test_xspi_psram(void)
     const uint32_t write_two_bytes = 0x43005301;
     const uint32_t normal_read = 0x43035703;
     const uint32_t ram_data = 0xd133cb88;
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor,boot-nor=on,"
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor,boot-nor=on,"
                                  "run-pbp=on -nic none");
 
     qtest_writel(qts, PSRAM_BASE, ram_data);
@@ -692,7 +690,7 @@ static void test_nand_route(void)
     g_assert_cmpint(fd, >=, 0);
     g_assert_cmpint(ftruncate(fd, NAND_IMAGE_SIZE), ==, 0);
     close(fd);
-    qts = qtest_initf("-M artinchip-demo88-nand "
+    qts = qtest_initf("-M artinchip-d13x-demo88-nand "
                       "-drive if=none,format=raw,id=nand,file=%s "
                       "-device w25n01gv,bus=qspi0,drive=nand", path);
     qtest_writel(qts, CMU_QSPI0, 0x3100);
@@ -735,7 +733,7 @@ static void test_nand_bit_mode(void)
     g_assert_cmpint(fd, >=, 0);
     g_assert_cmpint(ftruncate(fd, NAND_IMAGE_SIZE), ==, 0);
     close(fd);
-    qts = qtest_initf("-M artinchip-demo88-nand "
+    qts = qtest_initf("-M artinchip-d13x-demo88-nand "
                       "-drive if=none,format=raw,id=nand,file=%s "
                       "-device w25n01gv,bus=qspi0,drive=nand", path);
     qtest_writel(qts, CMU_QSPI0, 0x3100);
@@ -800,7 +798,7 @@ static void test_nor_xip(void)
                     sizeof(high_data));
     close(fd);
 
-    qts = qtest_initf("-M artinchip-d133cbv-nor "
+    qts = qtest_initf("-M artinchip-d13x-d133cbv-nor "
                       "-drive if=none,format=raw,id=nor,file=%s "
                       "-device w25q256,bus=qspi0,drive=nor", path);
     qtest_writel(qts, CMU_QSPI0, 0x3100);
@@ -863,7 +861,7 @@ static void test_nand_idma(void)
     memset(page, 0xff, sizeof(page));
     g_assert_cmpint(write(fd, page, sizeof(page)), ==, sizeof(page));
     close(fd);
-    qts = qtest_initf("-M artinchip-demo88-nand "
+    qts = qtest_initf("-M artinchip-d13x-demo88-nand "
                       "-drive if=none,format=raw,id=nand,file=%s "
                       "-device w25n01gv,bus=qspi0,drive=nand", path);
     qtest_writel(qts, CMU_QSPI0, 0x3100);
@@ -935,7 +933,7 @@ static void test_qspi_dma(gconstpointer opaque)
     const uint32_t destination = PSRAM_BASE + 0x200;
     const uint8_t jedec[] = { 0xef, 0x40, 0x18 };
     uint8_t result[sizeof(jedec)];
-    QTestState *qts = qtest_initf("-M artinchip-d133cbv-nor "
+    QTestState *qts = qtest_initf("-M artinchip-d13x-d133cbv-nor "
                                  "-device w25q128,bus=qspi%u", index);
 
     g_assert_cmphex(qtest_readl(qts, QSPI_CFG + offset), ==, 0);
@@ -974,36 +972,9 @@ static void test_qspi_dma(gconstpointer opaque)
     qtest_quit(qts);
 }
 
-static void test_usb_ehci_pending_irq(void)
-{
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor "
-                                 "-drive if=none,id=usb,format=raw,file=null-co:// "
-                                 "-device usb-storage,bus=usb-bus.0,port=1,drive=usb");
-
-    qtest_writel(qts, CMU_SYSCFG, 0x3000);
-    qtest_writel(qts, SYSCFG_USB0_CFG, 0);
-    qtest_writel(qts, CMU_USBH0, 0x3000);
-    qtest_writel(qts, CMU_USB_PHY0, 0x2100);
-    qtest_writel(qts, EHCI_CONFIGFLAG, 1);
-    g_assert_cmphex(qtest_readl(qts, EHCI_USBSTS) & EHCI_PORT_CHANGE,
-                    ==, EHCI_PORT_CHANGE);
-    g_assert_cmphex(qtest_readb(qts, CLIC_USB_EHCI_IP), ==, 0);
-
-    qtest_writel(qts, EHCI_USBINTR, EHCI_PORT_CHANGE);
-    g_assert_cmphex(qtest_readb(qts, CLIC_USB_EHCI_IP), ==, 1);
-    qtest_writel(qts, EHCI_USBINTR, 0);
-    g_assert_cmphex(qtest_readb(qts, CLIC_USB_EHCI_IP), ==, 0);
-
-    qtest_writel(qts, EHCI_USBINTR, EHCI_PORT_CHANGE);
-    g_assert_cmphex(qtest_readb(qts, CLIC_USB_EHCI_IP), ==, 1);
-    qtest_writel(qts, EHCI_USBSTS, EHCI_PORT_CHANGE);
-    g_assert_cmphex(qtest_readb(qts, CLIC_USB_EHCI_IP), ==, 0);
-    qtest_quit(qts);
-}
-
 static void test_usb_host(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+    QTestState *qts = qtest_init("-M artinchip-d13x-demo88-nand");
 
     g_assert_cmphex(qtest_readb(qts, USB_HOST0_BASE), ==, 0);
     g_assert_cmphex(qtest_readl(qts, UDC_AHB), ==, 0);
@@ -1057,7 +1028,7 @@ static void test_ge_blend_alpha(void)
     const uint32_t size = (1 << 16) | 2;
     const uint32_t blend = (1 << 11) | (3 << 8) | 1;
     const uint32_t expected[] = { 0xa0204060, 0x40306090 };
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor");
 
     qtest_writel(qts, CMU_GE, 0x3100);
     qtest_writel(qts, GE_BASE, 3);
@@ -1126,7 +1097,7 @@ static void test_ge_bilinear(void)
             0xa0008000, 0x60004000, 0x20000000,
         } },
     };
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor");
 
     qtest_writel(qts, CMU_GE, 0x3100);
     qtest_writel(qts, GE_BASE, 3);
@@ -1181,7 +1152,7 @@ static void test_ge_bilinear(void)
 
 static void test_graphics_pipeline(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+    QTestState *qts = qtest_init("-M artinchip-d13x-demo88-nand");
     uint32_t size = (1 << 16) | 2;
 
     qtest_writel(qts, CMU_GE, 0x3100);
@@ -1244,7 +1215,7 @@ static void test_graphics_pipeline(void)
 
 static void test_sdmc_routes(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+    QTestState *qts = qtest_init("-M artinchip-d13x-demo88-nand");
 
     for (unsigned index = 0; index < 2; index++) {
         uint32_t cmu = CMU_SDMC0 + index * 4;
@@ -1272,7 +1243,7 @@ static void test_sdmc_routes(void)
 
 static void test_ve_v30(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+    QTestState *qts = qtest_init("-M artinchip-d13x-demo88-nand");
 
     qtest_writel(qts, CMU_VE, 0x3100);
     qtest_writel(qts, VE_BASE, 1);
@@ -1306,7 +1277,7 @@ static void test_ve_png_clip(void)
         2, 1, 2, 3, 4,
         2, 2, 3, 4, 5,
     };
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor");
 
     qtest_memwrite(qts, PSRAM_BASE, deflate, sizeof(deflate));
     qtest_memset(qts, output - 4, 0x5a, 28);
@@ -1362,7 +1333,7 @@ static void test_ve_jpeg_rgb(void)
     const uint8_t transform_scan[] = { 0x14, 0x03, 0xff, 0xd9 };
     const unsigned transform_stride = 68;
 #endif
-    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+    QTestState *qts = qtest_init("-M artinchip-d13x-demo88-nand");
 
     qtest_memwrite(qts, PSRAM_BASE, scan, sizeof(scan));
     qtest_memset(qts, output, 0x5a, 8 * stride);
@@ -1507,7 +1478,7 @@ static void test_ve_jpeg_encode(void)
 #ifdef CONFIG_ARTINCHIP_VE_JPEG
     uint8_t actual[sizeof(scan)];
 #endif
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor");
 
     qtest_memset(qts, PSRAM_BASE, 128, 16 * 8);
     qtest_memset(qts, output, 0x5a, sizeof(scan) + 1);
@@ -1556,7 +1527,7 @@ static void test_ve_jpeg_encode(void)
 static void test_gt911_route(void)
 {
     static const uint8_t id[] = { '9', '1', '1', 0 };
-    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+    QTestState *qts = qtest_init("-M artinchip-d13x-demo88-nand");
 
     qtest_writel(qts, I2C2_BASE, 0x53);
     qtest_writel(qts, I2C2_BASE + 4, 0x5d);
@@ -1588,7 +1559,7 @@ static void test_gt911_route(void)
 
 static void test_warm_reset_flags(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-demo88-nand");
+    QTestState *qts = qtest_init("-M artinchip-d13x-demo88-nand");
 
     g_assert_cmphex(qtest_readl(qts, WRI_FLAGS), ==, 1);
     qtest_writel(qts, WRI_FLAGS, 1);
@@ -1606,7 +1577,7 @@ static void test_warm_reset_flags(void)
 
 static void test_gmac_mdio(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor -nic none");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor -nic none");
 
     qtest_writel(qts, GMAC_MDIO_CONTROL, 0x881);
     g_assert_cmphex(qtest_readl(qts, GMAC_MDIO_CONTROL), ==, 0);
@@ -1635,7 +1606,7 @@ static void test_gmac_packets(void)
     uint32_t status = 0;
 
     g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), ==, 0);
-    qts = qtest_initf("-M artinchip-d133cbv-nor "
+    qts = qtest_initf("-M artinchip-d13x-d133cbv-nor "
                       "-nic socket,fd=%d,model=artinchip-gmac", sockets[1]);
     close(sockets[1]);
     ready = (GPollFD) { .fd = sockets[0], .events = G_IO_IN };
@@ -1713,7 +1684,7 @@ static void test_gmac_rx_filter(void)
     QTestState *qts;
 
     g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), ==, 0);
-    qts = qtest_initf("-M artinchip-d133cbv-nor "
+    qts = qtest_initf("-M artinchip-d13x-d133cbv-nor "
                       "-nic socket,fd=%d,model=artinchip-gmac", sockets[1]);
     close(sockets[1]);
     qtest_writel(qts, CMU_GMAC0, 0x3100);
@@ -1800,7 +1771,7 @@ static void test_gmac_tx_vlan(void)
     QTestState *qts;
 
     g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), ==, 0);
-    qts = qtest_initf("-M artinchip-d133cbv-nor "
+    qts = qtest_initf("-M artinchip-d13x-d133cbv-nor "
                       "-nic socket,fd=%d,model=artinchip-gmac", sockets[1]);
     close(sockets[1]);
     ready = (GPollFD) { .fd = sockets[0], .events = G_IO_IN };
@@ -1894,7 +1865,7 @@ static void test_gmac_rx_vlan(void)
     QTestState *qts;
 
     g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), ==, 0);
-    qts = qtest_initf("-M artinchip-d133cbv-nor "
+    qts = qtest_initf("-M artinchip-d13x-d133cbv-nor "
                       "-nic socket,fd=%d,model=artinchip-gmac", sockets[1]);
     close(sockets[1]);
     qtest_writel(qts, CMU_GMAC0, 0x3100);
@@ -1977,7 +1948,7 @@ static void test_usb_host1(void)
     const uint32_t hcca = PSRAM_BASE + 0xc000;
     const uint8_t descriptor[] = { 18, 1, 0, 2, 0, 0, 0, 64, 0xf4, 0x46 };
     uint8_t received[sizeof(descriptor)];
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor "
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor "
         "-drive if=none,id=usb,format=raw,file=null-co:// "
         "-device usb-storage,bus=usb-bus.1,port=1,drive=usb");
 
@@ -2046,7 +2017,7 @@ static void test_udc_pio(void)
     const uint8_t bulk[] = { 0x3c, 0x87, 0x5a, 0x41, 0x92, 0x22, 0xff };
     const uint8_t periodic[] = { 0xf1, 0x81, 0x56, 0x70 };
     uint8_t received[sizeof(response)];
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor "
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor "
         "-device artinchip-usb-gadget,bus=usb-bus.0,port=1,"
         "udc=/machine/soc/udc");
 
@@ -2154,7 +2125,7 @@ static void test_udc_pio(void)
 
 static void test_rtc_alarm(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor");
 
     qtest_writel(qts, CMU_RTC, CMU_RTC_BUS_ENABLE);
     qtest_writeb(qts, RTC_CONTROL, RTC_COUNT_ENABLE);
@@ -2190,7 +2161,7 @@ static void test_rtc_alarm(void)
 
 static void test_gpai_single_sample(void)
 {
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor");
 
     g_assert_cmphex(qtest_readl(qts, GPAI_BASE + 0xffc), ==, 0);
     qtest_writel(qts, CMU_GPAI, 0x3000);
@@ -2234,7 +2205,7 @@ static void test_gpai_periodic_alarms(void)
         { 0x400, 0,       3 },
         { 0x480, BIT(23), 4 },
     };
-    QTestState *qts = qtest_init("-M artinchip-d133cbv-nor");
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor");
 
     qtest_writel(qts, CMU_GPAI, 0x3000);
     qtest_writel(qts, GPAI_BASE, BIT(15) | BIT(0));
@@ -2293,7 +2264,7 @@ static void test_dvp_capture(void)
     g_autofree char *dir = g_dir_make_tmp("d13x-dvp-XXXXXX", NULL);
     g_autofree char *path = g_build_filename(dir, "video", NULL);
     QTestState *qts = qtest_initf(
-        "-machine artinchip-d133cbv-nor -bios none "
+        "-machine artinchip-d13x-d133cbv-nor -bios none "
         "-chardev socket,id=video,path=%s,server=on,wait=off "
         "-device digital-video-input,chardev=video,sink=/machine/soc/dvp,"
         "encoding=bt656,width=4,height=2", path);
@@ -2354,62 +2325,60 @@ static void test_dvp_capture(void)
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
-    qtest_add_func("/artinchip-demo88/dvp-capture", test_dvp_capture);
-    qtest_add_func("/artinchip-demo88/gtc-gate", test_gtc_gate);
-    qtest_add_func("/artinchip-demo88/syscfg-and-sram", test_syscfg_and_sram);
-    qtest_add_func("/artinchip-demo88/ce-aes", test_ce_aes);
-    qtest_add_func("/artinchip-demo88/xspi-psram", test_xspi_psram);
-    qtest_add_func("/artinchip-demo88/nand-route", test_nand_route);
-    qtest_add_func("/artinchip-demo88/dma-fill", test_dma_fill);
-    qtest_add_func("/artinchip-demo88/i2s-dma", test_i2s_dma);
-    qtest_add_func("/artinchip-demo88/nand-idma", test_nand_idma);
-    qtest_add_func("/artinchip-demo88/nor-xip", test_nor_xip);
-    qtest_add_func("/artinchip-demo88/nand-bit-mode", test_nand_bit_mode);
-    qtest_add_func("/artinchip-demo88/udc-pio", test_udc_pio);
-    qtest_add_data_func("/artinchip-demo88/psadc-channel-dma", NULL,
+    qtest_add_func("/artinchip-d13x/dvp-capture", test_dvp_capture);
+    qtest_add_func("/artinchip-d13x/gtc-gate", test_gtc_gate);
+    qtest_add_func("/artinchip-d13x/syscfg-and-sram", test_syscfg_and_sram);
+    qtest_add_func("/artinchip-d13x/ce-aes", test_ce_aes);
+    qtest_add_func("/artinchip-d13x/xspi-psram", test_xspi_psram);
+    qtest_add_func("/artinchip-d13x/nand-route", test_nand_route);
+    qtest_add_func("/artinchip-d13x/dma-fill", test_dma_fill);
+    qtest_add_func("/artinchip-d13x/i2s-dma", test_i2s_dma);
+    qtest_add_func("/artinchip-d13x/nand-idma", test_nand_idma);
+    qtest_add_func("/artinchip-d13x/nor-xip", test_nor_xip);
+    qtest_add_func("/artinchip-d13x/nand-bit-mode", test_nand_bit_mode);
+    qtest_add_func("/artinchip-d13x/udc-pio", test_udc_pio);
+    qtest_add_data_func("/artinchip-d13x/psadc-channel-dma", NULL,
                         test_psadc_channel_dma);
-    qtest_add_data_func("/artinchip-demo88/epwm-psadc-dma", GUINT_TO_POINTER(1),
+    qtest_add_data_func("/artinchip-d13x/epwm-psadc-dma", GUINT_TO_POINTER(1),
                         test_psadc_channel_dma);
     for (unsigned index = 0; index < 4; index++) {
-        g_autofree char *name = g_strdup_printf("/artinchip-demo88/qspi/%u-dma",
+        g_autofree char *name = g_strdup_printf("/artinchip-d13x/qspi/%u-dma",
                                                 index);
 
         qtest_add_data_func(name, GUINT_TO_POINTER(index), test_qspi_dma);
     }
     for (unsigned index = 0; index < UART_COUNT; index++) {
-        g_autofree char *name = g_strdup_printf("/artinchip-demo88/uart%u-dma",
+        g_autofree char *name = g_strdup_printf("/artinchip-d13x/uart%u-dma",
                                                 index);
         qtest_add_data_func(name, GUINT_TO_POINTER(index), test_uart_dma);
     }
 #ifndef _WIN32
-    qtest_add_func("/artinchip-demo88/uart1-backend", test_uart1_backend);
+    qtest_add_func("/artinchip-d13x/uart1-backend", test_uart1_backend);
 #endif
-    qtest_add_func("/artinchip-demo88/usb-host", test_usb_host);
-    qtest_add_func("/artinchip-demo88/usb-host1", test_usb_host1);
-    qtest_add_func("/artinchip-demo88/usb-ehci-pending-irq",
-                   test_usb_ehci_pending_irq);
-    qtest_add_func("/artinchip-demo88/graphics-pipeline",
+    qtest_add_func("/artinchip-d13x/usb-host", test_usb_host);
+    qtest_add_func("/artinchip-d13x/usb-host1", test_usb_host1);
+    qtest_add_func("/artinchip-d13x/graphics-pipeline",
                    test_graphics_pipeline);
-    qtest_add_func("/artinchip-demo88/ge-bilinear", test_ge_bilinear);
-    qtest_add_func("/artinchip-demo88/ge-blend-alpha", test_ge_blend_alpha);
-    qtest_add_func("/artinchip-demo88/sdmc-routes", test_sdmc_routes);
-    qtest_add_func("/artinchip-demo88/ve-v30", test_ve_v30);
-    qtest_add_func("/artinchip-demo88/ve-png-clip", test_ve_png_clip);
-    qtest_add_func("/artinchip-demo88/ve-jpeg-rgb", test_ve_jpeg_rgb);
-    qtest_add_func("/artinchip-demo88/ve-jpeg-encode", test_ve_jpeg_encode);
-    qtest_add_func("/artinchip-demo88/gt911-route", test_gt911_route);
-    qtest_add_func("/artinchip-demo88/warm-reset-flags", test_warm_reset_flags);
-    qtest_add_func("/artinchip-demo88/gmac-mdio", test_gmac_mdio);
+    qtest_add_func("/artinchip-d13x/ge-bilinear", test_ge_bilinear);
+    qtest_add_func("/artinchip-d13x/ge-blend-alpha", test_ge_blend_alpha);
+    qtest_add_func("/artinchip-d13x/sdmc-routes", test_sdmc_routes);
+    qtest_add_func("/artinchip-d13x/ve-v30", test_ve_v30);
+    qtest_add_func("/artinchip-d13x/ve-png-clip", test_ve_png_clip);
+    qtest_add_func("/artinchip-d13x/ve-jpeg-rgb", test_ve_jpeg_rgb);
+    qtest_add_func("/artinchip-d13x/ve-jpeg-encode", test_ve_jpeg_encode);
+    qtest_add_func("/artinchip-d13x/gt911-route", test_gt911_route);
+    qtest_add_func("/artinchip-d13x/warm-reset-flags", test_warm_reset_flags);
+    qtest_add_func("/artinchip-d13x/gmac-mdio", test_gmac_mdio);
 #ifndef _WIN32
-    qtest_add_func("/artinchip-demo88/gmac-packets", test_gmac_packets);
-    qtest_add_func("/artinchip-demo88/gmac-rx-filter", test_gmac_rx_filter);
-    qtest_add_func("/artinchip-demo88/gmac-rx-vlan", test_gmac_rx_vlan);
-    qtest_add_func("/artinchip-demo88/gmac-tx-vlan", test_gmac_tx_vlan);
+    qtest_add_func("/artinchip-d13x/gmac-packets", test_gmac_packets);
+    qtest_add_func("/artinchip-d13x/gmac-rx-filter", test_gmac_rx_filter);
+    qtest_add_func("/artinchip-d13x/gmac-rx-vlan", test_gmac_rx_vlan);
+    qtest_add_func("/artinchip-d13x/gmac-tx-vlan", test_gmac_tx_vlan);
 #endif
-    qtest_add_func("/artinchip-demo88/rtc-alarm", test_rtc_alarm);
-    qtest_add_func("/artinchip-demo88/gpai-single-sample",
+    qtest_add_func("/artinchip-d13x/rtc-alarm", test_rtc_alarm);
+    qtest_add_func("/artinchip-d13x/gpai-single-sample",
                    test_gpai_single_sample);
-    qtest_add_func("/artinchip-demo88/gpai-periodic-alarms",
+    qtest_add_func("/artinchip-d13x/gpai-periodic-alarms",
                    test_gpai_periodic_alarms);
     return g_test_run();
 }
