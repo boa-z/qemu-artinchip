@@ -125,16 +125,20 @@ Model coverage
      - QTest 64-byte bidirectional frame transfer with a separate bus
        peer, acceptance filtering, CLIC 106 and reset. For a host CAN
        connection, attach the backend to ``-object can-bus,id=canfd0``.
-       The Luban-Lite HAL probe exercises the transmit buffer and drains
-       the receive FIFO in internal loopback for 8- and 64-byte payloads.
+       The Luban-Lite HAL probe checks internal loopback and external
+       loopback with self-acknowledgement, including 8-byte classic CAN,
+       8-byte FD and 64-byte FD frames. External loopback sends a frame
+       onto the bus and passes it through the local receive filter.
        An SDK RT-Thread build with ``CONFIG_AIC_USING_CANFD0`` and
        ``CONFIG_AIC_CANFD_DRV_TEST`` enabled also exchanged frames with a
-       Linux ``vcan`` interface. The host received the SDK ``canfd_tx``
-       sample's classic frame (ID ``0x1a3``, eight bytes). ``canfd_rx``
-       returned the host's extended FD frame (ID ``0x12345``, 64 bytes),
-       including all payload bytes. This used the SDK's interrupt-driven
-       PIO configuration and ``can-host-socketcan`` on an isolated bus.
-     - DMA request 30 remains unverified.
+       Linux ``vcan`` interface. Across eight rounds ``canfd_tx`` sent
+       eight distinct classic frames to the host. ``canfd_rx`` received
+       four classic and four extended 64-byte FD frames in alternation.
+       Each ID and payload was compared. The SDK command
+       ``test_canfd_loopback canfd0 fd ext 12345#20.21.22.23.24.25.26.27``
+       also delivered the same extended FD payload to the guest and the
+       host. SocketCAN reported BRS. These tests used interrupt-driven PIO.
+     - DMA request 30 and the physical loopback timing remain unverified.
    * - CAP, DVP and RTP
      - QTest filtered capture events and CLIC, NV12 pixel DMA from a
        synthetic video source, and RTP sampling, IRQ and DMA request 49.

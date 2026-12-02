@@ -26,11 +26,13 @@
 #define CANFD_EN1 0xb7
 #define CANFD_ACODE 0xb8
 #define CANFD_CFG_RESET BIT(7)
+#define CANFD_CFG_EXTERNAL BIT(6)
 #define CANFD_CFG_INTERNAL BIT(5)
 #define CANFD_TCMD_LISTEN BIT(6)
 #define CANFD_TCMD_STANDBY BIT(5)
 #define CANFD_TCMD_TPE BIT(4)
 #define CANFD_RCTRL_RREL BIT(4)
+#define CANFD_RCTRL_SACK BIT(7)
 #define CANFD_RCTRL_ROV BIT(5)
 #define CANFD_RTIF_RX BIT(7)
 #define CANFD_RTIF_OVERRUN BIT(6)
@@ -184,11 +186,20 @@ static void canfd_send(D12PCanFd *s)
     }
     if (cfg & CANFD_CFG_INTERNAL) {
         canfd_receive_frame(s, &frame);
-    } else if (can_bus_client_send(&s->client, &frame, 1) <= 0) {
-        *canfd_reg(s, CANFD_RTIF) |= CANFD_RTIF_ERROR;
-        *canfd_reg(s, CANFD_EALCAP) = 4 << 5;
-        *canfd_reg(s, CANFD_ERRINT) |= CANFD_ERR_FLAG;
-        return;
+    } else {
+        bool loopback = cfg & CANFD_CFG_EXTERNAL;
+        bool self_ack = loopback && (*canfd_reg(s, CANFD_RCTRL) &
+                                     CANFD_RCTRL_SACK);
+
+        if (can_bus_client_send(&s->client, &frame, 1) <= 0 && !self_ack) {
+            *canfd_reg(s, CANFD_RTIF) |= CANFD_RTIF_ERROR;
+            *canfd_reg(s, CANFD_EALCAP) = 4 << 5;
+            *canfd_reg(s, CANFD_ERRINT) |= CANFD_ERR_FLAG;
+            return;
+        }
+        if (loopback) {
+            canfd_receive_frame(s, &frame);
+        }
     }
     *canfd_reg(s, CANFD_RTIF) |= CANFD_RTIF_TX;
 }

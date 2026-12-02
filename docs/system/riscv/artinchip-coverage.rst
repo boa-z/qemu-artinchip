@@ -135,8 +135,9 @@ was used. Real-board comparison for these paths remains unverified.
      - GMAC0, two classic CAN controllers, USB host and UDC. GMAC1, CIR
        and PBUS missing.
      - USB host and UDC. CAN FD v1.0 TX/RX, filtering and CLIC covered
-       by QTest. The SDK HAL exchanges classic and FD frames in internal
-       loopback. The RT-Thread driver also exchanges frames with SocketCAN.
+       by QTest. The SDK HAL checks internal and external loopback.
+       RT-Thread exchanges mixed traffic with SocketCAN and receives
+       its own externally transmitted FD frame in LBME/SACK mode.
        DMA and CIR remain open.
    * - System and security
      - DMA and CE data paths, SID, CMU. MTOP and SPI ENC missing.
@@ -226,11 +227,15 @@ D12P CAN FD uses a byte-addressed command and interrupt block at offsets
 ``0xa0``–``0xbf`` and separate transmit and receive windows. Its register
 interface differs from the D33x Bosch M_CAN and its Message RAM. The
 Luban-Lite D12P headers assign CAN FD CLIC source 106 and DMA request 30.
-The SDK programs word bursts from the first RX or TX word. Implementing
-request 30 requires establishing how the endpoint advances across the
-buffer during a burst and when the request deasserts. A useful capture
-would compare the DMA addresses and request transitions for a classic
-frame and a 64-byte FD frame in both directions.
+The SDK programs word bursts of up to 18 beats from the first RX or TX
+word. Its DMAC register at offset ``0xd4`` enables both directions and
+includes the eight header bytes in both thresholds. The SDK configures
+RX for a fixed 16-byte payload. To establish how request 30 advances and
+deasserts, capture 8-, 16- and 64-byte frames in both directions on a
+D12P board. Use a distinct pattern per word and record the descriptor,
+remaining byte count, frame window, DMAC, RCTRL and RTIF before transfer,
+at DMA completion and after RREL or TPE. Compare a second frame while
+delaying RREL to distinguish DMA completion from receive-buffer release.
 
 The capture tests use a synthetic UYVY source and verify exact NV12
 bytes in guest memory, frame buffer changes, error IRQ and reset.
