@@ -383,7 +383,10 @@ AP XPWM interrupts use PLIC 144–147 and 152–155 and DMA0 requests
 56–63. RT PWM uses CLIC 28–31 when the E907 is present and PLIC 28–31
 otherwise, with RT DMA requests 2–5. Simultaneous AP and RT interrupt
 delivery requires hardware evidence. The stock Demo132 DT disables the
-four AP nodes it declares. The analog voltage regulator remains open.
+four AP nodes it declares. The model routes AP outputs through their SDK
+pinmux alternatives and RT PWM0/PWM2 to PR8/PR6 respectively. QTest checks
+the DMA-driven waveform on PC6, FIFO migration, and the PR6 waveform across
+clock gating and reset. The analog voltage regulator remains open.
 
 GPT0–3 expose independent counters at ``0x11300000`` with a ``0x100``
 stride. Each uses its CMU AHB clock and reset. The model implements the

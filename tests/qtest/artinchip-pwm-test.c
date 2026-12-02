@@ -177,6 +177,9 @@ static void pwm_migration(void)
 typedef struct XPWMBoard {
     const char *machine;
     const char *device;
+    const char *signal;
+    unsigned line;
+    uint32_t pin_cfg;
     uint32_t base;
     uint32_t clock;
     uint32_t memory;
@@ -191,6 +194,7 @@ typedef struct XPWMBoard {
 static const XPWMBoard d126_xpwm = {
     .machine = D126_MACHINE,
     .device = "/machine/soc/xpwm0",
+    .signal = "pwm",
     .base = 0x110c0000,
     .clock = 0x18020990,
     .memory = 0x30041000,
@@ -204,7 +208,10 @@ static const XPWMBoard d126_xpwm = {
 
 static const XPWMBoard d33x_xpwm = {
     .machine = D33X_MACHINE,
-    .device = "/machine/soc/app-xpwm0",
+    .device = "/machine/soc/gpio",
+    .signal = "pin-out",
+    .line = 2 * 32 + 6,
+    .pin_cfg = 0x10700298,
     .base = 0x11240000,
     .clock = 0x18020990,
     .memory = 0x40001000,
@@ -221,7 +228,10 @@ static QTestState *xpwm_start(const XPWMBoard *board, const char *options)
     QTestState *qts = qtest_initf("-M %s -bios none -nic none %s",
                                  board->machine, options);
 
-    qtest_irq_intercept_out_named(qts, board->device, "pwm");
+    qtest_irq_intercept_out_named(qts, board->device, board->signal);
+    if (board->pin_cfg) {
+        qtest_writel(qts, board->pin_cfg, 8);
+    }
     return qts;
 }
 
@@ -259,23 +269,23 @@ static void xpwm_dma(gconstpointer opaque)
     g_assert_cmphex(qtest_readl(qts, base + XPWM_FIFO_COUNT), ==, 3 << 16);
     g_assert_cmpuint(qtest_readl(qts, board->dma + 0x11c), ==, 12);
     qtest_writel(qts, base, config | XPWM_ENABLE);
-    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_true(qtest_get_irq(qts, board->line));
     qtest_clock_step(qts, 29000);
-    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_true(qtest_get_irq(qts, board->line));
     qtest_clock_step(qts, 1000);
-    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_false(qtest_get_irq(qts, board->line));
     g_assert_cmpuint(qtest_readl(qts, board->dma + 0x11c), ==, 0);
     g_assert_cmphex(qtest_readl(qts, board->dma + 0x40) & BIT(2), ==, BIT(2));
     qtest_clock_step(qts, 50000);
-    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_true(qtest_get_irq(qts, board->line));
     g_assert_cmpuint(qtest_readl(qts, base + XPWM_PULSES), ==, 1);
     qtest_clock_step(qts, 80000);
-    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_true(qtest_get_irq(qts, board->line));
     g_assert_cmpuint(qtest_readl(qts, base + XPWM_PULSES), ==, 2);
     qtest_clock_step(qts, 15000);
-    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_false(qtest_get_irq(qts, board->line));
     qtest_clock_step(qts, 45000);
-    g_assert_false(qtest_get_irq(qts, 0));
+    g_assert_false(qtest_get_irq(qts, board->line));
     g_assert_cmpuint(qtest_readl(qts, base + XPWM_PULSES), ==, 3);
     g_assert_cmphex(qtest_readl(qts, base + 8) & XPWM_FIFO_AVAIL, ==,
                     XPWM_FIFO_AVAIL);
@@ -315,18 +325,18 @@ static void xpwm_migration(gconstpointer opaque)
     source_time = qtest_clock_step(source, 25000);
     migrate(source, target);
     qtest_clock_set(target, source_time);
-    g_assert_true(qtest_get_irq(target, 0));
+    g_assert_true(qtest_get_irq(target, board->line));
     g_assert_cmphex(qtest_readl(target, base + XPWM_FIFO_COUNT), ==, 1 << 16);
     qtest_writel(target, base + XPWM_FIFO, 12);
     qtest_writel(target, base + XPWM_FIFO, 1);
     qtest_clock_step(target, 5000);
-    g_assert_false(qtest_get_irq(target, 0));
+    g_assert_false(qtest_get_irq(target, board->line));
     qtest_clock_step(target, 50000);
-    g_assert_true(qtest_get_irq(target, 0));
+    g_assert_true(qtest_get_irq(target, board->line));
     qtest_clock_step(target, 80000);
-    g_assert_true(qtest_get_irq(target, 0));
+    g_assert_true(qtest_get_irq(target, board->line));
     qtest_clock_step(target, 12000);
-    g_assert_false(qtest_get_irq(target, 0));
+    g_assert_false(qtest_get_irq(target, board->line));
     qtest_clock_step(target, 28000);
     g_assert_cmpuint(qtest_readl(target, base + XPWM_PULSES), ==, 3);
     qtest_quit(source);
