@@ -359,9 +359,10 @@ static void artinchip_d33x_i2s(ArtInChipD33xState *soc, DeviceState *cmu,
     }
 }
 
-static void artinchip_d33x_xpwm(ArtInChipD33xState *soc, DeviceState *cmu,
-                               unsigned channel, DeviceState *intc,
-                               DeviceState *dma, bool rt)
+static DeviceState *artinchip_d33x_xpwm(ArtInChipD33xState *soc,
+                                       DeviceState *cmu, unsigned channel,
+                                       DeviceState *intc, DeviceState *dma,
+                                       bool rt)
 {
     g_autofree char *clock_name = g_strdup_printf("xpwm%u", channel);
     g_autofree char *name = rt ? NULL : g_strdup_printf("app-%s", clock_name);
@@ -384,6 +385,7 @@ static void artinchip_d33x_xpwm(ArtInChipD33xState *soc, DeviceState *cmu,
     qdev_connect_gpio_out_named(xpwm, "tx-request", 0,
                            qdev_get_gpio_in_named(dma, "tx-request", request));
     sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(intc, irq));
+    return xpwm;
 }
 
 static DeviceState *artinchip_d33x_rt_init(ArtInChipD33xState *soc,
@@ -434,6 +436,32 @@ static DeviceState *artinchip_d33x_rt_init(ArtInChipD33xState *soc,
 
 static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
 {
+    static const ArtInChipGPIOInputMux xpwm_pins[][11] = {
+        { { 2, 6, 8 }, { 3, 0, 8 }, { 3, 8, 8 }, { 3, 16, 8 }, { 3, 24, 8 },
+          { 4, 18, 8 }, { 5, 4, 8 }, { 5, 12, 8 }, { 5, 20, 8 }, { 7, 0, 8 } },
+        { { 2, 7, 8 }, { 3, 1, 8 }, { 3, 9, 8 }, { 3, 17, 8 }, { 3, 25, 8 },
+          { 4, 19, 8 }, { 5, 5, 8 }, { 5, 13, 8 }, { 5, 21, 8 }, { 7, 1, 8 } },
+        { { 1, 6, 8 }, { 3, 2, 8 }, { 3, 10, 8 }, { 3, 18, 8 }, { 3, 26, 8 },
+          { 4, 20, 8 }, { 5, 6, 8 }, { 5, 14, 8 }, { 5, 22, 8 }, { 6, 0, 8 } },
+        { { 1, 7, 8 }, { 3, 3, 8 }, { 3, 11, 8 }, { 3, 19, 8 }, { 3, 27, 8 },
+          { 4, 21, 8 }, { 5, 7, 8 }, { 5, 15, 8 }, { 5, 23, 8 }, { 6, 1, 8 } },
+        { { 1, 8, 8 }, { 3, 4, 8 }, { 3, 12, 8 }, { 3, 20, 8 }, { 3, 28, 8 },
+          { 4, 12, 8 }, { 5, 0, 8 }, { 5, 8, 8 }, { 5, 16, 8 }, { 5, 24, 8 },
+          { 6, 2, 8 } },
+        { { 1, 9, 8 }, { 3, 5, 8 }, { 3, 13, 8 }, { 3, 21, 8 }, { 3, 29, 8 },
+          { 4, 13, 8 }, { 5, 1, 8 }, { 5, 9, 8 }, { 5, 17, 8 }, { 5, 25, 8 },
+          { 6, 3, 8 } },
+        { { 1, 10, 8 }, { 3, 6, 8 }, { 3, 14, 8 }, { 3, 22, 8 }, { 3, 30, 8 },
+          { 4, 14, 8 }, { 5, 2, 8 }, { 5, 10, 8 }, { 5, 18, 8 }, { 5, 26, 8 },
+          { 7, 0, 9 } },
+        { { 1, 11, 8 }, { 3, 7, 8 }, { 3, 15, 8 }, { 3, 23, 8 }, { 3, 31, 8 },
+          { 4, 15, 8 }, { 5, 3, 8 }, { 5, 11, 8 }, { 5, 19, 8 }, { 5, 27, 8 },
+          { 7, 1, 9 } },
+    };
+    static const ArtInChipGPIOInputMux rt_pwm_pins[D33X_XPWM_RT_COUNT] = {
+        [0] = { 0, 8, 8 },
+        [2] = { 0, 6, 8 },
+    };
     static const ArtInChipGPIOInputMux cap_pins[][5] = {
         { { 3, 0, 10 }, { 3, 3, 10 }, { 4, 4, 7 }, { 5, 0, 9 }, { 5, 25, 7 } },
         { { 3, 1, 10 }, { 3, 4, 10 }, { 4, 5, 7 }, { 5, 1, 9 }, { 5, 26, 7 } },
@@ -905,11 +933,26 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     }
 
     for (unsigned channel = 0; channel < D33X_XPWM_RT_COUNT; channel++) {
-        artinchip_d33x_xpwm(soc, prcm, channel, rt_clic ?: plic, pwm_dma[1],
-                            true);
+        DeviceState *xpwm = artinchip_d33x_xpwm(soc, prcm, channel,
+                                                rt_clic ?: plic,
+                                                pwm_dma[1], true);
+
+        if (rt_pwm_pins[channel].function) {
+            qemu_irq route = artinchip_gpio_mux_output(rt_gpio,
+                                       &rt_pwm_pins[channel], 1, NULL);
+
+            qdev_connect_gpio_out_named(xpwm, "pwm", 0, route);
+        }
     }
     for (unsigned channel = 0; channel < D33X_XPWM_AP_COUNT; channel++) {
-        artinchip_d33x_xpwm(soc, cmu, channel, plic, pwm_dma[0], false);
+        DeviceState *xpwm = artinchip_d33x_xpwm(soc, cmu, channel, plic,
+                                                pwm_dma[0], false);
+        const ArtInChipGPIOInputMux *pins = xpwm_pins[channel];
+        size_t count = ARRAY_SIZE(xpwm_pins[channel]);
+        qemu_irq route = artinchip_gpio_mux_output(gpio, pins,
+                                   count - !pins[count - 1].function, NULL);
+
+        qdev_connect_gpio_out_named(xpwm, "pwm", 0, route);
     }
     for (unsigned channel = 0; channel < D33X_GPT_COUNT; channel++) {
         g_autofree char *name = g_strdup_printf("gpt%u", channel);
