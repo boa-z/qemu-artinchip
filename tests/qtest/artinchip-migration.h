@@ -5,5 +5,6 @@
 #include "libqtest.h"
 
 void artinchip_migrate(QTestState *source, QTestState *target);
+void artinchip_migrate_expect_rejection(QTestState *source, QTestState *target);
 
 #endif

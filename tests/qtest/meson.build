@@ -336,7 +336,7 @@ qtests_riscv64 = ['riscv-csr-test'] + \
   (config_all_devices.has_key('CONFIG_ARTINCHIP_D21X') ?
    ['artinchip-d21x-test'] : []) + \
   (config_all_devices.has_key('CONFIG_ARTINCHIP_D33X') ?
-   ['artinchip-d33x-test', 'artinchip-capture-test',
+   ['artinchip-d33x-test', 'artinchip-d33x-ddr-test', 'artinchip-capture-test',
     'artinchip-can-test', 'artinchip-epwm-test'] : []) + \
   (unpack_edk2_blobs ? ['bios-tables-test'] : []) + \
   (config_all_devices.has_key('CONFIG_IOMMU_TESTDEV') and
@@ -446,6 +446,7 @@ endif
 qtests = {
   'artinchip-capture-test': files('artinchip-migration.c'),
   'artinchip-d21x-test': files('artinchip-migration.c'),
+  'artinchip-d33x-ddr-test': files('artinchip-migration.c'),
   'artinchip-d33x-test': files('artinchip-migration.c'),
   'artinchip-epwm-test': files('artinchip-migration.c'),
   'artinchip-i2s-migration-test': files('artinchip-migration.c'),

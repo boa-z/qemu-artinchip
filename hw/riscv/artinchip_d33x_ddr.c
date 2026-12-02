@@ -99,7 +99,7 @@ struct ArtInChipD33xDDR {
     uint32_t dfi_control;
     bool dfi_complete;
     bool normal_mode;
-    bool experimental_demo132_training;
+    uint32_t experimental_demo132_training;
     uint8_t replay_stage;
 };
 
@@ -472,10 +472,22 @@ static void d33x_ddr_init(Object *obj)
     qdev_init_gpio_in_named(DEVICE(s), d33x_ddr_apb_reset, "apb-reset", 2);
 }
 
+static int d33x_ddr_post_load(void *opaque, int version)
+{
+    ArtInChipD33xDDR *s = opaque;
+
+    if (s->replay_stage > REPLAY_WRITE_TRAINING ||
+        (s->replay_stage != REPLAY_IDLE && !s->experimental_demo132_training)) {
+        return -EINVAL;
+    }
+    return 0;
+}
+
 static const VMStateDescription d33x_ddr_vmstate = {
     .name = TYPE_ARTINCHIP_D33X_DDR,
-    .version_id = 3,
+    .version_id = 4,
     .minimum_version_id = 1,
+    .post_load = d33x_ddr_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(config, ArtInChipD33xDDR, DDRC_CONFIG_SIZE / 4),
         VMSTATE_UINT32_ARRAY(phy_config, ArtInChipD33xDDR,
@@ -487,13 +499,15 @@ static const VMStateDescription d33x_ddr_vmstate = {
         VMSTATE_BOOL_V(dfi_complete, ArtInChipD33xDDR, 2),
         VMSTATE_BOOL_V(normal_mode, ArtInChipD33xDDR, 2),
         VMSTATE_UINT8_V(replay_stage, ArtInChipD33xDDR, 3),
+        VMSTATE_UINT32_EQUAL_V(experimental_demo132_training, ArtInChipD33xDDR,
+                               4),
         VMSTATE_END_OF_LIST()
     },
 };
 
 static const Property d33x_ddr_properties[] = {
-    DEFINE_PROP_BOOL("experimental-demo132-training", ArtInChipD33xDDR,
-                     experimental_demo132_training, false),
+    DEFINE_PROP_BIT("experimental-demo132-training", ArtInChipD33xDDR,
+                    experimental_demo132_training, 0, false),
 };
 
 static void d33x_ddr_class_init(ObjectClass *klass, const void *data)
