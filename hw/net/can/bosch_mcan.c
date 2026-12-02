@@ -51,6 +51,10 @@ enum {
 #define D33X_DMU_TXER BIT(3)
 #define D33X_DMU_WBAE BIT(9)
 #define D33X_DMU_DTPEN BIT(10)
+#define D33X_DMU_RX_DMA(fifo) (3U << (2 + 2 * (fifo)))
+#define D33X_DMU_RX_AIA(fifo) BIT(17 + (fifo))
+#define D33X_DMU_CFG_MASK (D33X_DMU_DTPEN | D33X_DMU_WBAE | \
+                           D33X_DMU_RX_DMA(0) | D33X_DMU_RX_DMA(1))
 #define D33X_DMU_DATA_BYTES 72
 
 OBJECT_DECLARE_SIMPLE_TYPE(BoschMCanState, BOSCH_MCAN)
@@ -74,6 +78,8 @@ struct BoschMCanState {
     uint8_t tx_put;
     bool d33x_dmu;
     uint32_t dmu_config;
+    uint32_t dmu_auto_addr;
+    qemu_irq rx_request[2];
     uint8_t dmu_tx_words;
     uint8_t dmu_read_words[3];
     uint8_t dmu_tx_data[D33X_DMU_DATA_BYTES];
@@ -92,6 +98,14 @@ static void mcan_irq_update(BoschMCanState *s)
                  (active & ~s->reg[ILS / 4]));
     qemu_set_irq(s->irq[1], (s->reg[ILE / 4] & 2) &&
                  (active & s->reg[ILS / 4]));
+    for (unsigned fifo = 0; fifo < ARRAY_SIZE(s->rx_request); fifo++) {
+        uint32_t mask = D33X_DMU_RX_DMA(fifo) | D33X_DMU_WBAE;
+        bool request = clock_is_enabled(s->clock) &&
+                       !(s->reg[CCCR / 4] & CCCR_INIT) &&
+                       (s->dmu_config & mask) == mask && s->fifo[fifo].count;
+
+        qemu_set_irq(s->rx_request[fifo], request);
+    }
 }
 
 static uint8_t *mcan_ram(BoschMCanState *s, uint32_t config,
@@ -396,7 +410,7 @@ static void dmu_tx_write(BoschMCanState *s, unsigned offset, uint32_t value)
 
 static bool dmu_read_ready(BoschMCanState *s, unsigned fifo)
 {
-    return (s->dmu_config & D33X_DMU_DTPEN) &&
+    return (s->dmu_config & (D33X_DMU_DTPEN | D33X_DMU_WBAE)) &&
            !(s->reg[CCCR / 4] & CCCR_INIT) && s->fifo[fifo].count;
 }
 
@@ -422,7 +436,9 @@ static uint32_t dmu_read_element(BoschMCanState *s, unsigned fifo,
         mcan_irq_update(s);
         return 0;
     }
-    if (!offset) {
+    if (!offset && fifo < 2 && (s->dmu_auto_addr & D33X_DMU_RX_AIA(fifo))) {
+        offset = s->dmu_read_words[fifo] * 4;
+    } else if (!offset) {
         s->dmu_read_words[fifo] = 0;
     }
     if (offset == s->dmu_read_words[fifo] * 4 &&
@@ -430,6 +446,7 @@ static uint32_t dmu_read_element(BoschMCanState *s, unsigned fifo,
         queue->head = (queue->head + 1) % mcan_fifo_size(fifo, config);
         queue->count--;
         s->dmu_read_words[fifo] = 0;
+        mcan_irq_update(s);
     }
     return ldl_le_p(entry + offset);
 }
@@ -443,7 +460,7 @@ static uint64_t mcan_read(void *opaque, hwaddr offset, unsigned size)
     }
     if (s->d33x_dmu) {
         if (offset == D33X_DMU_ITN) {
-            return (dmu_tx_ready(s) ? D33X_DMU_TXR : 0) |
+            return s->dmu_auto_addr | (dmu_tx_ready(s) ? D33X_DMU_TXR : 0) |
                    (dmu_read_ready(s, 0) ? D33X_DMU_RX0R : 0) |
                    (dmu_read_ready(s, 1) ? D33X_DMU_RX1R : 0) |
                    (dmu_read_ready(s, 2) ? D33X_DMU_TXER : 0);
@@ -505,11 +522,18 @@ static void mcan_write(void *opaque, hwaddr offset, uint64_t value,
         return;
     }
     if (s->d33x_dmu && offset == D33X_DMU_DMACFG) {
-        s->dmu_config = value & (D33X_DMU_DTPEN | D33X_DMU_WBAE);
+        s->dmu_config = value & D33X_DMU_CFG_MASK;
         if (!(s->dmu_config & D33X_DMU_DTPEN)) {
             s->dmu_tx_words = 0;
+        }
+        if (!(s->dmu_config & (D33X_DMU_DTPEN | D33X_DMU_WBAE))) {
             memset(s->dmu_read_words, 0, sizeof(s->dmu_read_words));
         }
+        mcan_irq_update(s);
+        return;
+    }
+    if (s->d33x_dmu && offset == D33X_DMU_ITN) {
+        s->dmu_auto_addr = value & (D33X_DMU_RX_AIA(0) | D33X_DMU_RX_AIA(1));
         return;
     }
     if (s->d33x_dmu && offset >= D33X_DMU_TX_ELEMENT &&
@@ -636,6 +660,7 @@ static void mcan_reset(Object *object, ResetType type)
     memset(s->dmu_tx_data, 0, sizeof(s->dmu_tx_data));
     memset(s->dmu_read_words, 0, sizeof(s->dmu_read_words));
     s->dmu_config = 0;
+    s->dmu_auto_addr = 0;
     s->dmu_tx_words = 0;
     s->tx_put = 0;
     s->reg[CCCR / 4] = CCCR_INIT;
@@ -686,6 +711,9 @@ static void mcan_realize(DeviceState *dev, Error **errp)
     if (s->bus && can_bus_insert_client(s->bus, &s->client) < 0) {
         error_setg(errp, "Could not attach M_CAN to CAN bus");
     }
+    if (s->d33x_dmu) {
+        qdev_init_gpio_out_named(dev, s->rx_request, "rx-request", 2);
+    }
 }
 
 static void mcan_unrealize(DeviceState *dev)
@@ -699,8 +727,9 @@ static int mcan_post_load(void *opaque, int version)
 
     if (s->tx_put >= MAX(1, mcan_tx_fifo(s)) ||
         s->dmu_tx_words >= D33X_DMU_DATA_BYTES / 4 ||
-        (s->dmu_config & ~(D33X_DMU_DTPEN | D33X_DMU_WBAE)) ||
-        (s->dmu_config && !s->d33x_dmu) ||
+        (s->dmu_config & ~D33X_DMU_CFG_MASK) ||
+        (s->dmu_auto_addr & ~(D33X_DMU_RX_AIA(0) | D33X_DMU_RX_AIA(1))) ||
+        ((s->dmu_config || s->dmu_auto_addr) && !s->d33x_dmu) ||
         (s->dmu_tx_words && !(s->dmu_config & D33X_DMU_DTPEN))) {
         return -EINVAL;
     }
@@ -713,7 +742,7 @@ static int mcan_post_load(void *opaque, int version)
         }
         if (s->dmu_read_words[fifo] &&
             (!s->fifo[fifo].count ||
-             !(s->dmu_config & D33X_DMU_DTPEN) ||
+             !(s->dmu_config & (D33X_DMU_DTPEN | D33X_DMU_WBAE)) ||
              s->dmu_read_words[fifo] >= dmu_element_bytes(s, fifo) / 4)) {
             return -EINVAL;
         }
@@ -738,12 +767,13 @@ static bool mcan_dmu_needed(void *opaque)
 {
     BoschMCanState *s = opaque;
 
-    return s->d33x_dmu && (s->dmu_config || s->dmu_tx_words);
+    return s->d33x_dmu &&
+           (s->dmu_config || s->dmu_auto_addr || s->dmu_tx_words);
 }
 
 static const VMStateDescription vmstate_mcan_dmu = {
     .name = TYPE_BOSCH_MCAN "/d33x-dmu",
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .needed = mcan_dmu_needed,
     .fields = (const VMStateField[]) {
@@ -751,6 +781,7 @@ static const VMStateDescription vmstate_mcan_dmu = {
         VMSTATE_UINT8(dmu_tx_words, BoschMCanState),
         VMSTATE_UINT8_ARRAY(dmu_tx_data, BoschMCanState, D33X_DMU_DATA_BYTES),
         VMSTATE_UINT8_ARRAY_V(dmu_read_words, BoschMCanState, 3, 2),
+        VMSTATE_UINT32_V(dmu_auto_addr, BoschMCanState, 3),
         VMSTATE_END_OF_LIST()
     },
 };

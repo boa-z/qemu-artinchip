@@ -787,8 +787,8 @@ CAN FD frames with BRS and 64-byte payloads in the other. A migration test
 checks unread CAN data, TX events and a pending Mailbox completion after
 the destination loads the VM state.
 
-The D33x DMU also exposes TX, RX FIFO 0 and TX-event PIO windows. With the
-two AP nodes enabled in a diagnostic DT, the stock Luban Linux driver
+The D33x DMU also exposes TX, RX FIFO 0, RX FIFO 1 and TX-event PIO windows.
+With the two AP nodes enabled in a diagnostic DT, the stock Luban Linux driver
 supports selecting this path by writing ``1`` to each interface's
 ``/sys/class/net/canN/device/enable_dmu`` before bringing it up. With
 ``enable_dma`` set to zero, ``cansend`` and ``candump`` exchanged twelve
@@ -796,13 +796,38 @@ classic frames and twelve extended 64-byte CAN FD frames with BRS in the
 opposite direction. Each receiver returned the original data and both
 interfaces reported zero TX and RX errors.
 
-The driver reads the whole RX element, including unused payload words, and
-reads two words per TX event. QEMU advances the FIFO when these reads
-complete in sequence. QTest covers both AP and RT pairs and migration in
-the middle of an RX read, a TX-event read and a TX write. Exact hardware
-behavior for skipped or repeated reads, RX FIFO 1 access, DMU interrupts
-and DMA handshakes still need confirmation. Bit timing, arbitration,
-automatic retransmission, TSU, wakeup and E907 CLIC routing remain open.
+Bosch M_CAN application note AN004, sections 6 and 9.1, describes RX FIFO
+dequeue after the DMA master reads the configured element size. Each FIFO
+uses its own ``RXESC`` setting, including payload space beyond the received
+DLC. The D33x register manual documents ``DR0AIA`` and ``DR1AIA`` for
+repeated word accesses to the same address. QTest checks both RX windows,
+including migration between words, and partial TX-event reads and TX writes.
+
+The Linux DTS routes both RX requests on each controller to AP DMA0. The
+request numbers for FIFO 0 and FIFO 1 are 25/26 (AP0), 30/31 (AP1),
+12/13 (RT0) and 17/18 (RT1). QEMU models the SDK configuration with both
+single and burst enables set and automatic write-back enabled. QTest checks
+all eight routes with successive Classical CAN and CAN FD frames, clock
+gating and migration with a pending RX request on a partially completed
+DMA descriptor. With AP0
+transmitting by DMU PIO and AP1 receiving by DMA, the unmodified SDK Linux
+driver delivered twelve 4-byte Classical CAN frames and twelve extended
+64-byte CAN FD frames with BRS to ``candump``. The receiver counted 816
+bytes in 24 packets with zero errors or drops.
+
+On hardware, capture the RX FIFO fill level, ``DMUIR`` (0x3c4), DMU
+interrupt status and enable (0x3cc and 0x3d0), DMA remaining length and
+PLIC pending bits before a transfer and around the final word. Repeat with
+single-only and burst-only enables and with 8- and 64-byte configured
+payloads. These observations are needed for the individual handshake modes,
+DMU interrupt routing and error recovery after out-of-order window accesses.
+TX and TX-event DMA, bit timing, arbitration, automatic retransmission, TSU,
+wakeup and E907 CLIC routing remain open.
+
+References: `ArtInChip D33x M_CAN registers
+<https://aicdoc.artinchip.com/topics/ic/mcan/mcan-register-d33x.html>`_ and
+`Bosch AN004, M_CAN DMU handling
+<https://www.bosch-semiconductors.com/media/ip_modules/m_can_an004_dmu_handling.zip>`_.
 
 An independent SPL diagnostic loads the vendor SPL into DDR and supplies
 the initial QSPI clock state. SPL loads the NAND FIT and OpenSBI enters
@@ -816,9 +841,11 @@ The ``test_linux_socketcan_ap_pair`` functional test takes the Demo132 raw
 NAND in ``QEMU_TEST_D33X_NAND`` and the matching SDK images directory in
 ``QEMU_TEST_D33X_SDK_IMAGES``. It uses ``fdtput`` to enable the two AP
 controllers in a copy of the board DTB and boots the SDK kernel directly.
-Guest SocketCAN tools compare twelve ordered Classical CAN payloads in
-one direction and twelve extended-ID 64-byte FD/BRS payloads in the
-other direction over one QEMU CAN bus.
+With DMU PIO enabled, guest SocketCAN tools compare twelve ordered
+Classical CAN payloads in one direction and twelve extended-ID 64-byte
+FD/BRS payloads in the other direction over one QEMU CAN bus. The test
+then brings the receiving interface down, enables DMA and brings it up
+again. It checks both frame formats through the SDK receive DMA path.
 
 Set ``QEMU_TEST_D33X_SPL`` to the vendor ``u-boot-spl-dtb.bin`` and
 ``QEMU_TEST_D33X_SPL_ROM`` to the diagnostic ROM that starts the loaded SPL
