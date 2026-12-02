@@ -68,7 +68,9 @@ was used. Real-board comparison for these paths remains unverified.
        ordinary PWM and six EPWM fault inputs. EPWM can trigger PSADC.
      - Partial support. Six EPWM, three CAP, ten QEP, AP XPWM0–7,
        RT PWM0–3 and GPT0–3. XPWM has FIFO DMA and GPT has pinmuxed
-       trigger and compare signals. QEP pad routing covers channel 0.
+       trigger and compare signals. All ten QEP channels can select EPWM
+       A/B outputs as encoder and index inputs. QEP pad routing covers
+       channel 0.
      - Partial support. Twelve EPWM v1.1, six CAP and ten QEP channels,
        ordinary PWM and six EPWM fault inputs. GPIO exposes EPWM and
        ordinary PWM outputs, and EPWM can trigger PSADC.
@@ -105,14 +107,16 @@ was used. Real-board comparison for these paths remains unverified.
        and experimental clipping. The stock NAND build omits the driver.
        Stock Demo MMC draws LVGL pixels with its built-in ARTVG driver
        and experimental clipping. Its kernel omits the GT9XX driver.
-       QTest DVP v2.1 NV12 capture DMA and idle migration. Port 1,
+       ARTVG CSC3 reads three-plane YUV420P, 422P and 444P. SDK libartvg
+       and DRM verify YUV420P scanout with a diagnostic kernel.
+       QTest covers DVP v2.1 NV12, strided RGB24 and mid-frame migration. Port 1,
        DSI1/D-PHY1, LCD1, DBI, LVDS TX/RX, CSI, DSI RX, DIT and TVE
        are missing.
      - QTest DE/LVDS, GE and DVP v1.1 pixel DMA. LCD RGB/DBI and MIPI
        DSI/CSI missing.
-     - DE/GE and MIPI DSI. QTest DVP v2.2 NV12 capture DMA and idle
-       migration. The D12P SDK HAL captures NV16 into both programmed
-       planes. LCD RGB/DBI is missing.
+     - DE/GE and MIPI DSI. QTest covers DVP v2.2 NV12 capture DMA and
+       mid-frame migration. The D12P SDK HAL captures two consecutive NV16
+       frames into separate buffers. LCD RGB/DBI is missing.
    * - Video engine
      - Partial VE JPEG and AVC. General H.264 coverage is incomplete.
      - VE v5.1 SDK PNG, JPEG and selected AVC streams through MPP, with
