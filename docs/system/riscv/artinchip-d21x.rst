@@ -440,6 +440,55 @@ from the host backing file. This verifies USB1 high-speed enumeration,
 bulk I/O and filesystem persistence. The stock Linux tree configures
 USB0 as a device.
 
+Executable NAND boot ROM
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The optional guest ROM runs at reset address zero on the C906. It reads the
+W25N01GV through QSPI0 in programmed I/O mode. Build the two RV64 binaries
+from the QEMU checkout with the RISC-V bare-metal toolchain::
+
+  work=$(mktemp -d)
+  make -C roms/artinchip BUILD_DIR="$work" \
+      "$work/artinchip-d21x-nand-rom.bin" \
+      "$work/artinchip-d21x-nand-pbp-rom.bin"
+  qemu-system-riscv64 -M artinchip-d21x-d213ecv-demo,boot-nand=on \
+      -bios "$work/artinchip-d21x-nand-rom.bin" \
+      -display none -serial stdio -monitor none \
+      -drive if=none,id=nand,format=raw,snapshot=on,file=nand.raw \
+      -device w25n01gv,bus=qspi0,drive=nand
+
+The ``nand`` profile uses the board's ready DDR. It stages the AICP image in
+the top 512 KiB of DDR and requires the SPL destination to end before that
+scratch area. It checks the selected NAND blocks, page count and checksums,
+unsigned AIC headers, SPL load range, entry and private data. It copies the
+SPL to its requested address and passes boot source ``0x45`` and its private
+data pointer. The first physical NAND page must contain the AICP table.
+This profile supports word-aligned images. It has no secondary-slot search.
+
+The functional tests exercise an SPL reset and restart, a marked bad block
+and a bad page checksum with an intact AICP table. Two malformed PBP images
+have valid checksums but locate the inner header four bytes before the end
+of the last NAND page or outside the SRAM staging area. Both produce the
+invalid-image diagnostic on the guest UART.
+
+With ``artinchip-d21x-nand-pbp-rom.bin``, the ROM stages the outer image at
+``0x103000`` in SRAM and executes its legacy PBP. The PBP receives the boot
+source, private data address and byte count in ``a0``, ``a1`` and ``a2``.
+The ROM supplies the QSPI0 index and the four-byte magic comparison for the
+callback table selected by these SDK images. Both stock PBPs print their
+banner and ``SPINAND``, then request the unresolved ROM service at ``0x5ea``.
+The diagnostic ROM prints that address and parks. Disassembly shows that
+the caller tests the return value when choosing the CE clock divider. The
+input to that decision and side effects require board measurements. This
+path currently stops before DDR training. The independent ``boot-pbp=on``
+host diagnostic reaches the first commanded PHY training wait. A PC past a
+callback on that path does not establish that the ROM service ran correctly.
+
+Pass the binary path to ``-bios`` with ``boot-nand=on``. Omitting the path
+selects the existing host boot model. In direct boot mode, ``-bios`` keeps
+its firmware-loading behavior. Neither guest ROM profile supplies PHY
+training results or implements secure boot.
+
 Stock NAND regression
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -475,6 +524,51 @@ Record ``PGSR0``, both lane status words and LCDLR values, raw ZQ results,
 and the controller's ``DFIMISC`` and ``SWSTAT`` around each commit. On
 an RT-Thread retry, capture the same values before and after the PHY
 reset to determine which fields are cleared and which are retained.
+
+D213 hardware capture task
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use a D213ECV-DEMO-V4-0, the original NAND and a JTAG GDB server. Record
+the board revision, package, memory part, boot switches, RAM clock and SDK
+image SHA-256. Check the PBP hash before using these instruction addresses.
+The validated SDK files and SHA-256 values are::
+
+  Luban target/d211/common/d211.pbp
+  50c656598e612c7145fb791ef59857a701dfb1f948686fe6b23d219038fa4fd9
+  Luban-Lite bsp/artinchip/sys/d21x/d21x.pbp
+  f8968ab576f10b296848da792a73929794aece2fe3261e87dbd8aae0fa1cc9e1
+
+Connect the probe, reset and halt before the PBP runs using the probe's
+normal reset-halt sequence. In GDB from the QEMU source root, for example::
+
+  set architecture riscv:rv64
+  target remote localhost:3333
+  source scripts/artinchip-d21x-ddr.gdb
+  set logging file d213-linux-ddr.log
+  set logging enabled on
+  d21x-ddr-linux
+
+Use ``d21x-ddr-rtthread`` for Luban-Lite and a separate log. The script
+uses one temporary hardware instruction breakpoint at a time. It captures
+the first PIR request, its completion, the committed controller normal state,
+the second PIR request and its completion. At both completion points it
+also reads the ZQ and lane registers, before the software adjusts delays.
+The final stop leaves the CPU halted. If a wait does not end, interrupt it
+and use ``d21x-handshake``. Read the lane registers only while the PHY APB
+clock is active. Debug halts can alter timing; use hardware trace if latency
+or ordering within a polling loop matters.
+
+For the ROM interface, record the ten date bytes at ``0x60``. In a separate
+cold boot on the matched PBP, set ``thbreak *0x105eb6`` (Linux) or
+``thbreak *0x105f4e`` (RT-Thread) and record the low 32 bits of ``a0``
+after the clock query. The selected callback entry is ``0x630`` on ROM
+dates ``2023-02-27`` and ``2022-05-23``, or ``0x5ea`` in the PBP's other
+table. Trace the callback's reads on a second boot to establish what selects
+the result. Capture the two calibration word queries at ``0x10392a`` and,
+if reached, ``0x10393c``. For a naturally occurring failure, capture the
+late PGSR0 and lane status, then the same registers after the RT-Thread
+retry releases PHY reset. No eFuse programming or NAND writes are required
+for these captures.
 
 Supply the OOB-interleaved images from the preceding procedures to run
 the stock firmware tests. Separate tests check entry into both vendor PBPs

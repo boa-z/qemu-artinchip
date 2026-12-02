@@ -4,7 +4,7 @@
 #define ARTINCHIP_BOOT_CONFIG_H
 
 #if (defined(ARTINCHIP_ROM_D12P) + defined(ARTINCHIP_ROM_D13X) + \
-     defined(ARTINCHIP_ROM_D33X)) != 1
+     defined(ARTINCHIP_ROM_D21X) + defined(ARTINCHIP_ROM_D33X)) != 1
 #error "Select exactly one ArtInChip ROM SoC"
 #endif
 
@@ -22,6 +22,10 @@
 
 #if defined(ARTINCHIP_ROM_D12P) && !ARTINCHIP_BOOT_NOR
 #error "D12P requires the NOR boot transport"
+#endif
+
+#if defined(ARTINCHIP_ROM_D21X) && ARTINCHIP_BOOT_NOR
+#error "D21x requires the NAND boot transport"
 #endif
 
 #endif

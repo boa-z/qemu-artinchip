@@ -626,27 +626,31 @@ park:
         self.launch_with_nand(image, self.build_boot_rom())
         wait_for_console_pattern(self, 'D33x boot ROM: invalid NAND page table')
 
-    def make_mmc_image(self, corrupt_checksum=False):
+    def make_slot_image(self, corrupt_checksum=False, backup=False, nor=False):
         gcc, objcopy = self.riscv64_tools()
         elf = self.scratch_file('mmc-payloads.elf')
-        subprocess.run([gcc, '-x', 'assembler', '-march=rv64i', '-mabi=lp64',
+        source = 0x44 if nor else 0x11
+        spl_arg = source | (0x1000 if backup else 0)
+        subprocess.run([gcc, '-x', 'assembler-with-cpp',
+                        f'-DBOOT_SOURCE={source}', f'-DSPL_ARG={spl_arg}',
+                        '-march=rv64i', '-mabi=lp64',
                         '-nostdlib', '-static', '-Wl,--build-id=none,-e,0',
                         '-o', elf, '-'], check=True, text=True, input=r'''
-.macro check_boot_args failed
-    li t0, 0x11
+.macro check_boot_args failed, expected
+    li t0, \expected
     bne a0, t0, \failed
     lw t1, 0(a1)
     li t0, 0x54414450
     bne t0, t1, \failed
 .endm
 .section .mmc.pbp, "ax"
-    check_boot_args 1f
+    check_boot_args 1f, BOOT_SOURCE
     li t0, 0x0900f10c
     li t1, 256
     sw t1, 0(t0)
 1:  ret
 .section .mmc.spl, "ax"
-    check_boot_args 2f
+    check_boot_args 2f, SPL_ARG
     li t0, 0x18710000
     lla t2, 3f
 1:  lbu t1, 0(t2)
@@ -655,7 +659,7 @@ park:
     addi t2, t2, 1
     j 1b
 2:  j 2b
-3:  .asciz "MMC SPL ABI OK\r\n"
+3:  .asciz "SPL ABI OK\r\n"
     .balign 4
 ''')
 
@@ -691,13 +695,16 @@ park:
         spl[private_offset:private_offset + len(private)] = private
         spl[-1] = 0xc3
         apply_checksum(spl)
-        if corrupt_checksum:
-            spl[-1] ^= 1
-
-        image = self.scratch_file('demo-emmc.raw')
+        image = self.scratch_file('demo-slots.raw')
         with open(image, 'wb') as card:
-            card.truncate(8 << 30)
-            card.seek(0x4400)
+            card.truncate((32 << 20) if nor else (8 << 30))
+            base = 0 if nor else 0x4400
+            if backup:
+                card.seek(base + 0x40000)
+                card.write(spl)
+            if corrupt_checksum:
+                spl[-1] ^= 1
+            card.seek(base)
             card.write(spl)
         return image
 
@@ -713,20 +720,42 @@ park:
         self.vm.launch()
 
     def test_mmc_boot_rom(self):
-        self.launch_mmc_rom(self.make_mmc_image())
+        self.launch_mmc_rom(self.make_slot_image())
         for attempt in range(2):
             if attempt:
                 self.vm.cmd('system_reset')
             for marker in ('D33x boot ROM: MMC PBP2',
-                           'D33x boot ROM: MMC SPL', 'MMC SPL ABI OK'):
+                           'D33x boot ROM: MMC SPL', 'SPL ABI OK'):
                 wait_for_console_pattern(self, marker,
                                          failure_message='invalid')
 
     def test_mmc_boot_rom_corrupt_spl(self):
-        self.launch_mmc_rom(self.make_mmc_image(corrupt_checksum=True))
+        self.launch_mmc_rom(self.make_slot_image(corrupt_checksum=True))
         wait_for_console_pattern(self, 'D33x boot ROM: MMC PBP2')
         wait_for_console_pattern(self, 'D33x boot ROM: invalid MMC SPL',
                                  failure_message='D33x boot ROM: MMC SPL')
+        wait_for_console_pattern(self, 'trying backup SPL')
+        wait_for_console_pattern(self, 'invalid PBP2 or private data',
+                                 failure_message='D33x boot ROM: MMC SPL')
+
+    def test_mmc_backup_spl(self):
+        self.launch_mmc_rom(self.make_slot_image(corrupt_checksum=True,
+                                                 backup=True))
+        wait_for_console_pattern(self, 'trying backup SPL')
+        wait_for_console_pattern(self, 'SPL ABI OK', failure_message='invalid')
+
+    def test_nor_backup_spl(self):
+        image = self.make_slot_image(corrupt_checksum=True, backup=True,
+                                     nor=True)
+        self.set_machine('artinchip-d33x-demo')
+        self.require_accelerator('tcg')
+        self.vm.set_console()
+        self.vm.add_args('-bios', self.build_boot_rom(nor=True), '-drive',
+                         f'if=none,id=nor,format=raw,file={image}', '-device',
+                         'w25q256,bus=qspi0,drive=nor')
+        self.vm.launch()
+        wait_for_console_pattern(self, 'trying backup SPL')
+        wait_for_console_pattern(self, 'SPL ABI OK', failure_message='invalid')
 
     def test_mmc_boot_rom_without_card(self):
         self.launch_mmc_rom()
@@ -799,7 +828,8 @@ park:
         results = set(re.findall(summary, output))
         self.assertEqual(results, {(b'8', b'0')})
 
-    def check_pbp2_ddr_size(self, reported_mb, spl_load, expected, failure):
+    def check_pbp2_ddr_size(self, reported_mb, spl_load, expected, failure,
+                            recover_table=False):
         def checksum_word(data):
             words = struct.iter_unpack('<I', data)
             return (0xffffffff - sum(word for word, in words)) & 0xffffffff
@@ -833,10 +863,17 @@ park:
 
         table = bytearray(page_bytes)
         struct.pack_into('<4sIH', table, 0, b'AICP', 2, page_bytes)
-        struct.pack_into('<5I', table, 40, 1, 0, 0, 0, checksum_word(spl))
+        row = 64 if recover_table else 0
+        struct.pack_into('<I', table, 20, row)
+        struct.pack_into('<5I', table, 40, row + 1, 0, 0, 0, checksum_word(spl))
         struct.pack_into('<I', table, page_bytes - 4, checksum_word(table))
         image = self.scratch_file('pbp2-ddr-size.raw')
         with open(image, 'wb') as flash:
+            if recover_table:
+                corrupt = bytearray(table)
+                struct.pack_into('<I', corrupt, 20, 0)
+                flash.write(corrupt + spare)
+                flash.seek(row * (page_bytes + len(spare)))
             flash.write(table + spare)
             flash.write(spl.ljust(page_bytes, b'\xff') + spare)
             flash.truncate(65536 * (page_bytes + len(spare)))
@@ -845,6 +882,10 @@ park:
         wait_for_console_pattern(self, 'D33x boot ROM: SPI NAND PBP2',
                                  failure_message='invalid PBP2 or private data')
         wait_for_console_pattern(self, expected, failure_message=failure)
+
+    def test_nand_corrupt_first_table(self):
+        self.check_pbp2_ddr_size(128, 0x40060000, 'SPI NAND SPL',
+                                 'invalid NAND page table', recover_table=True)
 
     def test_pbp2_without_ddr_size(self):
         self.check_pbp2_ddr_size(0, 0x40060000,
