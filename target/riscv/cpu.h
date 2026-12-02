@@ -321,6 +321,8 @@ struct CPUArchState {
     uint64_t mstatus;
     bool thead_maee;
     bool thead_mm;
+    bool thead_isa_disabled;
+    bool thead_ucme_disabled;
 
     uint64_t mip;
     /*
@@ -787,6 +789,8 @@ FIELD(EXT_TB_FLAGS, BIG_ENDIAN, 33, 1)
 /* sdext single-step needs a TB flag to build 1-insn TBs */
 FIELD(EXT_TB_FLAGS, SDEXT_STEP, 34, 1)
 FIELD(EXT_TB_FLAGS, THEAD_MM, 35, 1)
+FIELD(EXT_TB_FLAGS, THEAD_ISA_DISABLED, 36, 1)
+FIELD(EXT_TB_FLAGS, THEAD_UCME_DISABLED, 37, 1)
 
 #ifdef TARGET_RISCV32
 #define riscv_cpu_mxl(env)  ((void)(env), MXL_RV32)

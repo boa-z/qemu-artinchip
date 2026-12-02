@@ -199,6 +199,10 @@ static TCGTBCPUState riscv_get_tb_cpu_state(CPUState *cs)
                            mo_endian_env(env) == MO_BE);
 #ifndef CONFIG_USER_ONLY
     ext_flags = FIELD_DP64(ext_flags, EXT_TB_FLAGS, THEAD_MM, env->thead_mm);
+    ext_flags = FIELD_DP64(ext_flags, EXT_TB_FLAGS, THEAD_ISA_DISABLED,
+                           env->thead_isa_disabled);
+    ext_flags = FIELD_DP64(ext_flags, EXT_TB_FLAGS, THEAD_UCME_DISABLED,
+                           env->thead_ucme_disabled);
     if (cpu->cfg.ext_sdext && !env->debug_mode && (env->dcsr & DCSR_STEP)) {
         ext_flags = FIELD_DP64(ext_flags, EXT_TB_FLAGS, SDEXT_STEP, 1);
     }

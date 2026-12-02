@@ -124,7 +124,13 @@ static RISCVException read_th_xstatus(CPURISCVState *env, int csrno,
 {
     const RISCVCPUConfig *cfg = riscv_cpu_cfg(env);
 
-    *val = TH_MXSTATUS_UCME | TH_MXSTATUS_THEADISAEE;
+    *val = 0;
+    if (!env->thead_ucme_disabled) {
+        *val |= TH_MXSTATUS_UCME;
+    }
+    if (!env->thead_isa_disabled) {
+        *val |= TH_MXSTATUS_THEADISAEE;
+    }
     if (env->thead_maee) {
         *val |= TH_MXSTATUS_MAEE;
     }
@@ -140,9 +146,14 @@ static RISCVException read_th_xstatus(CPURISCVState *env, int csrno,
 static RISCVException write_th_mxstatus(CPURISCVState *env, int csrno,
                                         target_ulong val, uintptr_t ra)
 {
-    bool maee = riscv_cpu_cfg(env)->thead_maee && (val & TH_MXSTATUS_MAEE);
+    const RISCVCPUConfig *cfg = riscv_cpu_cfg(env);
+    bool maee = cfg->thead_maee && (val & TH_MXSTATUS_MAEE);
 
-    env->thead_mm = riscv_cpu_cfg(env)->thead_mm && (val & TH_XSTATUS_MM);
+    env->thead_mm = cfg->thead_mm && (val & TH_XSTATUS_MM);
+    if (cfg->thead_c906_xstatus) {
+        env->thead_isa_disabled = !(val & TH_MXSTATUS_THEADISAEE);
+        env->thead_ucme_disabled = !(val & TH_MXSTATUS_UCME);
+    }
     if (maee != env->thead_maee) {
         env->thead_maee = maee;
         tlb_flush(env_cpu(env));
