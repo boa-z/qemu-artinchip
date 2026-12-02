@@ -85,6 +85,8 @@ static void d33x_demo_connect_display(DeviceState *soc, DeviceState *gpio)
     qdev_prop_set_uint8(touch_dev, "default-irq-mode", 1);
     qdev_connect_gpio_out_named(gpio, "pin-drive", DEMO_TOUCH_RESET_GPIO,
                                qdev_get_gpio_in_named(touch_dev, "reset-drive", 0));
+    qdev_connect_gpio_out_named(gpio, "pin-drive", DEMO_TOUCH_IRQ_GPIO,
+                                qdev_get_gpio_in_named(touch_dev, "int-drive", 0));
     qdev_connect_gpio_out_named(touch_dev, "irq", 0,
                                qdev_get_gpio_in_named(gpio, "pin-in",
                                                       DEMO_TOUCH_IRQ_GPIO));

@@ -108,17 +108,14 @@ the family, machine and ROM naming conventions and the SDK fixture inputs.
 Use it when updating launch commands after a machine rename or adding
 another board or boot-medium profile.
 
-The board series uses the shared branch's RISC-V CPU target, system
-memory core and UI core. It carries the GT911 and W25N01GV device models
-and the serial reset and baud-rate hooks used by D33x. These have board
-coverage here. Review them independently with
-standalone device coverage when considering promotion to the shared branch.
-The D21x guest ROM exercises W25N01GV page-cache and OOB reads through
-the ArtInChip QSPI controller. This also tests the controller and NAND
-image layout. An independent SSI controller fixture would isolate NAND
-behavior. The D33x touch tests likewise exercise the board GPIO route
-along with GT911 I2C state. Serial FIFO admission and DMA request timing
-still need a non-ArtInChip UART regression before changing shared defaults.
+The board series uses the shared RISC-V CPU target, system memory and UI
+core, GT911 I2C touchscreen and W25N01GV SPI NAND. The independent GT911
+fixture uses i.MX25 I2C and the NAND fixture uses SiFive U SPI. Board
+tests here cover the actual GPIO and interrupt routes and the ROM's NAND
+page and spare-area reads through ArtInChip QSPI. The D33x serial reset
+and baud-rate hooks remain in the platform series. Serial FIFO admission
+and DMA request timing still need a non-ArtInChip UART regression before
+changing shared defaults.
 
 ## Imported community patches
 
@@ -140,7 +137,7 @@ increment follows separately because the Luban-Lite UART HAL reads RFL.
 | DMA | Mainline K230 GSDMA has a different descriptor and handshake interface. Staging also contains Xilinx AXI DMA work for that controller's registers. | Keep the ArtInChip descriptor/FIFO model. K230 QTests serve as regression checks for the existing platform. |
 | SPI NAND | Mainline parallel NAND and `m25p80` SPI NOR have different transactions. K230 DWC SSI work addresses a separate controller. | Keep W25N01GV page-cache, OOB, and persistence behavior separate from the ArtInChip QSPI controller. No compatible replacement was identified in this review. |
 | USB | Mainline EHCI/OHCI are already used for host mode. Mainline Aspeed UDC uses the generic control and data callbacks. | Retain the ArtInChip UDC. Its EP0 state machine consumes individual USB tokens, so raw token dispatch is selected by the device class. |
-| GT911 | Mainline virtio multitouch implements a different guest transport. | Keep the I2C register and GPIO interrupt model, with the existing single-contact coverage. |
+| GT911 | Mainline virtio multitouch implements a different guest transport. | Shared I2C device using the existing QEMU multitouch input events. The i.MX25 fixture covers five contacts and migration. |
 | RISC-V CPU | Mainline has the T-Head vendor CSR framework. The [C906 mxstatus v2 discussion](https://patchew.org/QEMU/20240204054228.651-1-zhiwei._5Fliu@linux.alibaba.com/) covers related CSR work. | Retain the C906 MAEE and misaligned access behavior that is absent from the baseline. Keep E907FD and its instruction subset in the CPU layer. |
 | CLIC | Public CLIC v0.9 RFC work uses a different revision from Demo88 CLIC v0.8. The T-Head `xuantie-qemu-9.0` branch at `0258f62b9436` remains a behavior reference for E907. | Retain the machine-mode model and E907-specific interrupt entry and stack behavior. Reassess reuse when a community model covers the required revision. |
 | Video input | Public capture work found in the archive concerns host display output. | Retain the digital frame source interface, DVP guest DMA/IRQ model, and TP2825 I2C bridge. |

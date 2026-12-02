@@ -17,6 +17,8 @@
     MACHINE_TYPE_NAME("artinchip-d12p-d126-demo124-nor")
 #define D126_PSRAM_SIZE (16 * MiB)
 #define D126_BACKLIGHT (5 * 32)
+#define D126_TOUCH_RESET 10
+#define D126_TOUCH_IRQ 11
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD12PBoardState, ARTINCHIP_D12P_BOARD)
 
@@ -60,12 +62,15 @@ static void d12p_board_init(MachineState *machine)
     qdev_prop_set_uint16(DEVICE(touch), "width", 1024);
     qdev_prop_set_uint16(DEVICE(touch), "height", 600);
     qdev_prop_set_uint8(DEVICE(touch), "default-irq-mode", 1);
-    qdev_connect_gpio_out_named(board->soc.gpio, "pin-drive", 10,
+    qdev_connect_gpio_out_named(board->soc.gpio, "pin-drive", D126_TOUCH_RESET,
                                 qdev_get_gpio_in_named(DEVICE(touch),
                                                        "reset-drive", 0));
+    qdev_connect_gpio_out_named(board->soc.gpio, "pin-drive", D126_TOUCH_IRQ,
+                                qdev_get_gpio_in_named(DEVICE(touch),
+                                                       "int-drive", 0));
     qdev_connect_gpio_out_named(DEVICE(touch), "irq", 0,
                                 qdev_get_gpio_in_named(board->soc.gpio,
-                                                       "pin-in", 11));
+                                                       "pin-in", D126_TOUCH_IRQ));
     i2c_slave_realize_and_unref(touch, board->soc.i2c0, &error_fatal);
 
     if (firmware && g_strcmp0(firmware, "none") != 0) {
