@@ -71,6 +71,7 @@ undocumented; you can get a complete list by running
    riscv/artinchip-d21x
    riscv/artinchip-d33x
    riscv/artinchip-coverage
+   riscv/artinchip
    riscv/k230
    riscv/microblaze-v-generic
    riscv/microchip-icicle-kit

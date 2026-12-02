@@ -1918,6 +1918,22 @@ F: tests/functional/riscv32/test_artinchip_d12p.py
 F: tests/qtest/artinchip-d12p-test.c
 F: tests/qtest/artinchip_codec.py
 
+ArtInChip D13x machines (downstream)
+S: Odd Fixes
+F: docs/system/riscv/artinchip-d13x.rst
+F: hw/riscv/artinchip_d13x*.c
+F: include/hw/riscv/artinchip_d13x.h
+F: tests/functional/riscv32/test_artinchip_d13x.py
+F: tests/qtest/artinchip-d13x-test.c
+
+ArtInChip D21x machines (downstream)
+S: Odd Fixes
+F: docs/system/riscv/artinchip-d21x.rst
+F: hw/riscv/artinchip_d21x*.c
+F: include/hw/riscv/artinchip_d21x.h
+F: tests/functional/riscv64/test_artinchip_d21x.py
+F: tests/qtest/artinchip-d21x-test.c
+
 ArtInChip shared peripherals (downstream)
 S: Odd Fixes
 F: docs/system/riscv/artinchip-coverage.rst
@@ -1932,16 +1948,22 @@ ArtInChip D33x machines (downstream)
 S: Odd Fixes
 F: docs/system/riscv/artinchip-d33x.rst
 F: hw/riscv/artinchip_d33x*.c
-F: hw/riscv/artinchip_d33x_boards.c
 F: hw/timer/artinchip_cap.c
 F: include/hw/timer/artinchip_cap.h
 F: hw/net/can/bosch_mcan.c
 F: hw/riscv/riscv_thead_sysmap.c
 F: include/hw/net/bosch_mcan.h
-F: include/hw/riscv/artinchip_d33x.h
+F: include/hw/riscv/artinchip_d33x*.h
 F: include/hw/riscv/riscv_thead_sysmap.h
 F: tests/functional/riscv64/test_artinchip_d33x.py
 F: tests/qtest/artinchip-d33x-test.c
+
+ArtInChip Boot ROM and SDK image tools (downstream)
+S: Odd Fixes
+F: docs/system/riscv/artinchip.rst
+F: pc-bios/artinchip-*-rom.bin
+F: roms/artinchip/
+F: scripts/artinchip-*-nand.py
 
 Milk-V Duo
 M: Kuan-Wei Chiu <visitorckw@gmail.com>
