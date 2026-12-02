@@ -139,17 +139,25 @@ static bool dvp_copy(ArtInChipDVP *s, const DigitalVideoFrame *frame)
     unsigned hor = s->regs[DVP_OH / 4], ver = s->regs[DVP_OV / 4];
     unsigned bytes = (hor >> 16) + 1, height = (ver >> 16) + 1;
     unsigned x = hor & 0x7fff, y = ver & 0x7fff;
-    unsigned bpp = input ? 2 : 1;
+    bool rgb = frame->encoding == DIGITAL_VIDEO_RGB24;
+    unsigned bpp = rgb ? 3 : (input ? 2 : 1);
     unsigned width = bytes / bpp, uv_rows = output == 2 ? height / 2 : height;
     unsigned yoffset = seq >> 1, cboffset = (yoffset ^ 1) + 2 * (seq & 1);
     hwaddr first = s->regs[DVP_SHA0 / 4], second = s->regs[DVP_SHA1 / 4];
     unsigned stride0 = s->active_stride[0], stride1 = s->active_stride[1];
     uint8_t luma[4096], chroma[4096];
 
-    if (input > 2 || input != frame->encoding ||
-        output > (s->layout == DVP_V22 ? 3 : 2) ||
+    if (rgb) {
+        if (!v21 || input != 6 || output || extract32(control, 20, 3) ||
+            (control & BIT(18)) || bytes % 3 || x % 3) {
+            return false;
+        }
+    } else if (input != frame->encoding || (input && ((bytes | x) & 3))) {
+        return false;
+    }
+    if (output > (s->layout == DVP_V22 ? 3 : 2) ||
         !width || width > sizeof(luma) || height > 4096 ||
-        (input && ((bytes | x) & 3)) || (!input && output) ||
+        (!input && output) ||
         (output == 2 && (height & 1)) || x + bytes > frame->width * bpp ||
         y + height > frame->height || frame->stride < frame->width * bpp ||
         !dvp_plane(first, stride0, output ? width : bytes, height) ||

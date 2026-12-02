@@ -67,8 +67,11 @@ static void digital_video_realize(DeviceState *dev, Error **errp)
         s->frame.encoding = DIGITAL_VIDEO_YUV422;
     } else if (g_strcmp0(s->encoding, "bt656") == 0) {
         s->frame.encoding = DIGITAL_VIDEO_BT656;
+    } else if (g_strcmp0(s->encoding, "rgb24") == 0) {
+        s->frame.encoding = DIGITAL_VIDEO_RGB24;
+        bpp = 3;
     } else {
-        error_setg(errp, "encoding must be raw8, yuv422, or bt656");
+        error_setg(errp, "encoding must be raw8, yuv422, bt656, or rgb24");
         return;
     }
     if (!s->width || s->width > 4096 || !s->height || s->height > 4096 ||

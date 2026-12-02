@@ -15,6 +15,7 @@ typedef enum DigitalVideoEncoding {
     DIGITAL_VIDEO_RAW8,
     DIGITAL_VIDEO_YUV422,
     DIGITAL_VIDEO_BT656,
+    DIGITAL_VIDEO_RGB24,
 } DigitalVideoEncoding;
 
 typedef struct DigitalVideoFrame {
