@@ -1954,12 +1954,10 @@ endif
 vnc = not_found
 jpeg = not_found
 sasl = not_found
-ve_jpeg = not_found
 ve_avcodec = not_found
 ve_avutil = not_found
-if have_system
-  ve_jpeg = dependency('libjpeg', required: false, method: 'pkg-config')
-endif
+ve_jpeg = dependency('libjpeg', method: 'pkg-config',
+                     required: get_option('artinchip_ve_jpeg').require(have_system))
 ve_avc = get_option('artinchip_ve_avc').require(have_system)
 if ve_avc.allowed()
   ve_avcodec = dependency('libavcodec', version: '>=59', required: ve_avc,

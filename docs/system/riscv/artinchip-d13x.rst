@@ -346,8 +346,17 @@ the same SD card marker after reboot.
 LVGL and touch
 --------------
 
-Build QEMU with libjpeg development headers installed to enable VE JPEG
-decoding. With the same stock NAND firmware, the boot logo animation
+Configure with ``--enable-artinchip-ve-jpeg`` to require libjpeg for VE
+and fail the build configuration if it is missing. The default detects
+libjpeg automatically. Use ``--disable-artinchip-ve-jpeg`` to exercise
+the missing-codec path. The ``artinchip_ve_jpeg_finish`` tracepoint
+distinguishes the two cases. With the stock NOR logo, ASan/UBSan builds
+reported status ``0x1`` with libjpeg and ``0x2`` with the codec absent.
+The latter also printed an MPP decoder error. Both reached the startup
+banner without answering a serial ``version`` probe in the observation
+window, so codec availability alone does not explain the shell timeout.
+
+With libjpeg and the stock NAND firmware, the boot logo animation
 finishes and the unmodified LVGL hub appears on the 1024 by 600 console.
 The guest reads GT911 ID and panel dimensions on I2C2 at address ``0x5d``.
 PA.10 drives reset and PA.11 carries the touch interrupt.

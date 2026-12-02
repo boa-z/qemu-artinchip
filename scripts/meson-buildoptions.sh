@@ -103,6 +103,8 @@ meson_options_help() {
   printf "%s\n" '  alsa            ALSA sound support'
   printf "%s\n" '  artinchip-ve-avc'
   printf "%s\n" '                  ArtInChip VE H.264 decoder (libavcodec)'
+  printf "%s\n" '  artinchip-ve-jpeg'
+  printf "%s\n" '                  ArtInChip VE JPEG codec (libjpeg)'
   printf "%s\n" '  attr            attr/xattr support'
   printf "%s\n" '  auth-pam        PAM access control'
   printf "%s\n" '  blkio           libblkio block device driver'
@@ -250,6 +252,8 @@ _meson_option_parse() {
     --disable-alsa) printf "%s" -Dalsa=disabled ;;
     --enable-artinchip-ve-avc) printf "%s" -Dartinchip_ve_avc=enabled ;;
     --disable-artinchip-ve-avc) printf "%s" -Dartinchip_ve_avc=disabled ;;
+    --enable-artinchip-ve-jpeg) printf "%s" -Dartinchip_ve_jpeg=enabled ;;
+    --disable-artinchip-ve-jpeg) printf "%s" -Dartinchip_ve_jpeg=disabled ;;
     --enable-asan) printf "%s" -Dasan=true ;;
     --disable-asan) printf "%s" -Dasan=false ;;
     --enable-attr) printf "%s" -Dattr=enabled ;;
