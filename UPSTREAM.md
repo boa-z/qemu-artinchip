@@ -113,6 +113,12 @@ memory core and UI core. It carries the GT911 and W25N01GV device models
 and the serial reset and baud-rate hooks used by D33x. These have board
 coverage here. Review them independently with
 standalone device coverage when considering promotion to the shared branch.
+The D21x guest ROM exercises W25N01GV page-cache and OOB reads through
+the ArtInChip QSPI controller. This also tests the controller and NAND
+image layout. An independent SSI controller fixture would isolate NAND
+behavior. The D33x touch tests likewise exercise the board GPIO route
+along with GT911 I2C state. Serial FIFO admission and DMA request timing
+still need a non-ArtInChip UART regression before changing shared defaults.
 
 ## Imported community patches
 

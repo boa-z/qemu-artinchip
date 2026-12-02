@@ -1915,6 +1915,7 @@ F: include/hw/misc/artinchip_cmu_v32.h
 F: include/hw/riscv/artinchip_d12p.h
 F: include/hw/ssi/artinchip_xspi.h
 F: tests/functional/riscv32/test_artinchip_d12p.py
+F: tests/functional/riscv32/artinchip_d12p_*.c
 F: tests/qtest/artinchip-d12p-test.c
 F: tests/qtest/artinchip_codec.py
 
@@ -1932,6 +1933,7 @@ F: docs/system/riscv/artinchip-d21x.rst
 F: hw/riscv/artinchip_d21x*.c
 F: include/hw/riscv/artinchip_d21x.h
 F: tests/functional/riscv64/test_artinchip_d21x.py
+F: scripts/artinchip-d21x-ddr.gdb
 F: tests/qtest/artinchip-d21x-test.c
 
 ArtInChip shared peripherals (downstream)

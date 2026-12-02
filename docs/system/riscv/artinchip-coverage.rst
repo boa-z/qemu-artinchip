@@ -34,7 +34,8 @@ was used. Real-board comparison for these paths remains unverified.
      - QTest UART0–7. SDK UART0 console.
      - QTest UART0–4 DMA and reset. SDK UART0 console.
    * - Flash and SD
-     - QSPI0–3 and SDMC0–2. SDK QSPI0 NAND and SDMC1 FS I/O.
+     - QSPI0–3 and SDMC0–2. SDK QSPI0 NAND and SDMC1 FS I/O. The
+       executable D21x NAND ROM loads the stock SPL using ready DDR.
      - QSPI0–3, RT SPI and SDMC0–2. QTest flash FIFO DMA on both
        domains and QSPI0 NOR IDMA, including short and out-of-RAM
        transfers. Stock Demo NAND Linux reads and writes SDMC1. Stock
@@ -43,6 +44,8 @@ was used. Real-board comparison for these paths remains unverified.
        directly from SPL with its saved arguments.
        Stock Demo MMC boots through SDMC0 to ext4, preserves a file after
        QMP reset, and takes the direct Falcon SPL-to-Linux path.
+       A corrupt primary SPL header on NOR or eMMC selects the backup.
+       NAND can recover a relocated AICP table in a later candidate block.
        QTest covers SDMC clock updates and long IDMA descriptor chains.
        RT SPI CPU interrupt routing is unverified.
      - SDK QSPI0 NAND/NOR. QTest QSPI0–3 FIFO DMA and SDMC0/1.
@@ -108,11 +111,13 @@ was used. Real-board comparison for these paths remains unverified.
      - QTest DE/LVDS, GE and DVP v1.1 pixel DMA. LCD RGB/DBI and MIPI
        DSI/CSI missing.
      - DE/GE and MIPI DSI. QTest DVP v2.2 NV12 capture DMA and idle
-       migration. LCD RGB/DBI is missing.
+       migration. The D12P SDK HAL captures NV16 into both programmed
+       planes. LCD RGB/DBI is missing.
    * - Video engine
      - Partial VE JPEG and AVC. General H.264 coverage is incomplete.
      - VE v5.1 SDK PNG, JPEG and selected AVC streams through MPP, with
-       QTests for the strided PNG output limit and I_PCM multislice and
+       QTests for the strided PNG output limit, truncated input, invalid
+       Deflate blocks and scanline filters, and I_PCM multislice and
        an SDK DMA-BUF-to-DRM test.
      - QTest VE JPEG. General AVC coverage is incomplete.
      - VE v3.0 model. General AVC coverage is incomplete.
@@ -120,13 +125,15 @@ was used. Real-board comparison for these paths remains unverified.
      - GMAC0/1, two classic CAN controllers, USB host and UDC. SDK GMAC0
        networking. CIR and PBUS missing.
      - Three GMACs, four M_CAN instances, USB host and UDC. QTest CAN FD.
-       QTest DMU PIO transmit in both domains and migration between
-       payload writes. DMU receive, CLIC and DMA routes are incomplete.
+       QTest DMU PIO transmit, RX FIFO 0 and Tx Event FIFO streaming
+       in both domains. RX FIFO 1, CLIC and DMA routes are incomplete.
        PBUS and RT CIR are missing.
      - GMAC0, two classic CAN controllers, USB host and UDC. GMAC1, CIR
        and PBUS missing.
      - USB host and UDC. CAN FD v1.0 TX/RX, filtering and CLIC covered
-       by QTest. SDK CAN FD, DMA and CIR remain open.
+       by QTest. The SDK HAL exchanges classic and FD frames in internal
+       loopback. The RT-Thread driver also exchanges frames with SocketCAN.
+       DMA and CIR remain open.
    * - System and security
      - DMA and CE data paths, SID, CMU. MTOP and SPI ENC missing.
      - DMA0/1 and RT DMA, AXICFG register state, MTOP DMA accounting,
@@ -174,6 +181,18 @@ D12P lists EPWM DMA requests 24–26 and CAP requests 27–28. D33x lists
 EPWM requests 64–69 and CAP requests 120, 122 and 123. These paths still
 require FIFO and handshake modeling.
 
+The `D33x QEP watchdog diagram
+<https://aicdoc.artinchip.com/topics/ic/pwmcs/1610/pwmcs-qep-watchdog-timer-d33x.html>`_
+shows SYS_CLK divided by 64 and a counter reset on QEP_CLK. Its text
+describes timeout when the count exceeds the period, while the
+`QEP register reference
+<https://aicdoc.artinchip.com/topics/ic/pwmcs/1610/pwmcs-qep-register-d33x.html>`_
+describes timeout on reaching the period. To distinguish these cases,
+program a period of two, observe the second and third ticks with no
+encoder input, clear the interrupt and record the next count and flag.
+Then apply one encoder edge to observe restart. The interrupt clear
+description does not establish whether a persistent timeout reasserts.
+
 The D21x and D13x Luban-Lite Kconfig files select RTP v1.0 and the
 D33x DTSI selects v2.0 (PLIC 149, DMA0 request 79). D12P selects v2.1,
 with MMIO at ``0x18403000`` (CLIC 93, DMA request 49) instead of
@@ -191,7 +210,7 @@ board routing still require evidence before implementing these paths.
 The D12P audio HAL uses DMA request 35 for both playback and DMIC capture,
 with separate FIFO addresses. JY6311 control is on I2C1 with the external
 amplifier enabled through PE17. The D126 helloworld defconfig selects
-the external JY6311 path.
+the external JY6311 path, but disables I2S0 and the audio subsystem.
 
 The Demo132 kernel configuration enables the DVP v2.1 driver and disables
 ArtInChip MIPI DSI and LVDS transmit drivers. Its board DTS disables both
@@ -203,13 +222,18 @@ D12P CAN FD uses a byte-addressed command and interrupt block at offsets
 ``0xa0``–``0xbf`` and separate transmit and receive windows. Its register
 interface differs from the D33x Bosch M_CAN and its Message RAM. The
 Luban-Lite D12P headers assign CAN FD CLIC source 106 and DMA request 30.
+The SDK programs word bursts from the first RX or TX word. Implementing
+request 30 requires establishing how the endpoint advances across the
+buffer during a burst and when the request deasserts. A useful capture
+would compare the DMA addresses and request transitions for a classic
+frame and a 64-byte FD frame in both directions.
 
 The capture tests use a synthetic UYVY source and verify exact NV12
 bytes in guest memory, frame buffer changes, error IRQ and reset.
-The DVP v2.1 model uses separate luma and chroma addresses. The DVP
-v2.2 path derives the chroma address from the single NV12 buffer.
-SDK camera capture and migration with an active video input backend
-remain unverified.
+The D12P v2.2 SDK HAL programs separate luma and chroma addresses.
+The NV16 functional test checks both planes, stride padding and the
+capture interrupt status. Physical sensor timing and migration with an
+active video input backend remain unverified.
 
 The standalone RTP and D126 codec QTests use the same build directory
 as the Meson QTests. From the QEMU source directory run::
@@ -229,19 +253,26 @@ Validation snapshot
   pad trigger and compare. The migration cases cover pending dead time,
   capture, ordinary PWM, QEP and XPWM FIFO state. Run with
   ``meson test -C /path/to/build 'qtest-riscv*/artinchip-*'``.
-  The standard build passed 267 cases. The ASan/UBSan build passed 265
-  cases, with leak detection disabled. Its configuration omits the
-  D213 and D33x AVC tests.
-* **SKIP** Standalone SDK PWMCS samples and physical waveform comparison.
-  The stock firmware checks exercise board boot and existing drivers.
+  The earlier standard build passed 267 cases. Its ASan/UBSan build
+  passed 265 cases, with leak detection disabled. Its configuration
+  omits the D213 and D33x AVC tests.
+* **PASS** On D12P, an SDK RT-Thread build enabling EPWM0, CAP0 and the
+  capture sample exercised ``pwm`` and ``test_cap 0 3``. Select the
+  internal EPWM0A input by writing 1 to ``0x11041034``. Two consecutive
+  captures returned 1499 and 1500 samples with instruction counting.
+  The SDK sample caches the driver's user-data pointer before the first
+  read populates it. The second run reported the measured frequency and
+  duty. Both the idle external input and the disabled generator yielded
+  zero samples. Physical waveform comparison remains open.
 
 * **PASS** RV32 and RV64 system builds and the four board QTest suites.
-  D126, D133CBV, D213 and D33x ran 35, 48, 72 and 79 cases respectively.
+  With JPEG and AVC enabled, D126, D133CBV, D213 and D33x ran 35, 47,
+  72 and 79 cases respectively.
   The tests include functional data transfers, CMU reset and interrupt
   paths. The D33x peripheral migration test covers in-flight GPT and
   other existing device state. The capture, CAN and I2S migration
   suites ran 13 more cases. The standalone RTP and codec tests passed.
-* **PASS** The four board functional suites ran 47 cases, including stock
+* **PASS** The four board functional suites ran 62 cases, including stock
   D126 NOR, D133CBV NOR and NAND with repeat PBP boot, D213 stock Linux
   and RT-Thread NAND, and stock D33x Demo132 NAND, Demo NAND, Demo NOR,
   Falcon NOR and MMC with experimental DDR training. The Demo NAND
@@ -251,9 +282,9 @@ Validation snapshot
   the written pattern back after reset. Visible stock LVGL output remains
   pending. With the experimental NOR ROM selection, the stock Demo NOR
   case verifies a Linux shell and JFFS2 readback after a QMP reset.
-  Three CPU functional cases ran separately from the board cases.
-* **PASS** ASan and UBSan ran 231 board QTest cases and 13 additional
-  capture, CAN and I2S migration cases. The standalone RTP and codec
+  The independent C9xx, C907FD and E907FD suites ran 30 cases.
+* **PASS** In an earlier build, ASan and UBSan ran 231 board QTest cases
+  and 13 additional capture, CAN and I2S migration cases. The standalone RTP and codec
   tests also passed with leak detection disabled.
   **SKIP** The two AVC cases requiring libavcodec and libavutil were
   excluded from that build and exercised by the ordinary build.

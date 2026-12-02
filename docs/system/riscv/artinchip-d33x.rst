@@ -218,10 +218,11 @@ QSPI0, including four-byte addressing above 16 MiB.
 
 Build the shared ROM with the same command as for NAND, using
 ``$work/artinchip-d33x-nor-rom.bin`` as the target.
-This compile-time selection exercises the NOR transport while sharing the
-PBP2, private data and SPL validation with NAND. Runtime strap selection
-and secondary-slot fallback remain unimplemented. The NOR experiment uses
-the same explicit DDR training replay as NAND::
+The NOR ROM shares PBP2, private data and SPL validation with NAND. If the
+primary header, resources or SPL fail validation, it retries from byte
+``0x40000``, as specified by the `D33x NOR boot description`_. Offsets in
+each header refer to that slot. Each slot is limited to 256 KiB. The NOR
+experiment uses the same explicit DDR training replay as NAND::
 
   qemu-system-riscv64 -M artinchip-d33x-demo -display none -monitor none \
       -serial "file:$work/nor-rom.log" -serial stdio \
@@ -263,9 +264,14 @@ Demo MMC reset transport
 
 Build the ``artinchip-d33x-mmc-rom.bin`` profile and attach a
 sector-addressed eMMC image to ``sdmc0``. The experimental ROM reads the
-primary SPL at LBA 34 using programmed I/O in legacy one-bit mode. It
-uses the same PBP2, private data, and DDR checks as SPI boot. The SDK SPL
-receives boot source ``0x11`` and a pointer to its relocated private data.
+primary SPL at LBA 34 using programmed I/O in legacy one-bit mode. The
+`D33x eMMC boot description`_ specifies the backup SPL at LBA 546. The
+ROM retries there if reading or validating the primary image fails. The
+SDK SPL receives the device and controller in the low byte of ``a0``
+(``0x11`` for eMMC and ``0x44`` for NOR), and the image index in bits
+15:12 as defined in the SDK's ``d33x/boot_param.h``. ``a1`` points to
+its relocated private data. PBP2 must report a usable DDR size on either
+path. A stall during vendor DDR training still blocks boot.
 The card image must include the SDK GPT and the original target payloads::
 
   qemu-system-riscv64 -M artinchip-d33x-demo -display none -monitor none \
@@ -276,13 +282,28 @@ The card image must include the SDK GPT and the original target payloads::
       -drive "if=none,id=card,format=raw,snapshot=on,file=$work/d33x_demo_mmc.raw" \
       -device emmc,bus=sdmc0,drive=card
 
-Functional tests cover reads across sectors, PBP2 to SPL handoff and QMP
-reset using a synthetic image, as well as absent media and a corrupt SPL.
+Functional tests cover reads across sectors, PBP2 to SPL handoff, QMP
+reset, and absent media. Additional images with a bad primary checksum
+and a valid backup run the secondary SPL on NOR and eMMC and check its
+arguments. A separate eMMC case fails validation on both slots.
 The stock test takes a raw disk through ``QEMU_TEST_D33X_DEMO_MMC``. Its
 fixture uses the original target payloads from the SDK
 ``d33x_demo_mmc_defconfig`` update container. The SDK environment provides
 the GPT partition sizes and the import verifies the target CRCs before
 placing the payloads. An 8 GiB sparse eMMC image was used for this run.
+
+The SDK Demo eMMC layout places the next FIT at byte ``0x80000``. When
+preparing a backup slot at ``0x44400``, copy the AIC header's image length
+and check it fits before that FIT. Copying a full 256 KiB from the primary
+slot overlaps the FIT by 17 KiB. Tests on copies of the SDK images placed
+the original SPL in the backup slot (153872 bytes on eMMC, 162576 on NOR)
+and invalidated the primary header. Both booted dual-hart Linux, reset
+through QMP and read back a file written before reset. The boot medium
+is selected by the ROM build profile. eFuse device
+selection, cross-medium retry and speed fallback remain unmodeled.
+
+.. _D33x NOR boot description: https://aicdoc.artinchip.com/topics/ic/brom/common/brom-common-spi-nor-boot-2-d33x.html
+.. _D33x eMMC boot description: https://aicdoc.artinchip.com/topics/ic/brom/common/brom-common-mmc-boot-2-d33x.html
 
 The D33x SDMC clock update command applies the programmed clock enable
 to the card clock domain. The stock SPL applies an enabled card clock,
@@ -303,7 +324,6 @@ option. The stock MMC Linux configuration disables ``CONFIG_TOUCHSCREEN_GT9XX``,
 so this test covers scanout while the Demo NAND tests cover touch.
 Linux occasionally logs SDMC interrupt latency warnings during this run.
 U-Boot's boot logo still hits the PNG output argument issue described above.
-Runtime boot selection and secondary SPL fallback remain open.
 
 See the `D33x SDMC register reference
 <https://aicdoc.artinchip.com/topics/ic/sdmc/sdmc-register-d33x.html>`_
@@ -349,9 +369,15 @@ The stock Demo132 kernel has SMP disabled. In direct boot, an SDK kernel
 built with ``CONFIG_SMP=y`` reported both harts online with the SDK DTB
 and OpenSBI.
 
-The NAND boot ROM reads the ArtInChip AICP page table through the QSPI
-controller, verifies the PBP2 and PDAT data, and passes control to the vendor
-PBP2 in SRAM. PBP2 reads the DDR PHY cold-reset state at ``0x18500288``,
+The NAND boot ROM searches the candidate blocks in the order in the
+`D33x NAND boot description`_. A bad OOB marker, unreadable table,
+incorrect self-address, invalid page size or entry count, or failed checksum
+causes a retry at the next candidate. A functional test corrupts the first table
+checksum and boots a synthetic SPL via a valid relocated table in block 1.
+The ROM reads the SDK's extended AICP format. Combining pages from
+multiple redundant images remains unimplemented. It verifies the PBP2 and
+PDAT data and passes control to the vendor PBP2 in SRAM. PBP2 reads the
+DDR PHY cold-reset state at ``0x18500288``,
 selects the DDR3 parameters and programs the controller and PHY over APB.
 The model handles configuration readback and APB resets. It commits
 ``DFIMISC`` on the rising edge of ``SWCTL.sw_done``. With the controller
@@ -556,7 +582,11 @@ newer register layout, CMU clock and reset controls, and PLIC interrupt
 AXI gates. The stock Luban Linux driver and SDK ``mpp_test`` have decoded
 a PNG and a grayscale JPEG through ``/dev/aic_ve``. The decoded ARGB and
 luma buffers match their reference pixels. QTest also checks strided PNG
-pixel writes, AXI clock gating, interrupt acknowledgment and reset. With
+pixel writes, AXI clock gating, interrupt acknowledgment and reset.
+For invalid Deflate blocks, exhausted final input and invalid row filters,
+the decoder reports the corresponding error in register ``0x10c`` before
+writing pixel data. Acknowledging the interrupt at ``0x104`` leaves the
+read-only error indication visible until the next start or reset. With
 libavcodec enabled, the v5.1 AVC register interface decodes progressive
 single-slice I frames and weighted or unweighted P frames. P frames use
 the programmed reference list and read the reference planes from guest RAM.
@@ -738,9 +768,22 @@ CAN FD frames with BRS and 64-byte payloads in the other. A migration test
 checks unread CAN data, TX events and a pending Mailbox completion after
 the destination loads the VM state.
 
-The initial M_CAN model supports synchronous frame delivery with direct
-Message RAM access. Bit timing, arbitration, automatic retransmission,
-TSU, DMU, DMA, wakeup signaling and routing to the E907 CLIC are pending.
+The D33x DMU also exposes TX, RX FIFO 0 and TX-event PIO windows. With the
+two AP nodes enabled in a diagnostic DT, the stock Luban Linux driver
+supports selecting this path by writing ``1`` to each interface's
+``/sys/class/net/canN/device/enable_dmu`` before bringing it up. With
+``enable_dma`` set to zero, ``cansend`` and ``candump`` exchanged twelve
+classic frames and twelve extended 64-byte CAN FD frames with BRS in the
+opposite direction. Each receiver returned the original data and both
+interfaces reported zero TX and RX errors.
+
+The driver reads the whole RX element, including unused payload words, and
+reads two words per TX event. QEMU advances the FIFO when these reads
+complete in sequence. QTest covers both AP and RT pairs and migration in
+the middle of an RX read, a TX-event read and a TX write. Exact hardware
+behavior for skipped or repeated reads, RX FIFO 1 access, DMU interrupts
+and DMA handshakes still need confirmation. Bit timing, arbitration,
+automatic retransmission, TSU, wakeup and E907 CLIC routing remain open.
 
 An independent SPL diagnostic loads the vendor SPL into DDR and supplies
 the initial QSPI clock state. SPL loads the NAND FIT and OpenSBI enters
@@ -790,6 +833,18 @@ The observed FIT boot loads that image and releases the E907F at the
 RT main image. Include the reset entry from PRCM and the first executed
 PC in the board trace to check whether the PM entry runs on hardware.
 
+A repeat on the December 2026 branch recovered the same RT binary
+(``11b16782b01e86058fa760ae602aba26ce3b982a7f2dc51c88bff375fe2507ea``)
+and the same CLIC7 stack fault. The diagnostic mailbox test drives
+``CLK_R_CPU.CPU_RSTN`` low with the clock enabled between three boots.
+On each release the RT code programs a future MTIMECMP, takes CLIC7,
+clears its source by advancing the comparator, returns with ``mret``,
+then takes the mailbox interrupt. The test enables the mailbox source
+after servicing the timer. This verifies timer delivery and return with
+a diagnostic handler. Clock gating alone currently resets the modeled
+hart. Silicon clock-only pause/resume and the reset coverage of private
+CLIC and SYSMAP registers still require independent validation.
+
 An A/B timer experiment compared ACLINT, which evaluates the zero
 comparator when resetting MTIME through MMIO, with the T-Head CLINT in
 ``xuantie-qemu-9.0`` at ``0258f62b9436``, which leaves the comparator
@@ -833,4 +888,10 @@ The D33x `watchdog address table
 places R_WDOG at ``0x09000000``. The protected PRCM register at offset
 ``0x20c`` selects a 32 kHz source and controls the module clock, APB
 clock and reset. The RT CLIC source and watchdog expiry reset scope
-remain unverified. The AP watchdog is the only instance modeled.
+remain unverified. The SDK Linux ``artinchip-wri-v20.c`` distinguishes RT
+watchdog reset at WRI flag bit 6 from AP watchdog reset at bit 10. A board
+trace should capture CLIC pending at the IRQ threshold and the WRI flags
+and both domains' restart entries after expiry. The AP watchdog is the only
+instance modeled.
+
+.. _D33x NAND boot description: https://aicdoc.artinchip.com/topics/ic/brom/common/brom-common-spi-nand-boot-2-d33x.html
