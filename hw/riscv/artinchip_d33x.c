@@ -582,6 +582,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
         DeviceState *controller = rt ? prcm : cmu;
         MemoryRegion *ram = rt ? &soc->rt_mcan_ram : &soc->app_mcan_ram;
         hwaddr base = rt ? 0x012c0000 : 0x102c0000;
+        unsigned tx_request = (rt ? 11 : 24) + 5 * port;
         g_autofree char *clock_name = g_strdup_printf("mcan%u", port);
         g_autofree char *name = g_strdup_printf("%s%s", rt ? "r-" : "",
                                                 clock_name);
@@ -604,8 +605,12 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
         sysbus_mmio_map(busdev, 0, base + port * 0x1000);
         sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(plic, irq));
         sysbus_connect_irq(busdev, 1, qdev_get_gpio_in(plic, irq + 1));
-        for (unsigned fifo = 0; fifo < 2; fifo++) {
-            unsigned request = (rt ? 12 : 25) + 5 * port + fifo;
+        artinchip_dma_set_port(dma0, tx_request, 0,
+                               base + port * 0x1000 + 0x200);
+        qdev_connect_gpio_out_named(mcan, "tx-request", 0,
+            qdev_get_gpio_in_named(dma0, "tx-request", tx_request));
+        for (unsigned fifo = 0; fifo < 3; fifo++) {
+            unsigned request = tx_request + 1 + fifo;
             hwaddr window = base + port * 0x1000 + 0x280 + 0x80 * fifo;
 
             artinchip_dma_set_port(dma0, request, window, 0);

@@ -129,9 +129,11 @@ was used. Real-board comparison for these paths remains unverified.
      - GMAC0/1, two classic CAN controllers, USB host and UDC. SDK GMAC0
        networking. CIR and PBUS missing.
      - Three GMACs, four M_CAN instances, USB host and UDC. QTest CAN FD.
-       QTest covers DMU PIO, both RX FIFOs and eight RX DMA routes.
-       SDK Linux SocketCAN receives Classical CAN and CAN FD over AP0-to-AP1
-       RX DMA. TX/TX-event DMA, DMU interrupts and CLIC routing remain open.
+       QTest covers DMU PIO, both RX FIFOs, TX and TX-event DMA on all
+       four controllers. SDK Linux SocketCAN sends and receives Classical
+       CAN and CAN FD through AP1 DMA. The SDK TX-event stride disagrees
+       with the non-timestamped event size. DMU interrupt and CLIC routes
+       remain open.
        PBUS and RT CIR are missing.
      - GMAC0, two classic CAN controllers, USB host and UDC. GMAC1, CIR
        and PBUS missing.

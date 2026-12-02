@@ -789,9 +789,14 @@ the destination loads the VM state.
 
 The D33x DMU also exposes TX, RX FIFO 0, RX FIFO 1 and TX-event PIO windows.
 With the two AP nodes enabled in a diagnostic DT, the stock Luban Linux driver
-supports selecting this path by writing ``1`` to each interface's
-``/sys/class/net/canN/device/enable_dmu`` before bringing it up. With
-``enable_dma`` set to zero, ``cansend`` and ``candump`` exchanged twelve
+supports selecting this path by first writing ``0`` to ``enable_dma``,
+then ``1`` to ``enable_dmu`` under ``/sys/class/net/canN/device`` before
+bringing the interface up. The SDK setter for ``enable_dma`` also changes
+``enable_dmu``. The earlier test wrote the attributes in reverse order and
+exercised Message RAM. The corrected test checks both attributes and the
+four DMU transfer counters at offset ``0x3c8``. Each controller reported
+``0x0c000c0c`` (12 TX-event, 0 RX1, 12 RX0 and 12 TX elements).
+``cansend`` and ``candump`` exchanged twelve
 classic frames and twelve extended 64-byte CAN FD frames with BRS in the
 opposite direction. Each receiver returned the original data and both
 interfaces reported zero TX and RX errors.
@@ -815,13 +820,37 @@ driver delivered twelve 4-byte Classical CAN frames and twelve extended
 64-byte CAN FD frames with BRS to ``candump``. The receiver counted 816
 bytes in 24 packets with zero errors or drops.
 
+The same DTS lists AP DMA0 requests for TX and TX-event as 24/27 (AP0),
+29/32 (AP1), 11/14 (RT0) and 16/19 (RT1). TX DMA writes successive
+words to the fixed window at ``0x200`` using ``DTAIA``. The parser enqueues
+the frame after its DLC-defined payload. TX-event DMA reads successive
+words from ``0x380`` using ``DTEAIA``. With timestamp transfer disabled,
+each event consists of the two Message RAM header words. QTest checks
+all four controller pairs of DMA requests, the actual peer payload,
+message markers, DMA boundaries and event descriptor migration.
+
+With the unmodified SDK image, AP1 transmitted twelve 4-byte Classical CAN
+frames followed by twelve extended 64-byte FD/BRS frames using DMA; AP0
+verified each ID and payload. The Linux TX statistics increased by only
+12 packets and 166 bytes for these 24 packets and 816 bytes. The SDK uses
+``TXE_DMA_BLOCK_SIZE = 12`` for both DMA length and callback stride, even
+with TSU disabled. Bosch AN004 describes 8-byte TX events; the D33x guide
+requires ``CCCR.UTSU`` to append a TSU word with ``DMUC.TTS``. The guest
+read ``CCCR=0x300``, ``DMUC=0``, ``DMUQCR=0x12001818`` (24 TX, 18
+TX-event transfers) and a final ``TXEFS.EFFL=6``. At eight
+bytes per event the driver's first 144-byte request consumes 18 events
+and its callback interprets only twelve records. On silicon, submit
+the same frames, sample DMA residue and ``TXEFS`` at events 12, 18 and
+24, and compare the raw DMA words with the Message RAM events. A trace
+with TSU and TTS explicitly enabled would identify the timestamp layout.
+
 On hardware, capture the RX FIFO fill level, ``DMUIR`` (0x3c4), DMU
 interrupt status and enable (0x3cc and 0x3d0), DMA remaining length and
 PLIC pending bits before a transfer and around the final word. Repeat with
 single-only and burst-only enables and with 8- and 64-byte configured
 payloads. These observations are needed for the individual handshake modes,
 DMU interrupt routing and error recovery after out-of-order window accesses.
-TX and TX-event DMA, bit timing, arbitration, automatic retransmission, TSU,
+Bit timing, arbitration, automatic retransmission, TSU,
 wakeup and E907 CLIC routing remain open.
 
 References: `ArtInChip D33x M_CAN registers
@@ -845,7 +874,8 @@ With DMU PIO enabled, guest SocketCAN tools compare twelve ordered
 Classical CAN payloads in one direction and twelve extended-ID 64-byte
 FD/BRS payloads in the other direction over one QEMU CAN bus. The test
 then brings the receiving interface down, enables DMA and brings it up
-again. It checks both frame formats through the SDK receive DMA path.
+again. It checks both frame formats through the SDK receive and transmit
+DMA paths.
 
 Set ``QEMU_TEST_D33X_SPL`` to the vendor ``u-boot-spl-dtb.bin`` and
 ``QEMU_TEST_D33X_SPL_ROM`` to the diagnostic ROM that starts the loaded SPL

@@ -44,6 +44,7 @@ enum {
 #define D33X_DMU_RX1_ELEMENT 0x300
 #define D33X_DMU_TXE_ELEMENT 0x380
 #define D33X_DMU_ITN 0x3c4
+#define D33X_DMU_QCR 0x3c8
 #define D33X_DMU_DMACFG 0x3e0
 #define D33X_DMU_TXR BIT(0)
 #define D33X_DMU_RX0R BIT(1)
@@ -51,10 +52,15 @@ enum {
 #define D33X_DMU_TXER BIT(3)
 #define D33X_DMU_WBAE BIT(9)
 #define D33X_DMU_DTPEN BIT(10)
+#define D33X_DMU_TX_DMA 3U
 #define D33X_DMU_RX_DMA(fifo) (3U << (2 + 2 * (fifo)))
+#define D33X_DMU_TX_AIA BIT(16)
 #define D33X_DMU_RX_AIA(fifo) BIT(17 + (fifo))
 #define D33X_DMU_CFG_MASK (D33X_DMU_DTPEN | D33X_DMU_WBAE | \
-                           D33X_DMU_RX_DMA(0) | D33X_DMU_RX_DMA(1))
+                           D33X_DMU_TX_DMA | D33X_DMU_RX_DMA(0) | \
+                           D33X_DMU_RX_DMA(1) | D33X_DMU_RX_DMA(2))
+#define D33X_DMU_AIA_MASK (D33X_DMU_TX_AIA | D33X_DMU_RX_AIA(0) | \
+                           D33X_DMU_RX_AIA(1) | D33X_DMU_RX_AIA(2))
 #define D33X_DMU_DATA_BYTES 72
 
 OBJECT_DECLARE_SIMPLE_TYPE(BoschMCanState, BOSCH_MCAN)
@@ -79,7 +85,9 @@ struct BoschMCanState {
     bool d33x_dmu;
     uint32_t dmu_config;
     uint32_t dmu_auto_addr;
-    qemu_irq rx_request[2];
+    uint8_t dmu_count[4];
+    qemu_irq rx_request[3];
+    qemu_irq tx_request;
     uint8_t dmu_tx_words;
     uint8_t dmu_read_words[3];
     uint8_t dmu_tx_data[D33X_DMU_DATA_BYTES];
@@ -89,15 +97,23 @@ static const unsigned fifo_config[] = { RXF0C, RXF1C, TXEFC };
 static const unsigned fifo_irq_shift[] = { 0, 4, 12 };
 static const unsigned payload_sizes[] = { 8, 12, 16, 20, 24, 32, 48, 64 };
 
+static bool dmu_tx_ready(BoschMCanState *s);
+
 static void mcan_irq_update(BoschMCanState *s)
 {
     uint32_t active = clock_is_enabled(s->clock) ?
                       s->reg[IR / 4] & s->reg[IE / 4] : 0;
+    uint32_t tx_mask = D33X_DMU_TX_DMA | D33X_DMU_WBAE;
 
     qemu_set_irq(s->irq[0], (s->reg[ILE / 4] & 1) &&
                  (active & ~s->reg[ILS / 4]));
     qemu_set_irq(s->irq[1], (s->reg[ILE / 4] & 2) &&
                  (active & s->reg[ILS / 4]));
+    if (!s->d33x_dmu) {
+        return;
+    }
+    qemu_set_irq(s->tx_request, clock_is_enabled(s->clock) && dmu_tx_ready(s) &&
+                 (s->dmu_config & tx_mask) == tx_mask);
     for (unsigned fifo = 0; fifo < ARRAY_SIZE(s->rx_request); fifo++) {
         uint32_t mask = D33X_DMU_RX_DMA(fifo) | D33X_DMU_WBAE;
         bool request = clock_is_enabled(s->clock) &&
@@ -358,18 +374,32 @@ static bool dmu_tx_ready(BoschMCanState *s)
            !(s->reg[CCCR / 4] & CCCR_INIT);
 }
 
+static unsigned dmu_tx_payload_length(BoschMCanState *s)
+{
+    uint32_t header = ldl_le_p(s->dmu_tx_data);
+    uint32_t format = ldl_le_p(s->dmu_tx_data + 4);
+    unsigned dlc = extract32(format, 16, 4);
+
+    if (header & HEADER_RTR) {
+        return 0;
+    }
+    return format & HEADER_FDF ? can_dlc2len(dlc) : MIN(dlc, 8);
+}
+
 static void dmu_tx_write(BoschMCanState *s, unsigned offset, uint32_t value)
 {
     unsigned word = (offset - D33X_DMU_TX_ELEMENT) / 4;
     unsigned capacity = payload_sizes[s->reg[TXESC / 4] & 7];
-    unsigned length, index, dlc;
-    uint32_t header, format, config;
+    unsigned length, index;
+    uint32_t config;
     uint8_t *entry;
 
     if (!dmu_tx_ready(s)) {
         return;
     }
-    if (!word) {
+    if (!word && (s->dmu_auto_addr & D33X_DMU_TX_AIA)) {
+        word = s->dmu_tx_words;
+    } else if (!word) {
         s->dmu_tx_words = 0;
     }
     if (word != s->dmu_tx_words) {
@@ -380,13 +410,7 @@ static void dmu_tx_write(BoschMCanState *s, unsigned offset, uint32_t value)
         return;
     }
 
-    header = ldl_le_p(s->dmu_tx_data);
-    format = ldl_le_p(s->dmu_tx_data + 4);
-    dlc = extract32(format, 16, 4);
-    length = format & HEADER_FDF ? can_dlc2len(dlc) : MIN(dlc, 8);
-    if (header & HEADER_RTR) {
-        length = 0;
-    }
+    length = dmu_tx_payload_length(s);
     if (s->dmu_tx_words != 2 + DIV_ROUND_UP(length, 4)) {
         return;
     }
@@ -404,6 +428,7 @@ static void dmu_tx_write(BoschMCanState *s, unsigned offset, uint32_t value)
         memory_region_set_dirty(s->ram,
                                 (config & 0xfffc) + index * (capacity + 8),
                                 capacity + 8);
+        s->dmu_count[0]++;
         mcan_transmit(s, index);
     }
 }
@@ -436,7 +461,7 @@ static uint32_t dmu_read_element(BoschMCanState *s, unsigned fifo,
         mcan_irq_update(s);
         return 0;
     }
-    if (!offset && fifo < 2 && (s->dmu_auto_addr & D33X_DMU_RX_AIA(fifo))) {
+    if (!offset && (s->dmu_auto_addr & D33X_DMU_RX_AIA(fifo))) {
         offset = s->dmu_read_words[fifo] * 4;
     } else if (!offset) {
         s->dmu_read_words[fifo] = 0;
@@ -446,6 +471,7 @@ static uint32_t dmu_read_element(BoschMCanState *s, unsigned fifo,
         queue->head = (queue->head + 1) % mcan_fifo_size(fifo, config);
         queue->count--;
         s->dmu_read_words[fifo] = 0;
+        s->dmu_count[1 + fifo]++;
         mcan_irq_update(s);
     }
     return ldl_le_p(entry + offset);
@@ -459,6 +485,9 @@ static uint64_t mcan_read(void *opaque, hwaddr offset, unsigned size)
         return 0;
     }
     if (s->d33x_dmu) {
+        if (offset == D33X_DMU_QCR) {
+            return ldl_le_p(s->dmu_count);
+        }
         if (offset == D33X_DMU_ITN) {
             return s->dmu_auto_addr | (dmu_tx_ready(s) ? D33X_DMU_TXR : 0) |
                    (dmu_read_ready(s, 0) ? D33X_DMU_RX0R : 0) |
@@ -533,7 +562,15 @@ static void mcan_write(void *opaque, hwaddr offset, uint64_t value,
         return;
     }
     if (s->d33x_dmu && offset == D33X_DMU_ITN) {
-        s->dmu_auto_addr = value & (D33X_DMU_RX_AIA(0) | D33X_DMU_RX_AIA(1));
+        s->dmu_auto_addr = value & D33X_DMU_AIA_MASK;
+        return;
+    }
+    if (s->d33x_dmu && offset == D33X_DMU_QCR) {
+        for (unsigned index = 0; index < ARRAY_SIZE(s->dmu_count); index++) {
+            if (extract32(value, 8 * index, 8) == 0xff) {
+                s->dmu_count[index] = 0;
+            }
+        }
         return;
     }
     if (s->d33x_dmu && offset >= D33X_DMU_TX_ELEMENT &&
@@ -659,6 +696,7 @@ static void mcan_reset(Object *object, ResetType type)
     memset(s->fifo, 0, sizeof(s->fifo));
     memset(s->dmu_tx_data, 0, sizeof(s->dmu_tx_data));
     memset(s->dmu_read_words, 0, sizeof(s->dmu_read_words));
+    memset(s->dmu_count, 0, sizeof(s->dmu_count));
     s->dmu_config = 0;
     s->dmu_auto_addr = 0;
     s->dmu_tx_words = 0;
@@ -712,7 +750,9 @@ static void mcan_realize(DeviceState *dev, Error **errp)
         error_setg(errp, "Could not attach M_CAN to CAN bus");
     }
     if (s->d33x_dmu) {
-        qdev_init_gpio_out_named(dev, s->rx_request, "rx-request", 2);
+        qdev_init_gpio_out_named(dev, s->rx_request, "rx-request",
+                                 ARRAY_SIZE(s->rx_request));
+        qdev_init_gpio_out_named(dev, &s->tx_request, "tx-request", 1);
     }
 }
 
@@ -726,10 +766,11 @@ static int mcan_post_load(void *opaque, int version)
     BoschMCanState *s = opaque;
 
     if (s->tx_put >= MAX(1, mcan_tx_fifo(s)) ||
-        s->dmu_tx_words >= D33X_DMU_DATA_BYTES / 4 ||
+        s->dmu_tx_words >= 2 + DIV_ROUND_UP(dmu_tx_payload_length(s), 4) ||
         (s->dmu_config & ~D33X_DMU_CFG_MASK) ||
-        (s->dmu_auto_addr & ~(D33X_DMU_RX_AIA(0) | D33X_DMU_RX_AIA(1))) ||
-        ((s->dmu_config || s->dmu_auto_addr) && !s->d33x_dmu) ||
+        (s->dmu_auto_addr & ~D33X_DMU_AIA_MASK) ||
+        ((s->dmu_config || s->dmu_auto_addr || ldl_le_p(s->dmu_count)) &&
+         !s->d33x_dmu) ||
         (s->dmu_tx_words && !(s->dmu_config & D33X_DMU_DTPEN))) {
         return -EINVAL;
     }
@@ -768,12 +809,13 @@ static bool mcan_dmu_needed(void *opaque)
     BoschMCanState *s = opaque;
 
     return s->d33x_dmu &&
-           (s->dmu_config || s->dmu_auto_addr || s->dmu_tx_words);
+           (s->dmu_config || s->dmu_auto_addr || s->dmu_tx_words ||
+            ldl_le_p(s->dmu_count));
 }
 
 static const VMStateDescription vmstate_mcan_dmu = {
     .name = TYPE_BOSCH_MCAN "/d33x-dmu",
-    .version_id = 3,
+    .version_id = 4,
     .minimum_version_id = 1,
     .needed = mcan_dmu_needed,
     .fields = (const VMStateField[]) {
@@ -782,6 +824,7 @@ static const VMStateDescription vmstate_mcan_dmu = {
         VMSTATE_UINT8_ARRAY(dmu_tx_data, BoschMCanState, D33X_DMU_DATA_BYTES),
         VMSTATE_UINT8_ARRAY_V(dmu_read_words, BoschMCanState, 3, 2),
         VMSTATE_UINT32_V(dmu_auto_addr, BoschMCanState, 3),
+        VMSTATE_UINT8_ARRAY_V(dmu_count, BoschMCanState, 4, 4),
         VMSTATE_END_OF_LIST()
     },
 };
