@@ -590,6 +590,51 @@ static void test_dvp_stream_migration(gconstpointer opaque)
     g_assert_cmpint(rmdir(directory), ==, 0);
 }
 
+static void test_dvp_rgb24(gconstpointer opaque)
+{
+    const DVPMachine *machine = opaque;
+    g_autofree char *directory = g_dir_make_tmp("aic-dvp-XXXXXX", NULL);
+    g_autofree char *path = g_build_filename(directory, "video", NULL);
+    QTestState *qts = qtest_initf(
+        "-M %s -bios none -nic none "
+        "-chardev socket,id=video,path=%s,server=on,wait=off "
+        "-device digital-video-input,chardev=video,sink=/machine/soc/dvp,"
+        "encoding=rgb24,width=8,height=2", machine->name, path);
+    int fd = unix_connect(path, NULL);
+    uint8_t pixels[48];
+    uint8_t captured[64];
+
+    g_assert_cmpint(fd, >=, 0);
+    for (unsigned index = 0; index < sizeof(pixels); index++) {
+        pixels[index] = index + 1;
+    }
+    setup_dvp(qts, machine);
+    qtest_writel(qts, DVP + 0x04, (6 << 8) | 1);
+    qtest_writel(qts, DVP + 0x120, 23 << 16);
+    qtest_writel(qts, DVP + 0x150, 32);
+    dvp_destination(qts, machine->memory, DVP);
+    qtest_writel(qts, DVP_ISTA, DVP_UPDATE);
+    qtest_memset(qts, machine->memory, 0xff, sizeof(captured));
+    g_assert_cmpint(send(fd, pixels, sizeof(pixels), 0), ==, sizeof(pixels));
+    dvp_wait_status(qts, DVP_LINE);
+    qtest_memread(qts, machine->memory, captured, sizeof(captured));
+    for (unsigned row = 0; row < 2; row++) {
+        g_assert_cmpmem(captured + row * 32, 24, pixels + row * 24, 24);
+        for (unsigned index = 24; index < 32; index++) {
+            g_assert_cmphex(captured[row * 32 + index], ==, 0xff);
+        }
+    }
+    g_assert_cmphex(qtest_readl(qts, DVP + 0x148), ==, machine->memory);
+    g_assert_cmphex(qtest_readl(qts, DVP + 0x14c), ==, 0);
+    dvp_ack_irq(qts, machine, DVP_LINE);
+    qtest_clock_step(qts, 1000000);
+    dvp_ack_irq(qts, machine, DVP_DONE);
+    close(fd);
+    qtest_quit(qts);
+    unlink(path);
+    g_assert_cmpint(rmdir(directory), ==, 0);
+}
+
 int main(int argc, char **argv)
 {
     static const DVPMachine machines[] = {
@@ -617,6 +662,9 @@ int main(int argc, char **argv)
             qtest_add_data_func(capture, machine, test_dvp_capture);
             qtest_add_data_func(migration, machine, test_dvp_migration);
             qtest_add_data_func(stream, machine, test_dvp_stream_migration);
+            if (machine->port_config) {
+                qtest_add_data_func("/d33x/dvp-rgb24", machine, test_dvp_rgb24);
+            }
         }
     }
     return g_test_run();
