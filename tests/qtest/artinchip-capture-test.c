@@ -199,6 +199,10 @@ static void test_d13x_cap_timer(void)
     start = qtest_clock_step(source, 40);
     g_assert_cmpuint(qtest_readl(source, D13X_CAP), ==, 4);
     g_assert_cmpuint(qtest_readb(source, D13X_CAP_PENDING), ==, 0);
+    qtest_writel(source, D13X_CAP + 0x10, 20);
+    qtest_writel(source, D13X_CAP + 0x14, 9);
+    g_assert_cmpuint(qtest_readl(source, D13X_CAP + 0x08), ==, 12);
+    g_assert_cmpuint(qtest_readl(source, D13X_CAP + 0x0c), ==, 5);
 
     migrate(source, target);
     qtest_clock_set(target, start + 10);
@@ -211,6 +215,30 @@ static void test_d13x_cap_timer(void)
     g_assert_cmpuint(qtest_readl(target, D13X_CAP), ==, 0);
     g_assert_cmphex(qtest_readl(target, D13X_CAP + 0x24), ==, BIT(6) | 1);
     g_assert_cmpuint(qtest_readb(target, D13X_CAP_PENDING), ==, 1);
+    g_assert_cmpuint(qtest_readl(target, D13X_CAP + 0x08), ==, 20);
+    g_assert_cmpuint(qtest_readl(target, D13X_CAP + 0x0c), ==, 9);
+    qtest_writel(target, D13X_CAP + 0x14, 15);
+    qtest_clock_step(target, 90);
+    g_assert_cmphex(qtest_readl(target, D13X_CAP + 0x24), ==,
+                    BIT(6) | BIT(7) | 1);
+    qtest_writel(target, D13X_CAP_CLOCK, 0);
+    qtest_clock_step(target, 200);
+    g_assert_cmpuint(qtest_readl(target, D13X_CAP + 0x0c), ==, 9);
+    qtest_writel(target, D13X_CAP_CLOCK, 1);
+    qtest_clock_step(target, 110);
+    g_assert_cmpuint(qtest_readl(target, D13X_CAP + 0x0c), ==, 15);
+    g_assert_cmpuint(qtest_readl(target, D13X_CAP + 0x08), ==, 20);
+    qtest_writel(target, D13X_CAP_CLOCK, 3);
+    qtest_writel(target, D13X_CAP + 0x11c, BIT(9));
+    qtest_writel(target, D13X_CAP + 0x108, 20);
+    qtest_writel(target, D13X_CAP + 0x100, 0);
+    qtest_writel(target, D13X_CAP + 0x11c, BIT(9) | BIT(4));
+    for (unsigned step = 0; step < 10; step++) {
+        qtest_clock_step(target, 1);
+        qtest_writel(target, D13X_CAP + 0x14, 8);
+    }
+    g_assert_cmpuint(qtest_readl(target, D13X_CAP), ==, 1);
+    g_assert_cmpuint(qtest_readl(target, D13X_CAP + 0x100), ==, 1);
     qtest_writel(target, PWMCS_CMU, 0x1100);
     qtest_writel(target, PWMCS_CMU, 0x3100);
     g_assert_cmpuint(qtest_readb(target, D13X_CAP_PENDING), ==, 0);
