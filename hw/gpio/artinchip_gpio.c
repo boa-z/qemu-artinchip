@@ -52,6 +52,14 @@ typedef struct ArtInChipGPIOMuxRoute {
     qemu_irq sink;
 } ArtInChipGPIOMuxRoute;
 
+typedef struct ArtInChipGPIOMuxOutput {
+    const ArtInChipGPIOInputMux *pins;
+    size_t count;
+    qemu_irq input;
+    qemu_irq internal_sink;
+    bool level;
+} ArtInChipGPIOMuxOutput;
+
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipGPIOState, ARTINCHIP_GPIO)
 
 struct ArtInChipGPIOState {
@@ -62,6 +70,7 @@ struct ArtInChipGPIOState {
     qemu_irq pins[GPIO_BANKS * GPIO_PINS];
     qemu_irq pin_drive[GPIO_BANKS * GPIO_PINS];
     GArray *routes;
+    GArray *mux_outputs;
     bool contiguous_banks;
 };
 
@@ -126,20 +135,71 @@ static uint32_t gpio_irq_status(const ArtInChipGPIOBank *bank)
     return status & bank->irq_enable;
 }
 
+static void gpio_drive_pin(ArtInChipGPIOState *s, unsigned bank_idx,
+                           unsigned pin_idx)
+{
+    const ArtInChipGPIOBank *bank = &s->banks[bank_idx];
+    unsigned line = bank_idx * GPIO_PINS + pin_idx;
+    unsigned function = extract32(bank->config[pin_idx], 0, 4);
+    int drive = -1;
+
+    if (function == GPIO_GPIO_FUNC) {
+        if (bank->config[pin_idx] & GPIO_OUTPUT_EN) {
+            drive = !!(bank->outputs & BIT(pin_idx));
+        }
+    } else {
+        for (unsigned index = 0; index < s->mux_outputs->len; index++) {
+            const ArtInChipGPIOMuxOutput *output =
+                &g_array_index(s->mux_outputs, ArtInChipGPIOMuxOutput, index);
+
+            for (size_t alt = 0; alt < output->count; alt++) {
+                const ArtInChipGPIOInputMux *pin = &output->pins[alt];
+
+                if (pin->bank == bank_idx && pin->pin == pin_idx &&
+                    pin->function == function) {
+                    drive = output->level;
+                }
+            }
+        }
+    }
+    qemu_set_irq(s->pins[line], drive > 0);
+    qemu_set_irq(s->pin_drive[line], drive);
+}
+
 static void gpio_update_outputs(ArtInChipGPIOState *s, unsigned int index)
 {
-    const ArtInChipGPIOBank *bank = &s->banks[index];
-
     for (unsigned int pin = 0; pin < GPIO_PINS; pin++) {
-        uint32_t config = bank->config[pin];
-        bool enabled = extract32(config, 0, 4) == GPIO_GPIO_FUNC &&
-                       (config & GPIO_OUTPUT_EN);
-
-        qemu_set_irq(s->pins[index * GPIO_PINS + pin],
-                     enabled && (bank->outputs & BIT(pin)));
-        qemu_set_irq(s->pin_drive[index * GPIO_PINS + pin],
-                     enabled ? !!(bank->outputs & BIT(pin)) : -1);
+        gpio_drive_pin(s, index, pin);
     }
+}
+
+static void gpio_set_mux_output(void *opaque, int index, int level)
+{
+    ArtInChipGPIOState *s = opaque;
+    ArtInChipGPIOMuxOutput *output =
+        &g_array_index(s->mux_outputs, ArtInChipGPIOMuxOutput, index);
+
+    output->level = level > 0;
+    qemu_set_irq(output->internal_sink, output->level);
+    for (size_t alt = 0; alt < output->count; alt++) {
+        gpio_drive_pin(s, output->pins[alt].bank, output->pins[alt].pin);
+    }
+}
+
+qemu_irq artinchip_gpio_mux_output(DeviceState *dev,
+                                  const ArtInChipGPIOInputMux *pins,
+                                  size_t count, qemu_irq internal_sink)
+{
+    ArtInChipGPIOState *s = ARTINCHIP_GPIO(dev);
+    ArtInChipGPIOMuxOutput output = {
+        .pins = pins,
+        .count = count,
+        .input = qemu_allocate_irq(gpio_set_mux_output, s, s->mux_outputs->len),
+        .internal_sink = internal_sink,
+    };
+
+    g_array_append_val(s->mux_outputs, output);
+    return output.input;
 }
 
 static void gpio_set_input(void *opaque, int line, int level)
@@ -276,6 +336,7 @@ static void artinchip_gpio_init(Object *obj)
     SysBusDevice *sbd = SYS_BUS_DEVICE(s);
 
     s->routes = g_array_new(false, false, sizeof(ArtInChipGPIOMuxRoute));
+    s->mux_outputs = g_array_new(false, false, sizeof(ArtInChipGPIOMuxOutput));
     memory_region_init_io(&s->iomem, obj, &artinchip_gpio_ops, s,
                           TYPE_ARTINCHIP_GPIO, GPIO_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
@@ -295,6 +356,11 @@ static void artinchip_gpio_finalize(Object *obj)
     ArtInChipGPIOState *s = ARTINCHIP_GPIO(obj);
 
     g_array_unref(s->routes);
+    for (unsigned index = 0; index < s->mux_outputs->len; index++) {
+        qemu_free_irq(g_array_index(s->mux_outputs, ArtInChipGPIOMuxOutput,
+                                    index).input);
+    }
+    g_array_unref(s->mux_outputs);
 }
 
 static void artinchip_gpio_reset(Object *obj, ResetType type)
