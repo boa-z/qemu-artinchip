@@ -33,6 +33,7 @@ enum {
     QEP_CAPTURE_TIMER_LATCH = 0x58,
     QEP_CAPTURE_DELTA_LATCH = 0x5c,
     QEP_INPUT_CTRL = 0x68,
+    QEP_INPUT_SOURCE = 0x8c,
     QEP_VERSION = 0xfc,
     QEP_STRIDE = 0x100,
 };
@@ -104,6 +105,8 @@ struct ArtInChipQEPState {
     uint8_t channels;
     uint8_t layout;
     uint32_t version;
+    uint16_t epwm_levels;
+    uint32_t input_source[QEP_MAX_CHANNELS];
     QEPChannel channel[QEP_MAX_CHANNELS];
 };
 
@@ -345,7 +348,34 @@ static uint8_t qep_decode_pins(uint8_t pins, uint32_t decoder)
     return pins;
 }
 
-static void qep_pin(void *opaque, int line, int level)
+static uint8_t qep_input_levels(ArtInChipQEPState *s, unsigned index,
+                                uint16_t epwm_levels)
+{
+    uint32_t source = s->input_source[index];
+    uint8_t pins = s->channel[index].pins;
+
+    for (unsigned signal = 0; signal < ARTINCHIP_QEP_INPUT_STROBE; signal++) {
+        unsigned sel = extract32(source, 8 * signal, 6);
+        unsigned output = signal == ARTINCHIP_QEP_INPUT_B;
+        bool level = false;
+
+        if (!sel) {
+            continue;
+        }
+        if (signal == ARTINCHIP_QEP_INPUT_INDEX && sel >= 0x11) {
+            sel -= 0x10;
+            output = 1;
+        }
+        if (sel >= 1 && sel <= 6) {
+            level = epwm_levels & BIT(2 * (sel - 1) + output);
+        }
+        pins = deposit32(pins, signal, 1, level);
+    }
+    return pins;
+}
+
+static void qep_input_change(ArtInChipQEPState *s, unsigned index,
+                             uint8_t old_pins, uint8_t new_pins)
 {
     static const int8_t quadrature[4][4] = {
         {  0,  1, -1,  0 },
@@ -353,26 +383,22 @@ static void qep_pin(void *opaque, int line, int level)
         {  1,  0,  0, -1 },
         {  0, -1,  1,  0 },
     };
-    ArtInChipQEPState *s = opaque;
-    unsigned index = line / ARTINCHIP_QEP_INPUTS;
-    unsigned signal = line % ARTINCHIP_QEP_INPUTS;
     QEPChannel *ch = &s->channel[index];
     uint32_t decoder = ch->regs[QEP_DECODER / 4];
     unsigned mode = extract32(decoder, 14, 3);
-    uint8_t old = qep_decode_pins(ch->pins, decoder);
+    uint8_t old = qep_decode_pins(old_pins, decoder);
     uint8_t value;
     unsigned old_ab, ab;
     bool direction_changed = false;
     bool initialized;
     int step = 0;
 
-    ch->pins = deposit32(ch->pins, signal, 1, !!level);
-    if (!qep_running(s, index) || !(ch->regs[QEP_INPUT_CTRL / 4] &
-                                   QEP_INPUT_ENABLE) ||
+    if (old_pins == new_pins || !qep_running(s, index) ||
+        !(ch->regs[QEP_INPUT_CTRL / 4] & QEP_INPUT_ENABLE) ||
         !(ch->regs[QEP_POSITION_CTRL / 4] & QEP_COUNT_ENABLE)) {
         return;
     }
-    value = qep_decode_pins(ch->pins, decoder);
+    value = qep_decode_pins(new_pins, decoder);
     old_ab = old & 3;
     ab = value & 3;
     if (mode == 0 || mode > 5) {
@@ -405,6 +431,34 @@ static void qep_pin(void *opaque, int line, int level)
         qep_speed_event(s, index, direction_changed);
     }
     qep_irq(s);
+}
+
+static void qep_pin(void *opaque, int line, int level)
+{
+    ArtInChipQEPState *s = opaque;
+    unsigned index = line / ARTINCHIP_QEP_INPUTS;
+    QEPChannel *ch = &s->channel[index];
+    uint8_t old = qep_input_levels(s, index, s->epwm_levels);
+
+    ch->pins = deposit32(ch->pins, line % ARTINCHIP_QEP_INPUTS, 1, !!level);
+    qep_input_change(s, index, old,
+                     qep_input_levels(s, index, s->epwm_levels));
+}
+
+static void qep_epwm_pin(void *opaque, int line, int level)
+{
+    ArtInChipQEPState *s = opaque;
+    uint16_t old = s->epwm_levels;
+
+    s->epwm_levels = deposit32(old, line, 1, !!level);
+    if (old != s->epwm_levels) {
+        for (unsigned index = 0; index < s->channels; index++) {
+            if (s->input_source[index]) {
+                qep_input_change(s, index, qep_input_levels(s, index, old),
+                                 qep_input_levels(s, index, s->epwm_levels));
+            }
+        }
+    }
 }
 
 static uint64_t qep_read(void *opaque, hwaddr offset, unsigned size)
@@ -444,6 +498,8 @@ static uint64_t qep_read(void *opaque, hwaddr offset, unsigned size)
                ((qep_pending(s) & BIT(index)) ? QEP_IRQ_SUMMARY : 0);
     case QEP_VERSION:
         return s->version;
+    case QEP_INPUT_SOURCE:
+        return s->input_source[index];
     default:
         return reg <= QEP_INPUT_CTRL ? ch->regs[reg / 4] : 0;
     }
@@ -511,6 +567,11 @@ static void qep_write(void *opaque, hwaddr offset, uint64_t value,
     case QEP_INPUT_CTRL:
         regs[reg / 4] = value & 0x03ff030f;
         break;
+    case QEP_INPUT_SOURCE:
+        if (s->layout == 33) {
+            s->input_source[index] = value & 0x3f3f3f;
+        }
+        break;
     case QEP_IRQ_EN:
         regs[reg / 4] = value & QEP_IRQ_MASK;
         break;
@@ -540,6 +601,7 @@ static void qep_reset_channel(ArtInChipQEPState *s, unsigned index)
     uint8_t pins = ch->pins;
 
     memset(ch, 0, sizeof(*ch));
+    s->input_source[index] = 0;
     ch->pins = pins;
     ch->regs[QEP_INPUT_CTRL / 4] = BIT(1);
     ch->capture_epoch = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
@@ -658,6 +720,9 @@ static void qep_realize(DeviceState *dev, Error **errp)
     }
     qdev_init_gpio_in_named(dev, qep_pin, "encoder-in",
                             s->channels * ARTINCHIP_QEP_INPUTS);
+    if (s->layout == 33) {
+        qdev_init_gpio_in_named(dev, qep_epwm_pin, "epwm-in", 12);
+    }
     if (s->layout == 10) {
         qdev_init_gpio_in_named(dev, qep_gate, "clock-enable", s->channels);
         count = 1;
@@ -721,6 +786,23 @@ static const VMStateDescription qep_channel_vmstate = {
     },
 };
 
+static bool qep_mux_needed(void *opaque)
+{
+    return ARTINCHIP_QEP(opaque)->layout == 33;
+}
+
+static const VMStateDescription qep_mux_vmstate = {
+    .name = TYPE_ARTINCHIP_QEP "/input-mux",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = qep_mux_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT16(epwm_levels, ArtInChipQEPState),
+        VMSTATE_UINT32_ARRAY(input_source, ArtInChipQEPState, QEP_MAX_CHANNELS),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription qep_vmstate = {
     .name = TYPE_ARTINCHIP_QEP,
     .version_id = 1,
@@ -734,6 +816,10 @@ static const VMStateDescription qep_vmstate = {
         VMSTATE_CLOCK(clock, ArtInChipQEPState),
         VMSTATE_CLOCK(bus_clock, ArtInChipQEPState),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const[]) {
+        &qep_mux_vmstate,
+        NULL
     },
 };
 

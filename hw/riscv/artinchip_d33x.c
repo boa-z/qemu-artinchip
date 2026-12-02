@@ -792,11 +792,6 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
             qdev_get_gpio_in_named(cap, "capture-in", index),
             cap_pins[index], ARRAY_SIZE(cap_pins[index]));
     }
-    for (unsigned index = 0; index < ARTINCHIP_CAP_EPWM_INPUTS; index++) {
-        qdev_connect_gpio_out_named(epwm, "pwm", index,
-                                   qdev_get_gpio_in_named(cap, "epwm-in",
-                                                          index));
-    }
 
     object_property_add_child(OBJECT(soc), "qep", OBJECT(qep));
     qdev_prop_set_uint8(qep, "layout", 33);
@@ -808,6 +803,20 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(qep), 1, D33X_EPWM_GLOBAL_BASE, 1);
     sysbus_connect_irq(SYS_BUS_DEVICE(qep), 0, qdev_get_gpio_in(plic,
                                                              D33X_QEP_IRQ));
+    for (unsigned index = 0; index < ARTINCHIP_CAP_EPWM_INPUTS; index++) {
+        DeviceState *split = qdev_new(TYPE_SPLIT_IRQ);
+        g_autofree char *name = g_strdup_printf("epwm-output-%u", index);
+
+        object_property_add_child(OBJECT(soc), name, OBJECT(split));
+        qdev_prop_set_uint16(split, "num-lines", 2);
+        qdev_realize_and_unref(split, NULL, &error_fatal);
+        qdev_connect_gpio_out(split, 0,
+                              qdev_get_gpio_in_named(cap, "epwm-in", index));
+        qdev_connect_gpio_out(split, 1,
+                              qdev_get_gpio_in_named(qep, "epwm-in", index));
+        qdev_connect_gpio_out_named(epwm, "pwm", index,
+                                    qdev_get_gpio_in(split, 0));
+    }
     for (unsigned signal = 0; signal < ARRAY_SIZE(qep0_pins); signal++) {
         artinchip_gpio_connect_mux_input(gpio,
             qdev_get_gpio_in_named(qep, "encoder-in", signal),

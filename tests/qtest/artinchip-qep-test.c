@@ -29,6 +29,7 @@
 #define QEP_CAPTURE_DELTA 0x54
 #define QEP_CAPTURE_DELTA_LATCH 0x5c
 #define QEP_INPUT_CTRL 0x68
+#define QEP_INPUT_SOURCE 0x8c
 #define CLIC_PENDING(irq) (0x20801000 + 4 * (irq))
 
 static void encoder(QTestState *qts, unsigned channel, unsigned signal,
@@ -103,30 +104,16 @@ static void test_d13x_qep(void)
     qtest_quit(qts);
 }
 
-static void test_d13x_qep_migration(void)
+static void qep_migrate(QTestState *source, QTestState *target)
 {
-    const uint32_t base = D13X_PWMCS + QEP_CHANNEL(9);
     g_autofree char *dir = g_dir_make_tmp("artinchip-qep-XXXXXX", NULL);
     g_autofree char *path = NULL;
     g_autofree char *uri = NULL;
-    QTestState *source, *target;
-    int64_t source_time;
     bool complete = false;
 
     g_assert_nonnull(dir);
     path = g_build_filename(dir, "migration", NULL);
     uri = g_strdup_printf("unix:%s", path);
-    source = qtest_init("-M artinchip-d13x-d133cbv-nor -bios none");
-    target = qtest_init("-M artinchip-d13x-d133cbv-nor "
-                        "-bios none -incoming defer");
-    enable_d13x(source);
-    qtest_writel(source, D13X_PWMCS + QEP_GLOBAL_CLOCK, BIT(9));
-    setup_qep(source, base);
-    qtest_writel(source, base + QEP_COMPARE, 1);
-    qtest_writel(source, base + QEP_CAPTURE_CTRL, BIT(15) | 1);
-    source_time = qtest_clock_step(source, 100);
-    encoder(source, 9, 0, 1);
-    g_assert_cmpuint(qtest_readb(source, CLIC_PENDING(27)), ==, 1);
     qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
                              "'arguments':{'uri':%s}}", uri);
     qtest_qmp_assert_success(source, "{'execute':'migrate',"
@@ -145,6 +132,27 @@ static void test_d13x_qep_migration(void)
         }
     }
     g_assert_true(complete);
+    unlink(path);
+    g_assert_cmpint(rmdir(dir), ==, 0);
+}
+
+static void test_d13x_qep_migration(void)
+{
+    const uint32_t base = D13X_PWMCS + QEP_CHANNEL(9);
+    QTestState *source = qtest_init("-M artinchip-d13x-d133cbv-nor -bios none");
+    QTestState *target = qtest_init("-M artinchip-d13x-d133cbv-nor "
+                                    "-bios none -incoming defer");
+    int64_t source_time;
+
+    enable_d13x(source);
+    qtest_writel(source, D13X_PWMCS + QEP_GLOBAL_CLOCK, BIT(9));
+    setup_qep(source, base);
+    qtest_writel(source, base + QEP_COMPARE, 1);
+    qtest_writel(source, base + QEP_CAPTURE_CTRL, BIT(15) | 1);
+    source_time = qtest_clock_step(source, 100);
+    encoder(source, 9, 0, 1);
+    g_assert_cmpuint(qtest_readb(source, CLIC_PENDING(27)), ==, 1);
+    qep_migrate(source, target);
     g_assert_cmpuint(qtest_readl(target, base), ==, 1);
     g_assert_cmpuint(qtest_readb(target, CLIC_PENDING(27)), ==, 1);
     qtest_clock_set(target, source_time + 150);
@@ -158,8 +166,6 @@ static void test_d13x_qep_migration(void)
     g_assert_cmpuint(qtest_readb(target, CLIC_PENDING(27)), ==, 0);
     qtest_quit(source);
     qtest_quit(target);
-    unlink(path);
-    g_assert_cmpint(rmdir(dir), ==, 0);
 }
 
 static void test_d12p_qep(void)
@@ -269,6 +275,46 @@ static void test_d33x_qep(void)
     qtest_quit(qts);
 }
 
+static void test_d33x_qep_epwm(void)
+{
+    const uint32_t qep = D33X_PWMCS + QEP_CHANNEL(9);
+    const uint32_t epwm = D33X_PWMCS + 5 * 0x100;
+    QTestState *qts = qtest_init("-M artinchip-d33x-demo -bios none -nic none");
+    QTestState *target;
+
+    qtest_writel(qts, PWMCS_CMU, BIT(24) | BIT(21));
+    qtest_writel(qts, D33X_PWMCS + 0xf020, BIT(5));
+    qtest_writel(qts, D33X_PWMCS + 0xf014, 1);
+    qtest_writel(qts, epwm + 0x28, 3 << 6);
+    qtest_writel(qts, D33X_PWMCS + QEP_GLOBAL_CLOCK, BIT(9));
+    setup_qep(qts, qep);
+    qtest_writel(qts, qep + QEP_INPUT_SOURCE, 0x160606);
+    rotate_forward(qts, 9);
+    g_assert_cmpuint(qtest_readl(qts, qep), ==, 0);
+    qtest_writel(qts, epwm + 0x2c, 2 | (1 << 2));
+    qtest_writel(qts, epwm + 0x2c, 2 | (2 << 2));
+    g_assert_cmpuint(qtest_readl(qts, qep + QEP_INDEX_CAPTURE), ==, 1);
+    target = qtest_init("-M artinchip-d33x-demo -bios none -nic none "
+                        "-incoming defer");
+    qep_migrate(qts, target);
+    qtest_quit(qts);
+    qts = target;
+    g_assert_cmpuint(qtest_readl(qts, qep), ==, 2);
+    g_assert_cmphex(qtest_readl(qts, qep + QEP_INPUT_SOURCE), ==, 0x160606);
+    qtest_writel(qts, epwm + 0x2c, 1 | (2 << 2));
+    qtest_writel(qts, epwm + 0x2c, 1 | (1 << 2));
+    g_assert_cmpuint(qtest_readl(qts, qep), ==, 4);
+    g_assert_cmphex(qtest_readl(qts, qep + QEP_IRQ_FLAGS) & (BIT(8) | BIT(10)),
+                    ==, BIT(8) | BIT(10));
+    qtest_writel(qts, D33X_PWMCS + QEP_GLOBAL_RESET, 0x1ff);
+    g_assert_cmphex(qtest_readl(qts, qep + QEP_INPUT_SOURCE), ==, 0);
+    qtest_writel(qts, D33X_PWMCS + QEP_GLOBAL_RESET, 0x3ff);
+    setup_qep(qts, qep);
+    rotate_forward(qts, 9);
+    g_assert_cmpuint(qtest_readl(qts, qep), ==, 4);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -287,6 +333,7 @@ int main(int argc, char **argv)
         }
         if (qtest_has_machine("artinchip-d33x-demo")) {
             qtest_add_func("artinchip-d33x/qep-wrap-reset", test_d33x_qep);
+            qtest_add_func("artinchip-d33x/qep-epwm-input", test_d33x_qep_epwm);
         }
     }
     return g_test_run();
