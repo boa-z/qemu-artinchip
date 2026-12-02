@@ -3,7 +3,6 @@
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
 #include "qemu/log.h"
-#include "qemu/rcu.h"
 #include "qemu/timer.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
@@ -11,7 +10,7 @@
 #include "hw/core/sysbus.h"
 #include "hw/display/artinchip_ge.h"
 #include "migration/vmstate.h"
-#include "system/dma.h"
+#include "artinchip_graphics_dma.h"
 #include "artinchip_pixel.h"
 #include "trace.h"
 
@@ -107,22 +106,6 @@ static GESurface ge_surface(uint32_t ctrl, uint32_t size, uint32_t stride,
     };
 }
 
-static bool ge_dma_range(uint32_t address, hwaddr size, bool write)
-{
-    hwaddr offset, translated = size;
-    MemoryRegion *region;
-
-    if (address + size > UINT64_C(1) << 32) {
-        return false;
-    }
-    RCU_READ_LOCK_GUARD();
-    region = address_space_translate(&address_space_memory, address,
-                                     &offset, &translated, write,
-                                     MEMTXATTRS_UNSPECIFIED);
-    return translated >= size && memory_region_is_ram(region) &&
-           !memory_region_is_ram_device(region) && !memory_region_is_rom(region);
-}
-
 static bool ge_surface_valid(const GESurface *surface, bool write)
 {
     unsigned row_bytes = surface->width * surface->bpp;
@@ -132,9 +115,9 @@ static bool ge_surface_valid(const GESurface *surface, bool write)
         surface->stride < row_bytes) {
         return false;
     }
-    return ge_dma_range(surface->address,
-                        (hwaddr)(surface->height - 1) * surface->stride +
-                        row_bytes, write);
+    return artinchip_graphics_ram32(surface->address,
+                                    (hwaddr)(surface->height - 1) *
+                                    surface->stride + row_bytes, write);
 }
 
 static uint32_t ge_sample(const GESurface *src, const uint8_t *pixels,
@@ -604,7 +587,7 @@ static bool ge_queued_task(ArtInChipGEState *s)
     }
     capacity = end - base;
     if (!length || length > capacity || start >= capacity ||
-        !ge_dma_range(base, capacity, false)) {
+        !artinchip_graphics_ram32(base, capacity, false)) {
         return false;
     }
 

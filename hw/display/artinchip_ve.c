@@ -4,7 +4,6 @@
 #include <zlib.h>
 #include "qemu/bitops.h"
 #include "qemu/log.h"
-#include "qemu/rcu.h"
 #include "qemu/timer.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
@@ -12,7 +11,7 @@
 #include "hw/core/sysbus.h"
 #include "hw/display/artinchip_ve.h"
 #include "migration/vmstate.h"
-#include "system/dma.h"
+#include "artinchip_graphics_dma.h"
 #include "artinchip_pixel.h"
 #include "artinchip_ve_avc.h"
 #include "artinchip_ve_jpeg.h"
@@ -153,22 +152,6 @@ typedef struct VEPNGLayout {
     uint32_t address;
 } VEPNGLayout;
 
-bool artinchip_ve_dma_range(hwaddr address, hwaddr size, bool write)
-{
-    hwaddr offset, length = size;
-    MemoryRegion *region;
-
-    if (!size || address + size > UINT64_C(1) << 32) {
-        return false;
-    }
-    RCU_READ_LOCK_GUARD();
-    region = address_space_translate(&address_space_memory, address, &offset,
-                                     &length, write, MEMTXATTRS_UNSPECIFIED);
-    return length >= size && memory_region_is_ram(region) &&
-           !memory_region_is_ram_device(region) &&
-           !memory_region_is_rom(region);
-}
-
 static bool ve_png_layout(const uint32_t *regs, bool v30, VEPNGLayout *layout)
 {
     static const unsigned channels[8] = { 1, 0, 3, 1, 2, 0, 4, 0 };
@@ -220,7 +203,7 @@ static bool ve_png_layout(const uint32_t *regs, bool v30, VEPNGLayout *layout)
     extent = (layout->clip_height - 1) * layout->stride +
              layout->clip_width * layout->pixel_bytes;
     return extent + (v30 ? (hwaddr)layout->address : 0) <= limit &&
-           artinchip_ve_dma_range(layout->address, extent, true);
+           artinchip_graphics_ram32(layout->address, extent, true);
 }
 
 static unsigned ve_paeth(int left, int above, int corner)
@@ -304,7 +287,7 @@ static bool ve_write_png(const VEPNGLayout *layout, uint32_t palette_address,
     MemTxAttrs attrs = { .memory = true };
 
     if (layout->type == 3 &&
-        (!artinchip_ve_dma_range(palette_address, sizeof(palette), false) ||
+        (!artinchip_graphics_ram32(palette_address, sizeof(palette), false) ||
          dma_memory_read(&address_space_memory, palette_address, palette,
                          sizeof(palette), attrs) != MEMTX_OK)) {
         return false;
@@ -359,8 +342,8 @@ static unsigned ve_decode(ArtInChipVEState *s)
     if ((regs[PNG_IN_VALID / 4] & PNG_FIRST_LAST) != PNG_FIRST_LAST ||
         ((offset | bits) & 7) || !input_bytes || input_bytes > VE_MAX_INPUT ||
         source + input_bytes - 1 > regs[PNG_IN_END / 4] ||
-        !artinchip_ve_dma_range(source, input_bytes, false) || checksum == 3 ||
-        (ctrl & BIT(1))) {
+        !artinchip_graphics_ram32(source, input_bytes, false) ||
+        checksum == 3 || (ctrl & BIT(1))) {
         return PNG_ERROR;
     }
     if (png) {
@@ -371,7 +354,7 @@ static unsigned ve_decode(ArtInChipVEState *s)
     } else {
         if (out_limit < destination ||
             out_limit - destination >= VE_MAX_OUTPUT ||
-            !artinchip_ve_dma_range(destination, out_limit - destination + 1,
+            !artinchip_graphics_ram32(destination, out_limit - destination + 1,
                                     true)) {
             return PNG_ERROR;
         }
@@ -858,9 +841,9 @@ static bool ve_v51_cache_load(ArtInChipVEState *s)
            extract32(size, 16, 3) && extract32(size, 20, 3) &&
            extract32(buffer, 16, 8) && extract32(buffer, 8, 8) &&
            (extract32(buffer, 0, 8) || (config & BIT(2))) &&
-           artinchip_ve_dma_range(pic[2], 1, false) &&
-           artinchip_ve_dma_range(pic[3], 1, false) &&
-           ((config & BIT(2)) || artinchip_ve_dma_range(pic[4], 1, false));
+           artinchip_graphics_ram32(pic[2], 1, false) &&
+           artinchip_graphics_ram32(pic[3], 1, false) &&
+           ((config & BIT(2)) || artinchip_graphics_ram32(pic[4], 1, false));
 }
 
 static bool ve_v51_avc_write(ArtInChipVEState *s, hwaddr offset, uint32_t value)
