@@ -828,6 +828,49 @@ park:
         results = set(re.findall(summary, output))
         self.assertEqual(results, {(b'8', b'0')})
 
+    def test_linux_rpmsg_diagnostic_peer(self):
+        image = os.getenv('QEMU_TEST_D33X_NAND')
+        if not image:
+            self.skipTest('Set QEMU_TEST_D33X_NAND to the Demo132 NAND image')
+        gcc, _ = self.riscv64_tools()
+        peer = self.scratch_file('rpmsg-peer.elf')
+        subprocess.run([gcc, '-march=rv32imac', '-mabi=ilp32', '-Os',
+                        '-ffreestanding', '-nostdlib', '-msmall-data-limit=0',
+                        '-Wl,--section-start=.peer_entry=0x401e0000',
+                        '-Wl,-Ttext=0x401e0100', '-o', peer,
+                        self.data_file('riscv64', 'artinchip_d33x_rpmsg.c')],
+                       check=True)
+        self.launch_with_nand(image, self.build_boot_rom(), '-smp', '3',
+                              '-device', f'loader,file={peer}', '-global',
+                              'artinchip-d33x-ddr.'
+                              'experimental-demo132-training=on')
+        wait_for_console_pattern(self, '[aic@] #')
+        exec_command_and_wait_for_pattern(
+            self, 'devmem 0x08020fe8 32 0xa1c00180 && '
+            'devmem 0x08020180 32 0x10000 && '
+            'devmem 0x08020184 32 0x401e0000 && '
+            'devmem 0x08020fe8 32 0xa1c00180 && '
+            'devmem 0x08020180 32 0x1010000', '[aic@] #')
+        state = '/sys/class/remoteproc/remoteproc0/state'
+        for session, count in enumerate((40, 2, 2)):
+            exec_command_and_wait_for_pattern(
+                self, 'for i in $(seq 1 10); do test -c /dev/rsh && break; '
+                'sleep 1; done; test -c /dev/rsh && '
+                f'test "$(cat {state})" = attached && '
+                'printf "PEER_%s\\n" READY', 'PEER_READY')
+            for index in range(count):
+                exec_command_and_wait_for_pattern(
+                    self, f'printf "ECHO_%d_%d\\n" {session} {index} '
+                    '>/dev/rsh', f'ECHO_{session}_{index}')
+            if session < 2:
+                exec_command_and_wait_for_pattern(
+                    self, f'echo detach > {state} && '
+                    f'test "$(cat {state})" = detached && '
+                    'test ! -e /dev/rsh && printf "PEER_%s\\n" DETACHED',
+                    'PEER_DETACHED')
+                exec_command_and_wait_for_pattern(
+                    self, f'echo start > {state}', '[aic@] #')
+
     def check_pbp2_ddr_size(self, reported_mb, spl_load, expected, failure,
                             recover_table=False):
         def checksum_word(data):

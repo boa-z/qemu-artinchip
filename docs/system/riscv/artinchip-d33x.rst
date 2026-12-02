@@ -883,6 +883,31 @@ timed out. Stock unattended RPMsg and ``rsh`` recovery remain blocked by
 the RT startup and detach paths. PRCM reset cycling is covered separately
 by the diagnostic ROM test.
 
+The ``test_linux_rpmsg_diagnostic_peer`` functional test boots the SDK
+Linux image from ``QEMU_TEST_D33X_NAND`` with the explicit Demo132 DDR
+training option. After Linux reaches its shell, it uses PRCM reset and
+entry selection to run a separate polling E907 echo program at
+``0x401e0000`` in the DT's reserved RT memory. The program consumes
+the two 32-entry, 4 KiB-aligned split virtqueues at ``0x401f0000``
+and ``0x401f2000``. It advertises ``rpmsg-console`` through RPMsg name
+service, acknowledges mailbox kicks and returns payloads to the Linux
+endpoint that sent them. The test checks 40 distinct round trips through
+the SDK's ``/dev/rsh`` and kernel console, crossing the ring boundary.
+It then detaches and attaches twice, checking device-node removal,
+channel discovery and two more echoes on each attachment. This exercises
+the Linux mailbox IRQ handler, remoteproc, virtio and console drivers
+with a diagnostic RT peer. The SDK RT-Thread cold-start and ISR logging
+issues above still apply to the original RT peer.
+
+For a hardware comparison of completion coalescing, have the RT core
+queue five WCOMP writes before the AP services its IRQ. Record MB_FIFO_CSR,
+MB_IRQ_STAS and the IRQ line on the AP before servicing the interrupt,
+after three RMSG reads and one RCOMP read, and immediately after writing
+one to the pending TX completion bit. Observe whether the fifth unread
+word triggers another interrupt without a new write. Use software to
+capture destructive FIFO reads once; debugger watches should only sample
+status and counts. This distinguishes the two current completion modes.
+
 The D33x `watchdog address table
 <https://aicdoc.artinchip.com/topics/ic/base_addr/d33x/WDOG_base_addr-d33x.html>`__
 places R_WDOG at ``0x09000000``. The protected PRCM register at offset
