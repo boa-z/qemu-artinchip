@@ -303,6 +303,38 @@ Validation snapshot
   IPC server presented the Meter page at 1024×600. A GT911 swipe changed
   the selected page, verified from the resulting scanout pixels.
 
+Shared touchscreen and flash validation
+---------------------------------------
+
+The GT911 and W25N01GV devices live on the shared branch. The ARM i.MX25
+touchscreen fixture exercises five contacts and all four IRQ modes. The
+SiFive U fixture exercises NAND commands, storage and migration. The
+ArtInChip fixtures additionally exercise each board's controller and pin
+connections. D213 verifies a repeated START and both I2C addresses after
+driving the physical board GPIO registers.
+
+With stock Luban-Lite on D13x NOR and D21x NAND, a five-position drag
+at Y=479 produced X=840, 780, 720, 660 and 600 in the guest's I2C reads,
+followed by a zero-contact report. A tap opened the instrument dashboard
+on each board. Both guests acknowledged all eight reports, including
+the tap and its release. D33x Demo Linux also exercises GT911 calibration
+and an LVGL swipe through the vendor GT9xx driver.
+
+In a separate D33x test, the unmodified Linux v6.6 Goodix module was
+built against the SDK 6.6.28 kernel and loaded with a test device tree
+using the mainline binding. The driver probed ID 911 at 1-005d. The IRQ
+handler delivered X=500, Y=150, contact size one, BTN_TOUCH and a sync
+to evdev, followed by tracking ID -1, button release and another sync.
+This run used the stock root filesystem and the chip's configuration.
+
+With D33x Demo NAND, SDK U-Boot identified Winbond ID ef aa 21, erased
+two blocks and wrote 44 pages. SDK Linux 6.6.28 identified the 128 MiB
+part with 2048+64-byte pages, attached UBI and mounted UBIFS. A file
+written to the root filesystem survived sync, system reset and UBIFS
+recovery in the same snapshot overlay. D21x SDK U-Boot 2021.10 erased
+two blocks and wrote 28 pages before booting the Luban Linux 5.10 shell.
+The independent NAND tests separately verify persistent image reopening.
+
 From a build directory configured for both RISC-V system targets, run::
 
   ninja qemu-system-riscv32 qemu-system-riscv64
