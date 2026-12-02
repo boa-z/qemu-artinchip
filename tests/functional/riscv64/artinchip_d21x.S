@@ -7,6 +7,19 @@ _start:
 #ifdef PBP_VERIFY_MAGIC
     la t0, fail
     csrw mtvec, t0
+    li t0, 0x45
+    bne a0, t0, fail
+    li t0, 4
+    bne a2, t0, fail
+    lw t0, 0(a1)
+    li t1, 0x213
+    bne t0, t1, fail
+#ifdef PBP_GUEST_CALLBACKS
+    li a0, -1
+    li t0, 0x634
+    jalr t0
+    bnez a0, fail
+#endif
     li s0, 0x9d2
     la s1, image_magic
     li s2, 0x20434941

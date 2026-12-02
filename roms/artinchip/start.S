@@ -3,7 +3,7 @@
 #include "boot-config.h"
 
 .section .text.entry, "ax"
-#ifdef ARTINCHIP_ROM_D13X
+#if defined(ARTINCHIP_ROM_D13X) || defined(ARTINCHIP_ROM_D21X)
 .option norelax
 #endif
 .globl _start
@@ -18,6 +18,13 @@ _start:
     li sp, 0x30050000
 #elif defined(ARTINCHIP_ROM_D12P)
     li sp, 0x30042fe0
+#elif defined(ARTINCHIP_ROM_D21X)
+    la t0, d21x_trap
+    csrw mtvec, t0
+    li t0, 0x24004000
+    li t1, -1
+    sd t1, 0(t0)
+    li sp, 0x103000
 #else
     li sp, 0x30140000
 #endif
@@ -25,6 +32,25 @@ _start:
 1:
     wfi
     j 1b
+
+#ifdef ARTINCHIP_ROM_D21X
+.balign 4
+d21x_trap:
+    csrr a0, mcause
+    csrr a1, mepc
+    call d21x_report_trap
+    j 1b
+.org 0x5ea
+    j d21x_clock_query
+.org 0x634
+    li a0, 0
+    ret
+.org 0x9d2
+    j d21x_verify_magic
+d21x_clock_query:
+    call d21x_report_clock_query
+    j 1b
+#endif
 
 #ifdef ARTINCHIP_ROM_D13X
 .org 0x550

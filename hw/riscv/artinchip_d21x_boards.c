@@ -6,6 +6,7 @@
 #include "qemu/units.h"
 #include "qapi/error.h"
 #include "hw/core/boards.h"
+#include "hw/core/loader.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/input/gt911.h"
 #include "hw/riscv/artinchip_d21x.h"
@@ -134,12 +135,12 @@ static void artinchip_d21x_board_init(MachineState *machine)
         error_report("artinchip-d21x-d213ecv-demo requires 128 MiB of DDR");
         exit(EXIT_FAILURE);
     }
-    if (board->boot_pbp && !board->boot_nand) {
-        error_report("boot-pbp requires boot-nand=on");
+    if (board->boot_pbp && (!board->boot_nand || have_firmware)) {
+        error_report("boot-pbp requires boot-nand=on with the built-in ROM");
         exit(EXIT_FAILURE);
     }
     if (board->boot_nand &&
-        (have_firmware || machine->kernel_filename || machine->dtb ||
+        (machine->kernel_filename || machine->dtb ||
          machine->initrd_filename || machine->kernel_cmdline[0])) {
         error_report("boot-nand cannot be combined with direct boot options");
         exit(EXIT_FAILURE);
@@ -172,6 +173,12 @@ static void artinchip_d21x_board_init(MachineState *machine)
     memory_region_add_subregion(get_system_memory(), D21X_DRAM_BASE,
                                 machine->ram);
     if (board->boot_nand) {
+        if (have_firmware &&
+            load_image_mr(machine->firmware, &board->soc.brom) <= 0) {
+            error_report("Could not load D21x boot ROM '%s'",
+                         machine->firmware);
+            exit(EXIT_FAILURE);
+        }
         return;
     }
     riscv_boot_info_init(&boot_info, &board->soc.cpus);
@@ -225,7 +232,8 @@ static void artinchip_d21x_board_reset(MachineState *machine, ResetType type)
     Error *err = NULL;
 
     qemu_devices_reset(type);
-    if (!board->boot_nand || type != RESET_TYPE_COLD) {
+    if (!board->boot_nand || type != RESET_TYPE_COLD ||
+        (machine->firmware && !g_str_equal(machine->firmware, "none"))) {
         return;
     }
     if (!artinchip_d21x_nand_boot(board->soc.boot_spi, machine->ram_size,
