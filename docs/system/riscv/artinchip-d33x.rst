@@ -378,22 +378,21 @@ expose the ``sdmc0`` through ``sdmc2`` card buses. The CMU provides their
 clock and reset signals. Watchdog expiry raises the board reset and records
 the cause in WRI. The watchdog model uses a fixed 32 kHz tick. Four RT XPWM
 instances at ``0x01240000`` and eight AP XPWM v1.0 instances at ``0x11240000``
-share the continuous PWM model. Each instance has its own AHB gate and
-reset. The model supports polarity control and period-boundary updates.
-AP XPWM0–3 connect to PLIC interrupts 144–147, as specified by the SDK DT.
-QTest checks waveforms, clock pause and resume, compare status and reset.
-The stock Demo132 DT disables the four AP nodes it declares. AP XPWM4–7
-and RT XPWM interrupt routes, DMA, pulse and FIFO modes, and the analog
-voltage regulator remain unmodeled.
+share the XPWM model. Each instance has its own AHB gate and reset.
+AP XPWM interrupts use PLIC 144–147 and 152–155 and DMA0 requests
+56–63. RT PWM uses CLIC 28–31 when the E907 is present and PLIC 28–31
+otherwise, with RT DMA requests 2–5. Simultaneous AP and RT interrupt
+delivery requires hardware evidence. The stock Demo132 DT disables the
+four AP nodes it declares. The analog voltage regulator remains open.
 
 GPT0–3 expose independent counters at ``0x11300000`` with a ``0x100``
 stride. Each uses its CMU AHB clock and reset. The model implements the
 divider, software counter writes and clears, automatic one-shot and
-periodic modes, and W1C expiry status. GPT0 routes expiry to PLIC 56 as
-declared by the SDK. The count wraps after ``CNTR_MAX + 1`` ticks, following
+periodic modes, and W1C status. GPT0–3 route interrupts to PLIC 56–59.
+The model exposes pinmuxed trigger inputs and two compare outputs
+per channel. The count wraps after ``CNTR_MAX + 1`` ticks, following
 the SDK clocksource's 32-bit wrap convention. The stock Demo132 kernel
-uses the RISC-V timer. Hardware trigger inputs, compare outputs, CPU halt
-control and interrupt routes for GPT1–3 remain open.
+uses the RISC-V timer. CPU halt control remains open.
 
 The main-domain EPWM supports continuous up, down and up/down counting
 on six channels, with A/B output actions, clock division, zero-count
@@ -401,7 +400,10 @@ shadow updates, and CMU clock gating and reset. The model exposes the A/B
 signals as GPIO outputs. QTest checks direction-specific compare actions,
 the down-count reload, PLIC delivery for a descending compare event and
 migration before a pending descending compare.
-Synchronization and the priority of coincident output events remain open.
+The model also exposes a synchronized phase load and immediate EPWM fault
+output overrides with an IRQ on PLIC 50. External fault pin routes and
+delayed protection require further work. Ten QEP channels
+share PLIC 53, with QEP0 input routed through the documented pad muxes.
 DMA0, DMA1 and R_DMA use the shared ArtInChip DMA engine with the v3.2
 interrupt groups and respectively 12, 4 and 4 channels. The model supports
 memory copies, repeating 32-bit RAM fill and codec FIFO transfers from
