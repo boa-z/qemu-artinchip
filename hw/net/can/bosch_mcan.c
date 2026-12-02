@@ -41,11 +41,13 @@ enum {
 #define HEADER_EFC BIT(23)
 #define D33X_DMU_TX_ELEMENT 0x200
 #define D33X_DMU_RX0_ELEMENT 0x280
+#define D33X_DMU_RX1_ELEMENT 0x300
 #define D33X_DMU_TXE_ELEMENT 0x380
 #define D33X_DMU_ITN 0x3c4
 #define D33X_DMU_DMACFG 0x3e0
 #define D33X_DMU_TXR BIT(0)
 #define D33X_DMU_RX0R BIT(1)
+#define D33X_DMU_RX1R BIT(2)
 #define D33X_DMU_TXER BIT(3)
 #define D33X_DMU_WBAE BIT(9)
 #define D33X_DMU_DTPEN BIT(10)
@@ -400,7 +402,8 @@ static bool dmu_read_ready(BoschMCanState *s, unsigned fifo)
 
 static unsigned dmu_element_bytes(BoschMCanState *s, unsigned fifo)
 {
-    return fifo == 2 ? 8 : 8 + payload_sizes[s->reg[RXESC / 4] & 7];
+    return fifo == 2 ? 8 :
+           8 + payload_sizes[extract32(s->reg[RXESC / 4], 4 * fifo, 3)];
 }
 
 static uint32_t dmu_read_element(BoschMCanState *s, unsigned fifo,
@@ -442,6 +445,7 @@ static uint64_t mcan_read(void *opaque, hwaddr offset, unsigned size)
         if (offset == D33X_DMU_ITN) {
             return (dmu_tx_ready(s) ? D33X_DMU_TXR : 0) |
                    (dmu_read_ready(s, 0) ? D33X_DMU_RX0R : 0) |
+                   (dmu_read_ready(s, 1) ? D33X_DMU_RX1R : 0) |
                    (dmu_read_ready(s, 2) ? D33X_DMU_TXER : 0);
         }
         if (offset == D33X_DMU_DMACFG) {
@@ -450,6 +454,10 @@ static uint64_t mcan_read(void *opaque, hwaddr offset, unsigned size)
         if (offset >= D33X_DMU_RX0_ELEMENT &&
             offset < D33X_DMU_RX0_ELEMENT + D33X_DMU_DATA_BYTES) {
             return dmu_read_element(s, 0, offset - D33X_DMU_RX0_ELEMENT);
+        }
+        if (offset >= D33X_DMU_RX1_ELEMENT &&
+            offset < D33X_DMU_RX1_ELEMENT + D33X_DMU_DATA_BYTES) {
+            return dmu_read_element(s, 1, offset - D33X_DMU_RX1_ELEMENT);
         }
         if (offset >= D33X_DMU_TXE_ELEMENT &&
             offset < D33X_DMU_TXE_ELEMENT + 8) {
@@ -604,6 +612,7 @@ static void mcan_write(void *opaque, hwaddr offset, uint64_t value,
         if (config) {
             s->reg[RXESC / 4] = value;
             s->dmu_read_words[0] = 0;
+            s->dmu_read_words[1] = 0;
         }
         break;
     }
@@ -703,7 +712,7 @@ static int mcan_post_load(void *opaque, int version)
             return -EINVAL;
         }
         if (s->dmu_read_words[fifo] &&
-            (fifo == 1 || !s->fifo[fifo].count ||
+            (!s->fifo[fifo].count ||
              !(s->dmu_config & D33X_DMU_DTPEN) ||
              s->dmu_read_words[fifo] >= dmu_element_bytes(s, fifo) / 4)) {
             return -EINVAL;

@@ -199,8 +199,13 @@ static void wait_for_migration(QTestState *qts)
     g_error("Timed out waiting for ArtInChip CAN migration");
 }
 
-static void test_d33x_dmu_migration(void)
+static void test_d33x_dmu_migration(gconstpointer opaque)
 {
+    bool fifo1 = GPOINTER_TO_UINT(opaque);
+    unsigned window = fifo1 ? 0x300 : 0x280;
+    unsigned status = fifo1 ? 0xb4 : 0xa4;
+    unsigned ready = fifo1 ? BIT(2) : BIT(1);
+    unsigned size = fifo1 ? 12 : 64;
     const uint64_t mcan = 0x102c0000;
     const uint64_t peer = 0x102c1000;
     const uint64_t clock = 0x18020450;
@@ -219,18 +224,26 @@ static void test_d33x_dmu_migration(void)
     qtest_writel(source, clock + 4, CLOCK_GATES | CLOCK_RESET_N);
     mcan_configure(source, mcan, 0);
     mcan_configure(source, peer, 0x1000);
+    if (fifo1) {
+        qtest_writel(source, peer + 0x18, 0x301);
+        qtest_writel(source, peer + 0x18, 0x303);
+        qtest_writel(source, peer + 0x80, BIT(4));
+        qtest_writel(source, peer + 0xb0, BIT(16) | 0x1400);
+        qtest_writel(source, peer + 0xbc, 0x17);
+        qtest_writel(source, peer + 0x18, 0x300);
+    }
     qtest_writel(source, mcan + 0x3e0, BIT(10) | BIT(9));
     qtest_writel(source, peer + 0x3e0, BIT(10) | BIT(9));
     qtest_writel(source, mcan + 0x200, 0x123 << 18);
     qtest_writel(source, mcan + 0x204, BIT(23) | (1 << 16));
     qtest_writel(source, mcan + 0x208, 0x99);
     g_assert_cmphex(qtest_readl(source, mcan + 0x380), ==, 0x123 << 18);
-    g_assert_cmphex(qtest_readl(source, peer + 0x280), ==, 0x123 << 18);
-    g_assert_cmphex(qtest_readl(source, peer + 0x284), ==, BIT(31) | BIT(16));
+    g_assert_cmphex(qtest_readl(source, peer + window), ==, 0x123 << 18);
+    g_assert_cmphex(qtest_readl(source, peer + window + 4), ==, BIT(31) | BIT(16));
     qtest_writel(source, mcan + 0x200, 0x321 << 18);
     qtest_writel(source, mcan + 0x204, 5 << 16);
     qtest_writel(source, mcan + 0x208, 0x44332211);
-    g_assert_cmphex(qtest_readl(source, peer + 0xa4) & 0x7f, ==, 1);
+    g_assert_cmphex(qtest_readl(source, peer + status) & 0x7f, ==, 1);
 
     qtest_qmp_assert_success(source, "{'execute':'migrate',"
                              "'arguments':{'uri':%s}}", uri);
@@ -242,18 +255,19 @@ static void test_d33x_dmu_migration(void)
     g_assert_cmphex(qtest_readl(target, mcan + 0x3e0), ==, BIT(10) | BIT(9));
     g_assert_cmphex(qtest_readl(target, mcan + 0x384), ==, BIT(22) | BIT(16));
     g_assert_cmphex(qtest_readl(target, mcan + 0x3c4), ==, 1);
-    g_assert_cmphex(qtest_readl(target, peer + 0x288), ==, 0x99);
-    for (unsigned offset = 4; offset < 64; offset += 4) {
-        g_assert_cmphex(qtest_readl(target, peer + 0x3c4), ==, 3);
-        g_assert_cmphex(qtest_readl(target, peer + 0x288 + offset), ==, 0);
+    g_assert_cmphex(qtest_readl(target, peer + window + 8), ==, 0x99);
+    for (unsigned offset = 4; offset < size; offset += 4) {
+        g_assert_cmphex(qtest_readl(target, peer + 0x3c4), ==, 1 | ready);
+        g_assert_cmphex(qtest_readl(target, peer + window + 8 + offset), ==, 0);
     }
     g_assert_cmphex(qtest_readl(target, peer + 0x3c4), ==, 1);
-    g_assert_cmphex(qtest_readl(target, peer + 0xa4) & 0x7f, ==, 0);
+    g_assert_cmphex(qtest_readl(target, peer + status) & 0x7f, ==, 0);
     qtest_writel(target, mcan + 0x20c, 0xffffff55);
-    g_assert_cmphex(qtest_readl(target, peer + 0xa4) & 0x7f, ==, 1);
-    g_assert_cmphex(qtest_readl(target, ram + 0x1100), ==, 0x321 << 18);
-    g_assert_cmphex(qtest_readl(target, ram + 0x1108), ==, 0x44332211);
-    g_assert_cmphex(qtest_readl(target, ram + 0x110c), ==, 0x55);
+    g_assert_cmphex(qtest_readl(target, peer + status) & 0x7f, ==, 1);
+    uint64_t entry = ram + (fifo1 ? 0x1400 : 0x1100);
+    g_assert_cmphex(qtest_readl(target, entry), ==, 0x321 << 18);
+    g_assert_cmphex(qtest_readl(target, entry + 8), ==, 0x44332211);
+    g_assert_cmphex(qtest_readl(target, entry + 12), ==, 0x55);
 
     qtest_quit(target);
     qtest_quit(source);
@@ -267,8 +281,10 @@ int main(int argc, char **argv)
         qtest_add_func("/artinchip-d12p/canfd-v10", test_d12p_canfd);
     } else {
         qtest_add_func("/artinchip-d33x/mcan-dmu-pio", test_d33x_dmu);
-        qtest_add_func("/artinchip-d33x/mcan-dmu-migration",
-                       test_d33x_dmu_migration);
+        qtest_add_data_func("/artinchip-d33x/mcan-dmu-migration", NULL,
+                            test_d33x_dmu_migration);
+        qtest_add_data_func("/artinchip-d33x/mcan-dmu-rx1-migration",
+                            GUINT_TO_POINTER(1), test_d33x_dmu_migration);
     }
     return g_test_run();
 }
