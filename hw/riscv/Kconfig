@@ -32,6 +32,8 @@ config ARTINCHIP_D213
     select ARTINCHIP_DVP
     select ARTINCHIP_DMA
     select ARTINCHIP_EPWM
+    select ARTINCHIP_PWM
+    select ARTINCHIP_QEP
     select ARTINCHIP_GE
     select ARTINCHIP_GMAC
     select ARTINCHIP_GPIO
@@ -71,6 +73,9 @@ config ARTINCHIP_D13X_DEMO88
     select ARTINCHIP_DE
     select ARTINCHIP_DMA
     select ARTINCHIP_DVP
+    select ARTINCHIP_EPWM
+    select ARTINCHIP_PWM
+    select ARTINCHIP_QEP
     select ARTINCHIP_GE
     select ARTINCHIP_GMAC
     select ARTINCHIP_GPIO
@@ -114,6 +119,8 @@ config ARTINCHIP_D126
     select ARTINCHIP_DMA
     select ARTINCHIP_DSI
     select ARTINCHIP_DVP
+    select ARTINCHIP_EPWM
+    select ARTINCHIP_QEP
     select ARTINCHIP_GE
     select ARTINCHIP_GPIO
     select ARTINCHIP_GPAI
@@ -181,6 +188,7 @@ config ARTINCHIP_D33X_DEMO132
     select ARTINCHIP_WRI
     select ARTINCHIP_XPWM
     select ARTINCHIP_EPWM
+    select ARTINCHIP_QEP
     select ARTINCHIP_SID
     select CPU_CLUSTER
     select DEVICE_TREE

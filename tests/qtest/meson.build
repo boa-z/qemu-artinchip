@@ -319,7 +319,8 @@ qtests_s390x = \
 qtests_riscv32 = \
   (config_all_devices.has_key('CONFIG_ARTINCHIP_D126') or
    config_all_devices.has_key('CONFIG_ARTINCHIP_D13X_DEMO88') ?
-   ['artinchip-i2s-migration-test', 'artinchip-capture-test'] : []) + \
+   ['artinchip-i2s-migration-test', 'artinchip-capture-test',
+    'artinchip-epwm-test', 'artinchip-pwm-test', 'artinchip-qep-test'] : []) + \
   (config_all_devices.has_key('CONFIG_ARTINCHIP_D126') ?
    ['artinchip-d126-test', 'artinchip-can-test'] : []) + \
   (config_all_devices.has_key('CONFIG_ARTINCHIP_D13X_DEMO88') ?
@@ -329,10 +330,14 @@ qtests_riscv32 = \
 qtests_riscv64 = ['riscv-csr-test'] + \
   (config_all_devices.has_key('CONFIG_SIFIVE_U') and
    config_all_devices.has_key('CONFIG_SSI_W25N01GV') ? ['w25n01gv-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_ARTINCHIP_D213') or
+   config_all_devices.has_key('CONFIG_ARTINCHIP_D33X_DEMO132') ?
+   ['artinchip-pwm-test', 'artinchip-qep-test'] : []) + \
   (config_all_devices.has_key('CONFIG_ARTINCHIP_D213') ?
    ['artinchip-d213-test'] : []) + \
   (config_all_devices.has_key('CONFIG_ARTINCHIP_D33X_DEMO132') ?
-   ['artinchip-d33x-test', 'artinchip-capture-test', 'artinchip-can-test'] : []) + \
+   ['artinchip-d33x-test', 'artinchip-capture-test',
+    'artinchip-can-test', 'artinchip-epwm-test'] : []) + \
   (unpack_edk2_blobs ? ['bios-tables-test'] : []) + \
   (config_all_devices.has_key('CONFIG_IOMMU_TESTDEV') and
    config_all_devices.has_key('CONFIG_RISCV_IOMMU') ?

@@ -369,8 +369,11 @@ static void test_dma_fill(void)
     qtest_quit(qts);
 }
 
-static void test_psadc_channel_dma(void)
+static void test_psadc_channel_dma(gconstpointer opaque)
 {
+    bool epwm_trigger = GPOINTER_TO_UINT(opaque);
+    const uint32_t epwm = 0x18200000;
+    const uint32_t pwmcs = 0x1820f000;
     const uint32_t descriptor = PSRAM_BASE + 0x100;
     const uint32_t destination = PSRAM_BASE + 0x200;
     const uint32_t nodes[] = { 0x96, 0x39 };
@@ -392,6 +395,14 @@ static void test_psadc_channel_dma(void)
     qtest_writel(qts, CMU_DMA, 0x3000);
     qtest_writel(qts, CMU_PSADC, 0x3100);
     qtest_writel(qts, DMA_INT_ENABLE, BIT(2));
+    if (epwm_trigger) {
+        qtest_writel(qts, 0x18020004, 0x80151800);
+        qtest_writel(qts, 0x18020240, 5);
+        qtest_writel(qts, 0x18020814, 0x3100);
+        qtest_writel(qts, epwm, 1999);
+        qtest_writel(qts, epwm + 0x0c, 0);
+        qtest_writel(qts, pwmcs + 0x20, 1);
+    }
 
     for (unsigned queue = 0; queue < ARRAY_SIZE(nodes); queue++) {
         uint32_t fifo_control = PSADC_FCR1 + 4 * queue;
@@ -417,7 +428,21 @@ static void test_psadc_channel_dma(void)
         qtest_clock_step(qts, 2000);
         g_assert_cmpuint(qtest_readl(qts, DMA_LEFT), ==, 8);
         qtest_writel(qts, PSADC_MCR, 0x2f01 | BIT(18 + 8 * queue) |
-                     BIT(22 + 8 * queue));
+                     BIT((epwm_trigger ? 20 : 22) + 8 * queue));
+        if (epwm_trigger) {
+            unsigned shift = 8 + 4 * queue;
+
+            qtest_writel(qts, epwm + 0x58, 9 << shift);
+            qtest_writel(qts, epwm + 0x5c, 1 << shift);
+            qtest_writel(qts, pwmcs + 0x14, 1);
+            for (unsigned tick = 0; tick < 200 &&
+                 !qtest_readl(qts, epwm + 0x60); tick++) {
+                qtest_clock_step(qts, 100);
+            }
+            g_assert_cmphex(qtest_readl(qts, epwm + 0x60), ==, BIT(2 + queue));
+            qtest_writel(qts, pwmcs + 0x14, 0);
+            qtest_writel(qts, epwm + 0x64, BIT(2 + queue));
+        }
         qtest_clock_step(qts, 12000);
         g_assert_cmphex(qtest_readl(qts, destination), ==, expected[queue][0]);
         g_assert_cmphex(qtest_readl(qts, destination + 4), ==,
@@ -2341,8 +2366,10 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-demo88/nor-xip", test_nor_xip);
     qtest_add_func("/artinchip-demo88/nand-bit-mode", test_nand_bit_mode);
     qtest_add_func("/artinchip-demo88/udc-pio", test_udc_pio);
-    qtest_add_func("/artinchip-demo88/psadc-channel-dma",
-                   test_psadc_channel_dma);
+    qtest_add_data_func("/artinchip-demo88/psadc-channel-dma", NULL,
+                        test_psadc_channel_dma);
+    qtest_add_data_func("/artinchip-demo88/epwm-psadc-dma", GUINT_TO_POINTER(1),
+                        test_psadc_channel_dma);
     for (unsigned index = 0; index < 4; index++) {
         g_autofree char *name = g_strdup_printf("/artinchip-demo88/qspi/%u-dma",
                                                 index);
