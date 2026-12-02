@@ -150,8 +150,9 @@ was used. Real-board comparison for these paths remains unverified.
        and SPI ENC missing.
    * - Processor domains
      - C906, PLIC and CLINT.
-     - Dual C907 and experimental E907. Mailbox QTest. Original E907
-       interrupt-stack initialization and stock RPMsg recovery remain open.
+     - Dual C907 and experimental E907. SDK Linux and a diagnostic E907
+       peer exchange 44 RPMsg echoes across three attachments. Original
+       E907 interrupt-stack initialization and stock RPMsg recovery remain open.
      - E907FD, CLIC and CORET.
      - E907F, CLIC and CORET.
 
@@ -242,8 +243,10 @@ The capture tests use a synthetic UYVY source and verify exact NV12
 bytes in guest memory, frame buffer changes, error IRQ and reset.
 The D12P v2.2 SDK HAL programs separate luma and chroma addresses.
 The NV16 functional test checks both planes, stride padding and the
-capture interrupt status. Physical sensor timing and migration with an
-active video input backend remain unverified.
+capture interrupt status. The D12P and D33x migration fixtures transfer
+part of a frame, resume feeding bytes on the destination and compare the
+completed frame in guest RAM. Physical sensor timing and continuity of an
+external camera stream across host migration remain unverified.
 
 The standalone RTP and D126 codec QTests use the same build directory
 as the Meson QTests. From the QEMU source directory run::
@@ -256,6 +259,27 @@ in addition to clock gating, reset and DMA completion and error IRQs.
 
 Validation snapshot
 -------------------
+
+The software data-path regression used both RISC-V system builds. The
+board QTest binaries passed 35 D12P, 47 D13x, 72 D21x and 79 D33x cases.
+The functional suites passed 5, 16, 19 and 24 cases respectively, including
+the SDK and diagnostic paths distinguished in the machine chapters. The
+standalone ARM GT911 fixture passed seven cases and the SiFive U NAND
+fixture passed eleven. CPU functional coverage included 27 C9xx cases,
+one C907FD case and two E907FD cases.
+
+With ASan and UBSan enabled and leak detection disabled, the QEP, capture,
+CAN and stand-alone NAND fixtures passed on their applicable targets.
+The D33x board fixture passed 78 cases in this build, which omitted the
+optional AVC backend. D12P SDK CAN FD and NV16 capture and the D33x
+diagnostic hart mailbox passed under instrumentation. D13x NOR reset and
+D21x guest ROM entry into the stock RT-Thread PBP also passed. Two instrumented
+firmware runs exceeded a separate 300-second deadline. D13x Demo88 NOR
+reached Luban-Lite and reported MJPEG decoder errors before the expected
+shell prompt (this build also lacks the JPEG backend). D21x RT-Thread
+reached NFTL remapping; a second run with a 480-second deadline reached
+the same message without the shell prompt. Both shell tests passed in
+the ordinary build.
 
 * **PASS** PWMCS QTests on RV32 and RV64 cover timed PWM edges, dead
   time, FAULT, EPWM11-to-CAP, EPWM-to-PSADC DMA samples, CAP wrap and
