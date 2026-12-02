@@ -1944,6 +1944,7 @@ F: hw/input/artinchip_rtp.c
 F: include/hw/input/artinchip_rtp.h
 F: tests/qtest/artinchip-can-test.c
 F: tests/qtest/artinchip-capture-test.c
+F: tests/qtest/artinchip-migration.[ch]
 F: tests/qtest/artinchip_rtp.py
 
 ArtInChip D33x machines (downstream)
@@ -1959,10 +1960,13 @@ F: include/hw/riscv/artinchip_d33x*.h
 F: include/hw/riscv/riscv_thead_sysmap.h
 F: tests/functional/riscv64/test_artinchip_d33x.py
 F: tests/qtest/artinchip-d33x-test.c
+F: tests/qtest/artinchip-d33x-ddr-test.c
+F: scripts/artinchip-d33x-rt.gdb
 
 ArtInChip Boot ROM and SDK image tools (downstream)
 S: Odd Fixes
 F: docs/system/riscv/artinchip.rst
+F: include/hw/riscv/artinchip_nand_boot.h
 F: pc-bios/artinchip-*-rom.bin
 F: roms/artinchip/
 F: scripts/artinchip-*-nand.py

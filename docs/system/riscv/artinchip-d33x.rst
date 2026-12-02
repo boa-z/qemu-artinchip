@@ -763,6 +763,10 @@ result values from a QEMU/GDB boot experiment. The values, including ZQ
 result ``0x0f0f0505``, have no physical calibration or timing validation.
 Other DDR configurations and PBP2 revisions require separate validation.
 Use the same replay setting on both ends of a migration.
+DDR migration version 4 checks the setting even while idle. A destination
+with replay disabled also rejects a version 3 stream with training in
+progress. An idle version 3 stream carries no source policy. The DDR QTest
+migrates after ZQ and continues training on the destination.
 
 Validation status
 -----------------
@@ -985,6 +989,16 @@ and the CLIC3 and CLIC7 pending/control bytes at ``0x2080100c`` and
 ``0x2080101c``. The lowest-effort board sample would include the same
 registers before the first compare write and at MIE and vector entry,
 plus SP, ``mscratch`` and the relative PM/main entry order.
+
+Source ``scripts/artinchip-d33x-rt.gdb`` and run ``d33x-rt-sample`` at
+each stop. In a three-hart Demo132 NAND replay with the executable ROM,
+the main entry breakpoint fired while the PM entry breakpoint was still
+armed. PRCM contained ``0x40100000``. Before MIE the four CLIC bytes
+(pending, enable, attribute, control) were ``01 01 c3 1f`` for source 3
+and ``01 01 c1 1f`` for source 7. At the source 7 vector, ``mcause`` was
+``0xb8000007`` and ``mintstatus`` changed from zero to ``0x1f000000``.
+The pre-MIE SP had moved to ``mscratch``. Compare these points on a D33x
+board before changing the modeled interrupt priority or reset state.
 
 The SDK Linux remoteproc driver registers the RT core as already booted
 and detached. Its start, stop and attach callbacks return without

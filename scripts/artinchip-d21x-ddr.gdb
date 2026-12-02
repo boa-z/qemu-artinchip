@@ -46,3 +46,13 @@ define d21x-ddr-rtthread
   d21x-stage 0x10566c
   d21x-lanes
 end
+
+define d21x-clock-result
+  thbreak *$arg0
+  continue
+  if $pc != $arg0
+    python raise gdb.GdbError('Unexpected stop before the clock callback returned')
+  end
+  printf "PC=%#lx callback result=%#x ROM date bytes:\n", $pc, (unsigned int)$a0
+  x/10cb 0x60
+end
