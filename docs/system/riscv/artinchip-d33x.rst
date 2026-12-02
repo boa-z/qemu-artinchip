@@ -1043,6 +1043,23 @@ discovery timeout the test records the remoteproc state, FIFO counts and
 IRQ status from both mailbox ports. These reads leave queued words in
 place for comparison with a hardware trace.
 
+Use ``-trace 'artinchip_mbox_*' -D mailbox.log`` to capture FIFO transfers,
+IRQ status reads and W1C writes. Port 0 is the AP aperture and port 1 is
+the RT aperture. To investigate a missing AP transmit acknowledgement,
+record the AP status read with bit 3 set, the next AP WCOMP, the RT RCOMP
+and the AP W1C mask. The SDK v1.1 handler calls ``mbox_chan_txdone()``
+before clearing the captured status. That callback can submit a queued
+word immediately. In four traced runs of the diagnostic peer test, three
+completed both reattachments. In the failed run the RT read kick 1, the
+AP read status ``0x109`` and wrote kick 0, and the RT consumed kick 0
+before the AP wrote W1C ``0x109``. This cleared the acknowledgement for
+both kicks. Linux timed out, the trace contained no subsequent AP WCOMP
+for ``stop``, and both FIFOs were empty at the failed channel discovery.
+AP IRQ status was ``0x100``. Compare the same ordering on hardware using
+an instruction or bus trace to establish whether silicon retains the
+second bit-3 event. The completion replay option handles bit 11 and
+leaves bit 3 unchanged.
+
 For a hardware comparison of completion coalescing, have the RT core
 queue five WCOMP writes before the AP services its IRQ. Record MB_FIFO_CSR,
 MB_IRQ_STAS and the IRQ line on the AP before servicing the interrupt,

@@ -476,3 +476,9 @@ tt_atlantis_prcm_read(uint32_t domain, uint64_t offset, uint64_t data) "domain 0
 tt_atlantis_prcm_write(uint32_t domain, uint64_t offset, uint64_t data) "domain 0x%02x offset 0x%" PRIx64 " data 0x%" PRIx64
 # artinchip_ce.c
 artinchip_ce_task(unsigned alg, uint32_t addr, unsigned error) "algorithm 0x%02x descriptor 0x%08" PRIx32 " error 0x%02x"
+
+# artinchip_mbox.c
+artinchip_mbox_send(unsigned port, bool complete, uint32_t word, unsigned queued) "port=%u complete=%d word=0x%08" PRIx32 " queued_before=%u"
+artinchip_mbox_receive(unsigned port, bool complete, uint32_t word, unsigned queued) "port=%u complete=%d word=0x%08" PRIx32 " queued_after=%u"
+artinchip_mbox_irq_status(unsigned port, uint32_t status) "port=%u status=0x%03" PRIx32
+artinchip_mbox_irq_clear(unsigned port, uint32_t mask, uint32_t status) "port=%u mask=0x%03" PRIx32 " status_before=0x%03" PRIx32
