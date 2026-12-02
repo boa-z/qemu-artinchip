@@ -6,6 +6,7 @@
 #include "hw/core/sysbus.h"
 #include "hw/misc/artinchip_mbox.h"
 #include "migration/vmstate.h"
+#include "trace.h"
 
 #define MBOX_DEPTH 32
 #define MBOX_CTL 0x00
@@ -53,6 +54,13 @@ struct ArtInChipMbox {
     ArtInChipMboxPort port[2];
     uint32_t replay_completions;
 };
+
+static unsigned mbox_port_index(ArtInChipMboxPort *port)
+{
+    ArtInChipMbox *s = ARTINCHIP_MBOX(memory_region_owner(&port->mmio));
+
+    return port - s->port;
+}
 
 static void mbox_update_irq(ArtInChipMboxPort *port)
 {
@@ -138,6 +146,7 @@ static uint32_t mbox_receive(ArtInChipMboxPort *dest, bool complete)
 static uint64_t mbox_read(void *opaque, hwaddr offset, unsigned size)
 {
     ArtInChipMboxPort *port = opaque;
+    uint32_t value;
 
     switch (offset) {
     case MBOX_CTL:
@@ -147,10 +156,16 @@ static uint64_t mbox_read(void *opaque, hwaddr offset, unsigned size)
     case MBOX_IRQ_EN:
         return port->irq_en;
     case MBOX_IRQ_STATUS:
+        trace_artinchip_mbox_irq_status(mbox_port_index(port),
+                                        port->irq_status);
         return port->irq_status;
     case MBOX_RMSG:
     case MBOX_RCOMP:
-        return mbox_receive(port, offset == MBOX_RCOMP);
+        value = mbox_receive(port, offset == MBOX_RCOMP);
+        trace_artinchip_mbox_receive(mbox_port_index(port),
+                                     offset == MBOX_RCOMP, value,
+                                     port->peer->count);
+        return value;
     case MBOX_VERSION:
         return 0x101;
     default:
@@ -185,6 +200,7 @@ static void mbox_write(void *opaque, hwaddr offset, uint64_t value, unsigned siz
         port->irq_en = value & MBOX_IRQ_MASK;
         break;
     case MBOX_IRQ_STATUS:
+        trace_artinchip_mbox_irq_clear(port - s->port, value, port->irq_status);
         port->irq_status &= ~value;
         if (s->replay_completions && (value & MBOX_TX_COMPLETE) &&
             port->peer->queued_completions) {
@@ -193,6 +209,8 @@ static void mbox_write(void *opaque, hwaddr offset, uint64_t value, unsigned siz
         break;
     case MBOX_WMSG:
     case MBOX_WCOMP:
+        trace_artinchip_mbox_send(port - s->port, offset == MBOX_WCOMP,
+                                  value, port->count);
         mbox_send(port, value, offset == MBOX_WCOMP);
         break;
     default:
