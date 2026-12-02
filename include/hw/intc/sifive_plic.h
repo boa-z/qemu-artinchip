@@ -58,6 +58,7 @@ struct SiFivePLICState {
     uint32_t *pending;
     uint32_t *claimed;
     uint32_t *enable;
+    uint32_t *input_level;
 
     /* config */
     char *hart_config;
@@ -83,5 +84,6 @@ DeviceState *sifive_plic_create(MemoryRegion *container,
     uint32_t pending_base, uint32_t enable_base,
     uint32_t enable_stride, uint32_t context_base,
     uint32_t context_stride, uint32_t aperture_size);
+void sifive_plic_enable_level_sensitive(DeviceState *dev);
 
 #endif

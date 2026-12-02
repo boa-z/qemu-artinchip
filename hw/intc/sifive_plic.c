@@ -246,6 +246,11 @@ static void sifive_plic_write(void *opaque, hwaddr addr, uint64_t value,
         } else if (contextid == 4) {
             if (value < plic->num_sources) {
                 sifive_plic_set_claimed(plic, value, false);
+                if (plic->input_level &&
+                    (qatomic_read(&plic->input_level[value >> 5]) &
+                     (1U << (value & 31)))) {
+                    sifive_plic_set_pending(plic, value, true);
+                }
                 sifive_plic_update(plic);
             }
         } else {
@@ -280,6 +285,9 @@ static void sifive_plic_reset(DeviceState *dev)
     memset(s->pending, 0, sizeof(uint32_t) * s->bitfield_words);
     memset(s->claimed, 0, sizeof(uint32_t) * s->bitfield_words);
     memset(s->enable, 0, sizeof(uint32_t) * s->num_enables);
+    if (s->input_level) {
+        memset(s->input_level, 0, sizeof(uint32_t) * s->bitfield_words);
+    }
 
     for (i = 0; i < s->num_harts; i++) {
         qemu_set_irq(s->m_external_irqs[i], 0);
@@ -354,10 +362,26 @@ static void sifive_plic_irq_request(void *opaque, int irq, int level)
 {
     SiFivePLICState *s = opaque;
 
+    if (s->input_level) {
+        uint32_t mask = 1U << (irq & 31);
+
+        atomic_set_masked(&s->input_level[irq >> 5], mask, -!!level);
+        if (qatomic_read(&s->claimed[irq >> 5]) & mask) {
+            return;
+        }
+    }
     if (level > 0) {
         sifive_plic_set_pending(s, irq, true);
         sifive_plic_update(s);
     }
+}
+
+void sifive_plic_enable_level_sensitive(DeviceState *dev)
+{
+    SiFivePLICState *s = SIFIVE_PLIC(dev);
+
+    assert(!s->input_level);
+    s->input_level = g_new0(uint32_t, s->bitfield_words);
 }
 
 static void sifive_plic_realize(DeviceState *dev, Error **errp)
@@ -409,6 +433,31 @@ static void sifive_plic_realize(DeviceState *dev, Error **errp)
     msi_nonbroken = true;
 }
 
+static bool sifive_plic_input_level_needed(void *opaque)
+{
+    SiFivePLICState *s = opaque;
+
+    return s->input_level != NULL;
+}
+
+static int sifive_plic_input_level_pre_load(void *opaque)
+{
+    return sifive_plic_input_level_needed(opaque) ? 0 : -EINVAL;
+}
+
+static const VMStateDescription vmstate_sifive_plic_input_level = {
+    .name = "riscv_sifive_plic/input-level",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = sifive_plic_input_level_needed,
+    .pre_load = sifive_plic_input_level_pre_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_VARRAY_UINT32(input_level, SiFivePLICState, bitfield_words, 0,
+                              vmstate_info_uint32, uint32_t),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_sifive_plic = {
     .name = "riscv_sifive_plic",
     .version_id = 1,
@@ -427,7 +476,11 @@ static const VMStateDescription vmstate_sifive_plic = {
             VMSTATE_VARRAY_UINT32(enable, SiFivePLICState, num_enables, 0,
                                   vmstate_info_uint32, uint32_t),
             VMSTATE_END_OF_LIST()
-        }
+        },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_sifive_plic_input_level,
+        NULL
+    },
 };
 
 static const Property sifive_plic_properties[] = {
@@ -456,10 +509,18 @@ static void sifive_plic_class_init(ObjectClass *klass, const void *data)
     dc->vmsd = &vmstate_sifive_plic;
 }
 
+static void sifive_plic_finalize(Object *obj)
+{
+    SiFivePLICState *s = SIFIVE_PLIC(obj);
+
+    g_free(s->input_level);
+}
+
 static const TypeInfo sifive_plic_info = {
     .name          = TYPE_SIFIVE_PLIC,
     .parent        = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(SiFivePLICState),
+    .instance_finalize = sifive_plic_finalize,
     .class_init    = sifive_plic_class_init,
 };
 
