@@ -547,7 +547,9 @@ static void qep_write(void *opaque, hwaddr offset, uint64_t value,
         regs[reg / 4] = value & 0x3f78;
         break;
     case QEP_CAPTURE_CTRL:
-        qep_capture_snapshot(s, index);
+        if ((regs[reg / 4] ^ value) & (QEP_CAPTURE_ENABLE | 0x70)) {
+            qep_capture_snapshot(s, index);
+        }
         if ((regs[reg / 4] ^ value) & 0x800f) {
             ch->distance = 0;
             ch->delta_direction_error = false;
@@ -611,6 +613,9 @@ static void qep_gate(void *opaque, int index, int level)
 {
     ArtInChipQEPState *s = opaque;
 
+    if (!!(s->enabled & BIT(index)) == !!level) {
+        return;
+    }
     qep_capture_snapshot(s, index);
     s->enabled = deposit32(s->enabled, index, 1, !!level);
     qep_irq(s);
@@ -645,7 +650,9 @@ static void qep_global_write(void *opaque, hwaddr offset, uint64_t value,
     }
     if (offset == QEP_GLOBAL_CLOCK) {
         for (unsigned index = 0; index < s->channels; index++) {
-            qep_capture_snapshot(s, index);
+            if ((s->enabled ^ value) & BIT(index)) {
+                qep_capture_snapshot(s, index);
+            }
         }
         s->enabled = value & MAKE_64BIT_MASK(0, s->channels);
     } else if (offset == QEP_GLOBAL_RESET) {

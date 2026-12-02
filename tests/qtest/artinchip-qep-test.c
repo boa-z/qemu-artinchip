@@ -26,6 +26,7 @@
 #define QEP_IRQ_FLAGS 0x40
 #define QEP_IRQ_CLEAR 0x44
 #define QEP_STATUS 0x4c
+#define QEP_CAPTURE_TIMER 0x50
 #define QEP_CAPTURE_DELTA 0x54
 #define QEP_CAPTURE_DELTA_LATCH 0x5c
 #define QEP_INPUT_CTRL 0x68
@@ -101,6 +102,30 @@ static void test_d13x_qep(void)
     qtest_writel(qts, PWMCS_CMU, 0x3100);
     g_assert_cmpuint(qtest_readl(qts, base), ==, 0);
     g_assert_cmpuint(qtest_readl(qts, D13X_PWMCS + QEP_GLOBAL_CLOCK), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_d13x_capture_clock(void)
+{
+    const uint32_t base = D13X_PWMCS + QEP_CHANNEL(0);
+    const uint32_t gate = D13X_PWMCS + QEP_GLOBAL_CLOCK;
+    QTestState *qts = qtest_init("-M artinchip-d13x-d133cbv-nor -bios none");
+
+    enable_d13x(qts);
+    qtest_writel(qts, gate, BIT(0));
+    qtest_writel(qts, base + QEP_CAPTURE_CTRL, BIT(15) | (2 << 4));
+    for (unsigned tick = 0; tick < 8; tick++) {
+        qtest_clock_step(qts, 10);
+        qtest_writel(qts, gate, BIT(0) | ((tick & 1) << 1));
+        qtest_writel(qts, base + QEP_CAPTURE_CTRL, BIT(15) | (2 << 4));
+    }
+    g_assert_cmpuint(qtest_readl(qts, base + QEP_CAPTURE_TIMER), ==, 2);
+    qtest_writel(qts, gate, 0);
+    qtest_clock_step(qts, 160);
+    g_assert_cmpuint(qtest_readl(qts, base + QEP_CAPTURE_TIMER), ==, 2);
+    qtest_writel(qts, gate, BIT(0));
+    qtest_clock_step(qts, 40);
+    g_assert_cmpuint(qtest_readl(qts, base + QEP_CAPTURE_TIMER), ==, 3);
     qtest_quit(qts);
 }
 
@@ -321,6 +346,8 @@ int main(int argc, char **argv)
     if (!strcmp(qtest_get_arch(), "riscv32")) {
         if (qtest_has_machine("artinchip-d13x-d133cbv-nor")) {
             qtest_add_func("artinchip-d13x/qep-gpio", test_d13x_qep);
+            qtest_add_func("artinchip-d13x/qep-capture-clock",
+                           test_d13x_capture_clock);
             qtest_add_func("artinchip-d13x/qep-migration",
                             test_d13x_qep_migration);
         }
