@@ -139,8 +139,9 @@ Model coverage
      - QTest filtered capture events and CLIC, NV12 pixel DMA from a
        synthetic video source, and RTP sampling, IRQ and DMA request 49.
        With ``QEMU_TEST_LUBAN_LITE`` pointing to the SDK checkout, the
-       functional suite builds its unmodified DVP v2 HAL and checks a
-       complete NV16 capture against known input bytes in both planes.
+       functional suite builds its unmodified DVP v2 HAL and captures two
+       successive NV16 frames into separate buffer pairs with a single
+       capture start. It compares both planes and their stride padding.
      - Board-level capture timing, camera input and resistive touch
        have yet to be compared against hardware.
    * - GPIO, PINMUX, I2C
