@@ -1,0 +1,132 @@
+.. SPDX-License-Identifier: GPL-2.0-or-later
+
+Winbond W25N01GV SPI NAND
+=========================
+
+Attach ``-device w25n01gv,bus=BUS,drive=nand`` to a compatible SSI bus,
+replacing ``BUS`` with the controller's bus name. For a raw NAND dump,
+specify ``-drive if=none,id=nand,format=raw,file=nand.raw``. Use
+``readonly=on`` for a write-protected backend or ``snapshot=on`` for a
+temporary writable overlay.
+
+Media layouts
+-------------
+
+The chip contains 1024 blocks of 64 pages each. Each page contains
+2048 bytes of main data followed by 64 spare (OOB) bytes. QEMU selects
+the layout from the virtual size of the block backend.
+
+.. list-table:: Storage and persistence
+   :header-rows: 1
+
+   * - Backend
+     - Page layout
+     - Program and erase
+   * - 138,412,032 bytes
+     - 2048 data + 64 OOB, interleaved on every page
+     - Data and OOB are persistent. This layout preserves spare bytes
+       from raw NAND dumps, including bad-block markers.
+   * - 134,217,728 bytes
+     - 2048 data bytes per page. OOB reads return ``0xff``.
+     - Main data is persistent. An attempt to program any zero OOB bit
+       sets the program-failure flag and leaves the entire page intact.
+   * - No ``drive`` property
+     - Initially erased data and OOB in RAM
+     - Both areas survive chip and system reset and migrate as guest RAM.
+       A new QEMU process starts with erased media.
+
+On writable media, programming clears bits and erasing restores an entire
+block to ``0xff``. Reads return the stored bytes, including zeros from
+sparse file holes. For file-backed migration, provide matching media on
+the destination using shared storage or the usual block migration setup.
+The device migration stream carries the page cache and SPI transaction
+state. Read-only backends report program and erase failure for writes
+with WEL set.
+
+To convert a raw data-only image into writable interleaved media, append
+an erased spare area to each page. This example requires a new output
+file. Factory markers that were removed when creating the source image
+require a separate original dump.
+
+.. code-block:: python
+
+   from pathlib import Path
+
+   source = Path("data.raw")
+   if source.stat().st_size != 65536 * 2048:
+       raise ValueError("expected a complete W25N01GV data image")
+   with source.open("rb") as data, open("nand.raw", "xb") as nand:
+       for page in range(65536):
+           nand.write(data.read(2048))
+           nand.write(b"\xff" * 64)
+
+Auxiliary nonvolatile storage
+-----------------------------
+
+For file-backed chips, attach a second block backend with
+``aux-drive=aux`` to store OTP pages, irreversible lock bits, and the
+bad-block management lookup table. Create a new erased auxiliary image
+with the following command and attach it with
+``-drive if=none,id=aux,format=raw,file=nand.aux``.
+
+.. code-block:: sh
+
+   python3 -c 'with open("nand.aux", "xb") as f: f.write(b"\xff" * 21504)'
+
+The raw auxiliary format occupies 42 sectors of 512 bytes. Bytes 0 to
+21119 contain ten consecutive 2112-byte OTP pages. Byte 21120 has two
+active-low lock bits: bit 0 locks the OTP pages and bit 1 locks the
+protection register. Byte 21121 holds the permanently locked protection
+register if bit 1 is clear. Bytes 21124 to 21203 store the bitwise
+complement of the 80 bytes returned by Read BBM LUT. All other bytes are
+reserved. Supply matching auxiliary storage on the migration destination
+under the same conditions as the main NAND image.
+
+Without an auxiliary backend, a file-backed chip reports failure on
+attempts to change OTP, fuse locks, or update the LUT. A read-only main
+or auxiliary backend also prevents writes to this state. A chip with
+neither backend keeps auxiliary state in RAM across resets and migration.
+
+With OTP-E set, page 0 contains sixteen copies of the 16-byte chip ID
+and its bitwise complement. The ``unique-id`` property accepts a UUID
+in standard text form and defaults to all zero bits. Page 1 contains
+three copies of the Winbond ONFI parameter page. Pages 2 to 11 contain
+the user-programmable OTP data including spare bytes. OTP reads always
+use buffered read framing. The lock procedure uses Write Enable, the
+corresponding configuration bits and an addressless Program Execute.
+SR1-L requires both SRP bits to be set. The locks survive power cycles
+when using persistent auxiliary storage.
+
+Protocol coverage and limits
+----------------------------
+
+Page Data Read fills the cache. Buffered reads can return main or spare
+bytes. Continuous reads advance through main data on successive pages.
+Program Load replaces cache contents; Random Program Load updates them.
+WEL, block protection and read-only storage are checked before changing
+media. Quad opcodes respect WP-E. SSI transfers bytes and does not model
+electrical lane widths or an external WP pin. Busy intervals use virtual
+time. Bad-block markers are ordinary persistent spare bytes on interleaved
+media. The model does not manufacture worn blocks or insert ECC errors.
+
+The twenty-entry BBM table supports A1h links and A5h readback. Relinking
+a logical block invalidates its previous entry and consumes the next
+slot. Linked blocks exchange addresses for reads, program and erase.
+Check overlapping or self-referential links and the ordering of block
+protection relative to remapping on real hardware before depending on
+the response to those operations.
+
+ECC configuration is visible. The model does not implement Winbond's
+internal parity generation, correction or wear distribution. Software
+is responsible for the vendor's page programming order and four-partial-
+program limit. There is no emulated wear counter. W25M02GV die selection
+and W25N02KV spare-area geometry and ECC reporting require different
+behavior; neither device is exposed as an alias.
+
+``w25n01gv-test`` exercises the SSI commands on SiFive U, including
+buffered and continuous reads, protected operations, OTP reopening,
+BBM exhaustion, both image layouts and migration during a cache read.
+For the command framing and status tables see the `Winbond datasheet
+<https://www.pjrc.com/tmp/winbond_w25n01gv.pdf>`_. For address exchange
+and repeated links see `Winbond application note AN0000050
+<https://du4vjmorpxp6c.cloudfront.net/winbond-application-notes/qspi-nand/an50-bad%20block-management-for-qspinand-and-octalnand-v12.pdf>`_.

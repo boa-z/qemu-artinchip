@@ -2438,6 +2438,20 @@ F: tests/qtest/fuzz-lsi53c895a-test.c
 F: tests/functional/x86_64/test_hotplug_scsi.py
 T: git https://github.com/bonzini/qemu.git scsi-next
 
+Goodix GT911 touchscreen (downstream)
+S: Odd Fixes
+F: docs/system/devices/gt911.rst
+F: hw/input/gt911.c
+F: include/hw/input/gt911.h
+F: tests/qtest/gt911-test.c
+
+Winbond W25N01GV SPI NAND (downstream)
+S: Odd Fixes
+F: docs/system/devices/w25n01gv.rst
+F: hw/block/w25n01gv.c
+F: include/hw/block/w25n01gv.h
+F: tests/qtest/w25n01gv-test.c
+
 SSI
 M: Alistair Francis <alistair@alistair23.me>
 S: Maintained
