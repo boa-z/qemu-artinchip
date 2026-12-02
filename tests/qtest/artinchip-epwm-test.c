@@ -2,8 +2,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
-#include "libqtest.h"
-#include "qobject/qdict.h"
+#include "artinchip-migration.h"
 
 #define D13X_MACHINE "artinchip-d13x-d133cbv-nor"
 #define D12P_MACHINE "artinchip-d12p-d126-demo124-nor"
@@ -160,17 +159,10 @@ static void test_d13x_epwm_fault(void)
 static void test_d13x_epwm_migration(void)
 {
     const uint64_t channel = EPWM_CHANNEL(D13X_EPWM, 11);
-    g_autofree char *directory = g_dir_make_tmp("artinchip-epwm-XXXXXX", NULL);
-    g_autofree char *socket_path = NULL;
-    g_autofree char *uri = NULL;
     const char *args = "-M " D13X_MACHINE " -bios none";
     QTestState *source;
     QTestState *target;
-    bool complete = false;
 
-    g_assert_nonnull(directory);
-    socket_path = g_build_filename(directory, "migration", NULL);
-    uri = g_strdup_printf("unix:%s", socket_path);
     source = qtest_init(args);
     target = qtest_initf("%s -incoming defer", args);
     qtest_irq_intercept_out_named(source, "/machine/soc/gpio", "pin-out");
@@ -190,24 +182,7 @@ static void test_d13x_epwm_migration(void)
     g_assert_false(qtest_get_irq(source, GPIO_PD0));
     g_assert_false(qtest_get_irq(source, GPIO_PD1));
 
-    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
-                             "'arguments':{'uri':%s}}", uri);
-    qtest_qmp_assert_success(source, "{'execute':'migrate',"
-                             "'arguments':{'uri':%s}}", uri);
-    for (unsigned attempt = 0; attempt < 300 && !complete; attempt++) {
-        QDict *reply = qtest_qmp_assert_success_ref(target,
-                                    "{'execute':'query-migrate'}");
-        const char *status = qdict_get_try_str(reply, "status");
-
-        g_assert_cmpstr(status, !=, "failed");
-        g_assert_cmpstr(status, !=, "cancelled");
-        complete = g_strcmp0(status, "completed") == 0;
-        qobject_unref(reply);
-        if (!complete) {
-            g_usleep(50000);
-        }
-    }
-    g_assert_true(complete);
+    artinchip_migrate(source, target);
 
     g_assert_cmphex(qtest_readl(target, D13X_GPIO_PD_PIN_CFG), ==, 7);
     g_assert_cmphex(qtest_readl(target, D13X_GPIO_PD_PIN_CFG + 4), ==, 7);
@@ -226,8 +201,6 @@ static void test_d13x_epwm_migration(void)
     g_assert_true(qtest_get_irq(target, GPIO_PD0));
     qtest_quit(target);
     qtest_quit(source);
-    unlink(socket_path);
-    g_assert_cmpint(rmdir(directory), ==, 0);
 }
 
 static void test_d12p_epwm(void)

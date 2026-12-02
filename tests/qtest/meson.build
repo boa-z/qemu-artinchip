@@ -444,6 +444,13 @@ if get_option('replication').allowed()
 endif
 
 qtests = {
+  'artinchip-capture-test': files('artinchip-migration.c'),
+  'artinchip-d21x-test': files('artinchip-migration.c'),
+  'artinchip-d33x-test': files('artinchip-migration.c'),
+  'artinchip-epwm-test': files('artinchip-migration.c'),
+  'artinchip-i2s-migration-test': files('artinchip-migration.c'),
+  'artinchip-pwm-test': files('artinchip-migration.c'),
+  'artinchip-qep-test': files('artinchip-migration.c'),
   'aspeed-acry-test': [files('aspeed-acry-test.c'),
                        crypto],
   'aspeed_hace-test': [files('aspeed-hace-utils.c', 'aspeed_hace-test.c'),

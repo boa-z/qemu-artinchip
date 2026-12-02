@@ -2,8 +2,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
-#include "libqtest.h"
-#include "qobject/qdict.h"
+#include "artinchip-migration.h"
 
 #define PWMCS_CMU 0x18020814
 #define D12P_PWMCS 0x11040000
@@ -129,38 +128,6 @@ static void test_d13x_capture_clock(void)
     qtest_quit(qts);
 }
 
-static void qep_migrate(QTestState *source, QTestState *target)
-{
-    g_autofree char *dir = g_dir_make_tmp("artinchip-qep-XXXXXX", NULL);
-    g_autofree char *path = NULL;
-    g_autofree char *uri = NULL;
-    bool complete = false;
-
-    g_assert_nonnull(dir);
-    path = g_build_filename(dir, "migration", NULL);
-    uri = g_strdup_printf("unix:%s", path);
-    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
-                             "'arguments':{'uri':%s}}", uri);
-    qtest_qmp_assert_success(source, "{'execute':'migrate',"
-                             "'arguments':{'uri':%s}}", uri);
-    for (unsigned attempt = 0; attempt < 300 && !complete; attempt++) {
-        QDict *reply = qtest_qmp_assert_success_ref(target,
-                                     "{'execute':'query-migrate'}");
-        const char *status = qdict_get_try_str(reply, "status");
-
-        g_assert_cmpstr(status, !=, "failed");
-        g_assert_cmpstr(status, !=, "cancelled");
-        complete = g_strcmp0(status, "completed") == 0;
-        qobject_unref(reply);
-        if (!complete) {
-            g_usleep(50000);
-        }
-    }
-    g_assert_true(complete);
-    unlink(path);
-    g_assert_cmpint(rmdir(dir), ==, 0);
-}
-
 static void test_d13x_qep_migration(void)
 {
     const uint32_t base = D13X_PWMCS + QEP_CHANNEL(9);
@@ -177,7 +144,7 @@ static void test_d13x_qep_migration(void)
     source_time = qtest_clock_step(source, 100);
     encoder(source, 9, 0, 1);
     g_assert_cmpuint(qtest_readb(source, CLIC_PENDING(27)), ==, 1);
-    qep_migrate(source, target);
+    artinchip_migrate(source, target);
     g_assert_cmpuint(qtest_readl(target, base), ==, 1);
     g_assert_cmpuint(qtest_readb(target, CLIC_PENDING(27)), ==, 1);
     qtest_clock_set(target, source_time + 150);
@@ -321,7 +288,7 @@ static void test_d33x_qep_epwm(void)
     g_assert_cmpuint(qtest_readl(qts, qep + QEP_INDEX_CAPTURE), ==, 1);
     target = qtest_init("-M artinchip-d33x-demo -bios none -nic none "
                         "-incoming defer");
-    qep_migrate(qts, target);
+    artinchip_migrate(qts, target);
     qtest_quit(qts);
     qts = target;
     g_assert_cmpuint(qtest_readl(qts, qep), ==, 2);

@@ -2,7 +2,7 @@
 
 #include "qemu/osdep.h"
 #include <glib/gstdio.h>
-#include "libqtest.h"
+#include "artinchip-migration.h"
 #include "qapi/error.h"
 #include "qemu/bitops.h"
 #include "qemu/bswap.h"
@@ -1143,36 +1143,6 @@ static void gt911_ack_report(QTestState *qts)
     qtest_writel(qts, GPIO_BASE + GPIO_IRQ_ST, 1 << 9);
 }
 
-static void d213_migrate(QTestState *source, QTestState *target)
-{
-    g_autofree char *directory = g_dir_make_tmp("d213-migrate-XXXXXX", NULL);
-    g_autofree char *socket_path = NULL;
-    g_autofree char *uri = NULL;
-
-    g_assert_nonnull(directory);
-    socket_path = g_build_filename(directory, "migration", NULL);
-    uri = g_strdup_printf("unix:%s", socket_path);
-    qtest_qmp_assert_success(target, "{'execute':'migrate-incoming',"
-                             "'arguments':{'uri':%s}}", uri);
-    qtest_qmp_assert_success(source, "{'execute':'migrate',"
-                             "'arguments':{'uri':%s}}", uri);
-    for (unsigned attempt = 0; attempt < 300; attempt++) {
-        g_autoptr(QDict) reply = qtest_qmp_assert_success_ref(
-            target, "{'execute':'query-migrate'}");
-        const char *status = qdict_get_try_str(reply, "status");
-
-        g_assert_cmpstr(status, !=, "failed");
-        g_assert_cmpstr(status, !=, "cancelled");
-        if (g_strcmp0(status, "completed") == 0) {
-            unlink(socket_path);
-            g_assert_cmpint(rmdir(directory), ==, 0);
-            return;
-        }
-        g_usleep(50000);
-    }
-    g_error("D213 migration did not complete");
-}
-
 static void test_gt911(void)
 {
     static const uint8_t id[] = { '9', '1', '1', 0 };
@@ -1225,7 +1195,7 @@ static void test_gt911(void)
         "'property':'contact-size','value':51}}");
     source_time = qtest_clock_step(qts, 1);
     target = qtest_init("-M artinchip-d21x-d213ecv-demo -incoming defer");
-    d213_migrate(qts, target);
+    artinchip_migrate(qts, target);
     qtest_quit(qts);
     qts = target;
     g_autoptr(QDict) size_reply = qtest_qmp(qts,
@@ -1880,7 +1850,7 @@ static void test_pwm_capture_migration(void)
     g_assert_cmpuint(qtest_readl(source, CAP_BASE + 0x08), ==, 24);
     g_assert_cmpuint(qtest_readl(source, CAP_BASE), ==, 48);
 
-    d213_migrate(source, target);
+    artinchip_migrate(source, target);
 
     qtest_clock_set(target, source_time + 1000);
     g_assert_cmpuint(qtest_readl(target, EPWM_BASE + 0x04), ==, 9);
