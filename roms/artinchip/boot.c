@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "boot-config.h"
+#include "../../include/hw/riscv/artinchip_nand_boot.h"
 
 #ifdef ARTINCHIP_ROM_D33X
 #include "../../include/hw/riscv/artinchip_d33x_boot.h"
@@ -26,11 +27,9 @@
 #define NAND_PAGE_BYTES 2048
 #define NAND_PAGES_PER_BLOCK 64
 #define NAND_PAGE_COUNT 65536
-#define TABLE_MAGIC 0x50434941
 #define BOOT_MAGIC 0x20434941
 #define BOOT_HEADER_BYTES 256
 #define BOOT_HEADER_VERSION 0x00010001
-#define PAGE_TABLE_ENTRIES 101
 #define PAGE_TABLE_ADDR 0x30040000
 #define IMAGE_BUFFER_ADDR 0x30040800
 #if defined(ARTINCHIP_ROM_D33X)
@@ -145,27 +144,8 @@
 #define MMIO32(address) (*(volatile uint32_t *)(address))
 #define MMIO8(address) (*(volatile uint8_t *)(address))
 
-typedef struct NandPageEntry {
-    uint32_t first;
-    uint32_t second;
-    uint32_t second_checksum;
-    uint32_t reserved;
-    uint32_t first_checksum;
-} NandPageEntry;
-
-typedef struct NandPageTable {
-    uint32_t magic;
-    uint32_t page_count;
-    uint16_t page_bytes;
-    uint8_t pages_per_block;
-    uint8_t blocks;
-    uint8_t planes;
-    uint8_t reserved[7];
-    NandPageEntry entries[PAGE_TABLE_ENTRIES];
-    uint8_t trailer[8];
-} NandPageTable;
-
-_Static_assert(sizeof(NandPageTable) == NAND_PAGE_BYTES, "NAND page table layout");
+_Static_assert(sizeof(ArtInChipNandPageTable) == NAND_PAGE_BYTES,
+               "NAND page table layout");
 
 typedef struct ImageHeader {
     uint32_t magic;
@@ -271,9 +251,9 @@ static const uint32_t nand_boot_blocks[]
     136, 392, 526, 452, 708, 810, 552, 906, 674,
 };
 
-static bool nand_table_valid(const NandPageTable *table);
+static bool nand_table_valid(const ArtInChipNandPageTable *table);
 
-static bool nand_read_table(NandPageTable *table)
+static bool nand_read_table(ArtInChipNandPageTable *table)
 {
     size_t block_count = sizeof(nand_boot_blocks) / sizeof(nand_boot_blocks[0]);
     uint8_t marker[2];
@@ -315,11 +295,11 @@ static uint32_t checksum(const void *data, size_t length)
     return sum;
 }
 
-static bool nand_table_valid(const NandPageTable *table)
+static bool nand_table_valid(const ArtInChipNandPageTable *table)
 {
-    return table->magic == TABLE_MAGIC &&
+    return table->magic == AICP_TABLE_MAGIC &&
            table->page_bytes == NAND_PAGE_BYTES && table->page_count >= 2 &&
-           table->page_count <= 2 * PAGE_TABLE_ENTRIES &&
+           table->page_count <= 2 * AICP_ENTRY_COUNT &&
            checksum(table, NAND_PAGE_BYTES) == UINT32_MAX;
 }
 
@@ -484,14 +464,14 @@ static bool d33x_mmc_read(size_t offset, void *target, size_t size)
 typedef struct D33xBootSlot {
     uint32_t source;
     size_t offset;
-    const NandPageTable *table;
+    const ArtInChipNandPageTable *table;
 } D33xBootSlot;
 
 static bool d33x_read_image(const D33xBootSlot *slot,
                            size_t length, size_t offset, void *target,
                            size_t size)
 {
-    const NandPageTable *table = slot->table;
+    const ArtInChipNandPageTable *table = slot->table;
     uint8_t *page = (uint8_t *)IMAGE_BUFFER_ADDR;
     uint8_t *out = target;
 
@@ -512,8 +492,9 @@ static bool d33x_read_image(const D33xBootSlot *slot,
     }
     while (size) {
         unsigned index = offset / NAND_PAGE_BYTES + 1;
-        const NandPageEntry *item = &table->entries[index % PAGE_TABLE_ENTRIES];
-        bool second = index >= PAGE_TABLE_ENTRIES;
+        const ArtInChipNandPageEntry *item =
+            &table->entries[index % AICP_ENTRY_COUNT];
+        bool second = index >= AICP_ENTRY_COUNT;
         uint32_t row = second ? item->second : item->first;
         uint32_t expected = second ? item->second_checksum :
                                      item->first_checksum;
@@ -559,8 +540,8 @@ static void d33x_boot(uint32_t boot_source)
 {
     bool mmc = boot_source == BOOT_SDMC0;
     bool nor = boot_source == BOOT_SPI0_NOR;
-    NandPageTable *table = boot_source == BOOT_SPI0_NAND ?
-                           (NandPageTable *)PAGE_TABLE_ADDR : NULL;
+    ArtInChipNandPageTable *table = boot_source == BOOT_SPI0_NAND ?
+                           (ArtInChipNandPageTable *)PAGE_TABLE_ADDR : NULL;
     D33xBootSlot slot = { .source = boot_source, .table = table };
     ImageHeader header;
     uint32_t *pbp = (uint32_t *)(PBP_ENTRY - AUX_HEADER_LEN);
@@ -731,7 +712,7 @@ static bool d21x_outer_header_valid(const ImageHeader *image, uint32_t capacity)
 
 static bool d21x_boot(void)
 {
-    NandPageTable *table = (void *)D21X_TABLE;
+    ArtInChipNandPageTable *table = (void *)D21X_TABLE;
 #ifdef ARTINCHIP_D21X_RUN_PBP
     uint8_t *buffer = (void *)D21X_IMAGE;
     const uint32_t *program;
@@ -754,8 +735,9 @@ static bool d21x_boot(void)
         uint32_t index = offset / NAND_PAGE_BYTES + 1;
         uint32_t used = NAND_PAGE_BYTES;
         uint8_t *page = buffer + offset;
-        const NandPageEntry *slot = &table->entries[index % PAGE_TABLE_ENTRIES];
-        bool second = index >= PAGE_TABLE_ENTRIES;
+        const ArtInChipNandPageEntry *slot =
+            &table->entries[index % AICP_ENTRY_COUNT];
+        bool second = index >= AICP_ENTRY_COUNT;
         uint32_t row = second ? slot->second : slot->first;
         uint32_t expected = second ? slot->second_checksum :
                                      slot->first_checksum;
@@ -1093,26 +1075,27 @@ static void nand_load_spl(const uint8_t *buffer, size_t length,
 
 static void nand_boot(uint8_t *buffer, bool run_pbp)
 {
-    NandPageTable *table = (NandPageTable *)PAGE_TABLE_ADDR;
+    ArtInChipNandPageTable *table = (ArtInChipNandPageTable *)PAGE_TABLE_ADDR;
 #ifndef ARTINCHIP_ROM_D12P
     const ImageHeader *pbp = (const ImageHeader *)buffer;
 #endif
     uint32_t last_checksum = 0;
 
     if (!nand_read_table(table) ||
-        table->magic != TABLE_MAGIC ||
+        table->magic != AICP_TABLE_MAGIC ||
         table->page_bytes != NAND_PAGE_BYTES ||
         table->pages_per_block != NAND_PAGES_PER_BLOCK ||
         table->planes != 1 || table->page_count < 2 ||
-        table->page_count > 2 * PAGE_TABLE_ENTRIES ||
+        table->page_count > 2 * AICP_ENTRY_COUNT ||
         checksum(table, NAND_PAGE_BYTES) != UINT32_MAX) {
         boot_print("Demo88 boot ROM: invalid NAND page table\r\n");
         return;
     }
 
     for (unsigned index = 1; index < table->page_count; index++) {
-        const NandPageEntry *item = &table->entries[index % PAGE_TABLE_ENTRIES];
-        bool second = index >= PAGE_TABLE_ENTRIES;
+        const ArtInChipNandPageEntry *item =
+            &table->entries[index % AICP_ENTRY_COUNT];
+        bool second = index >= AICP_ENTRY_COUNT;
         uint32_t page = second ? item->second : item->first;
         uint32_t expected = second ? item->second_checksum :
                                      item->first_checksum;

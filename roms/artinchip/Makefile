@@ -26,7 +26,7 @@ $(BUILD_DIR)/artinchip-d33x-nor-rom.elf: ROM_FLAGS = $(rv64) -DARTINCHIP_ROM_D33
 $(BUILD_DIR)/artinchip-d33x-mmc-rom.elf: ROM_FLAGS = $(rv64) -DARTINCHIP_ROM_D33X -DARTINCHIP_BOOT_MMC=1
 
 ROM_LD = boot.ld
-$(BUILD_DIR)/artinchip-%-rom.elf: start.S boot.c boot-config.h boot.ld Makefile
+$(BUILD_DIR)/artinchip-%-rom.elf: start.S boot.c boot-config.h boot.ld Makefile ../../include/hw/riscv/artinchip_nand_boot.h
 	mkdir -p $(BUILD_DIR)
 	$(CROSS_COMPILE)gcc $(ROM_FLAGS) -Os -ffreestanding -fno-pie \
 		-fno-stack-protector -nostdlib -static -Wl,--build-id=none \
