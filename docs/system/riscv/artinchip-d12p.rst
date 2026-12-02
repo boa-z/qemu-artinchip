@@ -1,4 +1,4 @@
-ArtInChip D126FxR-DEMO-V1-1 (``artinchip-d126-demo124-nor``)
+ArtInChip D126FxR-DEMO-V1-1 (``artinchip-d12p-d126-demo124-nor``)
 ==========================================================
 
 This downstream machine models the D126FxR-DEMO-V1-1 board with a D12x Pro
@@ -46,7 +46,7 @@ image contains the AIC boot header at offset zero, the FIT at
 ``0x100000``, and the read-only and writable data partitions at
 ``0x500000`` and ``0xf00000``. Launch QEMU from the build directory::
 
-  ./qemu-system-riscv32 -M artinchip-d126-demo124-nor \
+  ./qemu-system-riscv32 -M artinchip-d12p-d126-demo124-nor \
     -bios /tmp/d126-rom.bin -display none -serial stdio -monitor none \
     -audio driver=none \
     -drive if=none,id=nor,format=raw,file=d12p-nor.raw,snapshot=on \
@@ -157,12 +157,12 @@ Model coverage
 Regression tests
 ----------------
 
-Build ``tests/qtest/artinchip-d126-test`` alongside QEMU, then run from the
+Build ``tests/qtest/artinchip-d12p-test`` alongside QEMU, then run from the
 build directory::
 
   QEMU_TEST_D126_NOR=/absolute/path/to/d12p-nor.raw \
     ./run meson test --no-rebuild --print-errorlogs \
-    qtest-riscv32/artinchip-d126-test func-riscv32-artinchip_d126 \
+    qtest-riscv32/artinchip-d12p-test func-riscv32-artinchip_d12p \
     func-riscv32-thead_e907fd
 
 The functional test builds the ROM from source. With the stock NOR fixture

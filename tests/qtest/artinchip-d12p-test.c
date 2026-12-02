@@ -4,7 +4,7 @@
 #include "qemu/bitops.h"
 #include "libqtest.h"
 
-#define MACHINE "-M artinchip-d126-demo124-nor -bios none"
+#define MACHINE "-M artinchip-d12p-d126-demo124-nor -bios none"
 #define CMU_BASE 0x18020000
 #define CMU_AUTH (CMU_BASE + 0xfe8)
 #define CMU_LOCK (CMU_BASE + 0xfec)
@@ -579,41 +579,41 @@ static void test_uart_dma(gconstpointer opaque)
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
-    qtest_add_func("/artinchip-d126/cmu-authorization", test_cmu_auth);
-    qtest_add_data_func("/artinchip-d126/nor-irq", GUINT_TO_POINTER(0),
+    qtest_add_func("/artinchip-d12p/cmu-authorization", test_cmu_auth);
+    qtest_add_data_func("/artinchip-d12p/nor-irq", GUINT_TO_POINTER(0),
                         test_nor_irq);
-    qtest_add_data_func("/artinchip-d126/qspi1/nor-irq", GUINT_TO_POINTER(1),
+    qtest_add_data_func("/artinchip-d12p/qspi1/nor-irq", GUINT_TO_POINTER(1),
                         test_nor_irq);
-    qtest_add_func("/artinchip-d126/nor-idma", test_nor_idma);
-    qtest_add_func("/artinchip-d126/xspi", test_xspi);
-    qtest_add_func("/artinchip-d126/usb-host", test_usb_host);
-    qtest_add_func("/artinchip-d126/coret", test_coret);
-    qtest_add_func("/artinchip-d126/rtc", test_rtc);
-    qtest_add_func("/artinchip-d126/touch-route", test_touch_route);
-    qtest_add_func("/artinchip-d126/dma", test_dma);
-    qtest_add_func("/artinchip-d126/i2s-dma", test_i2s_dma);
-    qtest_add_data_func("/artinchip-d126/dma-nor-fifo", GUINT_TO_POINTER(0),
+    qtest_add_func("/artinchip-d12p/nor-idma", test_nor_idma);
+    qtest_add_func("/artinchip-d12p/xspi", test_xspi);
+    qtest_add_func("/artinchip-d12p/usb-host", test_usb_host);
+    qtest_add_func("/artinchip-d12p/coret", test_coret);
+    qtest_add_func("/artinchip-d12p/rtc", test_rtc);
+    qtest_add_func("/artinchip-d12p/touch-route", test_touch_route);
+    qtest_add_func("/artinchip-d12p/dma", test_dma);
+    qtest_add_func("/artinchip-d12p/i2s-dma", test_i2s_dma);
+    qtest_add_data_func("/artinchip-d12p/dma-nor-fifo", GUINT_TO_POINTER(0),
                         test_dma_nor_fifo);
-    qtest_add_data_func("/artinchip-d126/qspi1/dma-nor-fifo",
+    qtest_add_data_func("/artinchip-d12p/qspi1/dma-nor-fifo",
                         GUINT_TO_POINTER(1), test_dma_nor_fifo);
     for (unsigned index = 2; index < 6; index++) {
-        g_autofree char *irq = g_strdup_printf("/artinchip-d126/qspi%u/nor-irq",
+        g_autofree char *irq = g_strdup_printf("/artinchip-d12p/qspi%u/nor-irq",
                                               index);
         g_autofree char *dma =
-            g_strdup_printf("/artinchip-d126/qspi%u/dma-nor-fifo", index);
+            g_strdup_printf("/artinchip-d12p/qspi%u/dma-nor-fifo", index);
 
         qtest_add_data_func(irq, GUINT_TO_POINTER(index), test_nor_irq);
         qtest_add_data_func(dma, GUINT_TO_POINTER(index), test_dma_nor_fifo);
     }
-    qtest_add_func("/artinchip-d126/qspi-reset-groups", test_qspi_reset_groups);
+    qtest_add_func("/artinchip-d12p/qspi-reset-groups", test_qspi_reset_groups);
     for (unsigned index = 0; index < 8; index++) {
-        g_autofree char *name = g_strdup_printf("/artinchip-d126/xpwm%u",
+        g_autofree char *name = g_strdup_printf("/artinchip-d12p/xpwm%u",
                                                index);
 
         qtest_add_data_func(name, GUINT_TO_POINTER(index), test_xpwm);
     }
     for (unsigned index = 0; index < 5; index++) {
-        g_autofree char *name = g_strdup_printf("/artinchip-d126/uart%u-dma",
+        g_autofree char *name = g_strdup_printf("/artinchip-d12p/uart%u-dma",
                                                index);
 
         qtest_add_data_func(name, GUINT_TO_POINTER(index), test_uart_dma);

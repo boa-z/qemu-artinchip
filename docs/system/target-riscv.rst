@@ -66,9 +66,9 @@ undocumented; you can get a complete list by running
 .. toctree::
    :maxdepth: 1
 
-   riscv/artinchip-d126
+   riscv/artinchip-d12p
    riscv/artinchip-d13x
-   riscv/artinchip-d213
+   riscv/artinchip-d21x
    riscv/artinchip-d33x
    riscv/artinchip-coverage
    riscv/k230

@@ -18,15 +18,16 @@
 #include "target/riscv/cpu_bits.h"
 #include <libfdt.h>
 
-#define TYPE_ARTINCHIP_D213_MACHINE MACHINE_TYPE_NAME("artinchip-d213-evb")
-OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD213MachineState, ARTINCHIP_D213_MACHINE)
+#define TYPE_ARTINCHIP_D21X_BOARD \
+    MACHINE_TYPE_NAME("artinchip-d21x-d213ecv-demo")
+OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD21xBoardState, ARTINCHIP_D21X_BOARD)
 
 #define D213_DDR_SIZE (128 * MiB)
 #define D213_SID_DDR3_128M (0xc << 20)
 #define D213_TOUCH_RESET 8
 #define D213_TOUCH_IRQ   9
 
-struct ArtInChipD213MachineState {
+struct ArtInChipD21xBoardState {
     MachineState parent_obj;
     ArtInChipD21xState soc;
     CanBusState *canbus[2];
@@ -34,9 +35,9 @@ struct ArtInChipD213MachineState {
     bool boot_pbp;
 };
 
-static void artinchip_d213_create_fdt(MachineState *machine)
+static void artinchip_d21x_board_create_fdt(MachineState *machine)
 {
-    ArtInChipD213MachineState *board = ARTINCHIP_D213_MACHINE(machine);
+    ArtInChipD21xBoardState *board = ARTINCHIP_D21X_BOARD(machine);
     uint32_t phandle = 1;
     uint32_t intc;
     uint32_t plic;
@@ -116,9 +117,9 @@ static void artinchip_d213_create_fdt(MachineState *machine)
     machine->fdt = fdt;
 }
 
-static void artinchip_d213_init(MachineState *machine)
+static void artinchip_d21x_board_init(MachineState *machine)
 {
-    ArtInChipD213MachineState *board = ARTINCHIP_D213_MACHINE(machine);
+    ArtInChipD21xBoardState *board = ARTINCHIP_D21X_BOARD(machine);
     I2CSlave *touch;
     RISCVBootInfo boot_info;
     bool have_firmware = machine->firmware &&
@@ -130,7 +131,7 @@ static void artinchip_d213_init(MachineState *machine)
     int fdt_size;
 
     if (machine->ram_size != D213_DDR_SIZE) {
-        error_report("artinchip-d213-evb requires 128 MiB of DDR");
+        error_report("artinchip-d21x-d213ecv-demo requires 128 MiB of DDR");
         exit(EXIT_FAILURE);
     }
     if (board->boot_pbp && !board->boot_nand) {
@@ -190,7 +191,7 @@ static void artinchip_d213_init(MachineState *machine)
             qemu_fdt_add_subnode(machine->fdt, "/chosen");
         }
     } else {
-        artinchip_d213_create_fdt(machine);
+        artinchip_d21x_board_create_fdt(machine);
     }
     if (machine->kernel_filename && !have_firmware && !machine->dtb) {
         riscv_load_firmware(machine, &boot_info, machine->kernel_filename,
@@ -214,13 +215,13 @@ static void artinchip_d213_init(MachineState *machine)
                               fdt_addr);
 }
 
-static void artinchip_d213_reset(MachineState *machine, ResetType type)
+static void artinchip_d21x_board_reset(MachineState *machine, ResetType type)
 {
     static const uint32_t idle[] = {
         const_le32(0x10500073),
         const_le32(0xffdff06f),
     };
-    ArtInChipD213MachineState *board = ARTINCHIP_D213_MACHINE(machine);
+    ArtInChipD21xBoardState *board = ARTINCHIP_D21X_BOARD(machine);
     Error *err = NULL;
 
     qemu_devices_reset(type);
@@ -236,30 +237,31 @@ static void artinchip_d213_reset(MachineState *machine, ResetType type)
     }
 }
 
-static bool artinchip_d213_get_boot_nand(Object *obj, Error **errp)
+static bool artinchip_d21x_board_get_boot_nand(Object *obj, Error **errp)
 {
-    return ARTINCHIP_D213_MACHINE(obj)->boot_nand;
+    return ARTINCHIP_D21X_BOARD(obj)->boot_nand;
 }
 
-static void artinchip_d213_set_boot_nand(Object *obj, bool enable,
+static void artinchip_d21x_board_set_boot_nand(Object *obj, bool enable,
                                        Error **errp)
 {
-    ARTINCHIP_D213_MACHINE(obj)->boot_nand = enable;
+    ARTINCHIP_D21X_BOARD(obj)->boot_nand = enable;
 }
 
-static bool artinchip_d213_get_boot_pbp(Object *obj, Error **errp)
+static bool artinchip_d21x_board_get_boot_pbp(Object *obj, Error **errp)
 {
-    return ARTINCHIP_D213_MACHINE(obj)->boot_pbp;
+    return ARTINCHIP_D21X_BOARD(obj)->boot_pbp;
 }
 
-static void artinchip_d213_set_boot_pbp(Object *obj, bool enable, Error **errp)
+static void artinchip_d21x_board_set_boot_pbp(Object *obj, bool enable,
+                                            Error **errp)
 {
-    ARTINCHIP_D213_MACHINE(obj)->boot_pbp = enable;
+    ARTINCHIP_D21X_BOARD(obj)->boot_pbp = enable;
 }
 
-static void artinchip_d213_instance_init(Object *obj)
+static void artinchip_d21x_board_instance_init(Object *obj)
 {
-    ArtInChipD213MachineState *board = ARTINCHIP_D213_MACHINE(obj);
+    ArtInChipD21xBoardState *board = ARTINCHIP_D21X_BOARD(obj);
 
     object_property_add_link(obj, "canbus0", TYPE_CAN_BUS,
                              (Object **)&board->canbus[0],
@@ -269,7 +271,8 @@ static void artinchip_d213_instance_init(Object *obj)
                              object_property_allow_set_link, 0);
 }
 
-static void artinchip_d213_class_init(ObjectClass *klass, const void *data)
+static void artinchip_d21x_board_class_init(ObjectClass *klass,
+                                          const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(klass);
     static GlobalProperty compat_defaults[] = {
@@ -281,8 +284,8 @@ static void artinchip_d213_class_init(ObjectClass *klass, const void *data)
     };
 
     mc->desc = "ArtInChip D213ECV-DEMO-V4-0";
-    mc->init = artinchip_d213_init;
-    mc->reset = artinchip_d213_reset;
+    mc->init = artinchip_d21x_board_init;
+    mc->reset = artinchip_d21x_board_reset;
     mc->max_cpus = 1;
     mc->default_cpu_type = TYPE_RISCV_CPU_THEAD_C906;
     mc->valid_cpu_types = valid_cpu_types;
@@ -294,25 +297,25 @@ static void artinchip_d213_class_init(ObjectClass *klass, const void *data)
     mc->no_cdrom = true;
     mc->no_parallel = true;
     object_class_property_add_bool(klass, "boot-nand",
-                                    artinchip_d213_get_boot_nand,
-                                    artinchip_d213_set_boot_nand);
+                                    artinchip_d21x_board_get_boot_nand,
+                                    artinchip_d21x_board_set_boot_nand);
     object_class_property_set_description(klass, "boot-nand",
                                           "Boot from SPI NAND on QSPI0 CS0");
     object_class_property_add_bool(klass, "boot-pbp",
-                                    artinchip_d213_get_boot_pbp,
-                                    artinchip_d213_set_boot_pbp);
+                                    artinchip_d21x_board_get_boot_pbp,
+                                    artinchip_d21x_board_set_boot_pbp);
     object_class_property_set_description(klass, "boot-pbp",
                                           "Run NAND PBP for DDR diagnostics");
 }
 
-static const TypeInfo artinchip_d213_types[] = {
+static const TypeInfo artinchip_d21x_board_types[] = {
     {
-        .name = TYPE_ARTINCHIP_D213_MACHINE,
+        .name = TYPE_ARTINCHIP_D21X_BOARD,
         .parent = TYPE_MACHINE,
-        .instance_size = sizeof(ArtInChipD213MachineState),
-        .instance_init = artinchip_d213_instance_init,
-        .class_init = artinchip_d213_class_init,
+        .instance_size = sizeof(ArtInChipD21xBoardState),
+        .instance_init = artinchip_d21x_board_instance_init,
+        .class_init = artinchip_d21x_board_class_init,
     },
 };
 
-DEFINE_TYPES(artinchip_d213_types)
+DEFINE_TYPES(artinchip_d21x_board_types)

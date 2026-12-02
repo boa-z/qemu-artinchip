@@ -82,8 +82,8 @@ static void test_i2s_migration(gconstpointer opaque)
 int main(int argc, char **argv)
 {
     static const I2SMachine machines[] = {
-        { "artinchip-d126-demo124-nor", 0x1130000 },
-        { "artinchip-d133cbv-nor", 0x3100, true },
+        { "artinchip-d12p-d126-demo124-nor", 0x1130000 },
+        { "artinchip-d13x-d133cbv-nor", 0x3100, true },
     };
 
     g_test_init(&argc, &argv, NULL);

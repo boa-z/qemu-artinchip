@@ -25,11 +25,12 @@
 #define DEMO_TOUCH_RESET_GPIO 16
 #define DEMO_TOUCH_IRQ_GPIO 17
 
-#define TYPE_ARTINCHIP_DEMO132 MACHINE_TYPE_NAME("artinchip-d33x-demo132-nand")
-#define TYPE_ARTINCHIP_DEMO MACHINE_TYPE_NAME("artinchip-d33x-demo")
-OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipDemo132, ARTINCHIP_DEMO132)
+#define TYPE_ARTINCHIP_D33X_DEMO132 \
+    MACHINE_TYPE_NAME("artinchip-d33x-demo132-nand")
+#define TYPE_ARTINCHIP_D33X_DEMO MACHINE_TYPE_NAME("artinchip-d33x-demo")
+OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD33xBoardState, ARTINCHIP_D33X_DEMO132)
 
-struct ArtInChipDemo132 {
+struct ArtInChipD33xBoardState {
     MachineState parent_obj;
     CanBusState *canbus[D33X_MCAN_COUNT];
     bool demo;
@@ -116,7 +117,7 @@ static void artinchip_d33x_board_init(MachineState *machine)
     DeviceState *soc = qdev_new(TYPE_ARTINCHIP_D33X);
     const char *firmware = machine->firmware;
     DeviceState *gpio;
-    ArtInChipDemo132 *board = ARTINCHIP_DEMO132(machine);
+    ArtInChipD33xBoardState *board = ARTINCHIP_D33X_DEMO132(machine);
 
     if (board->demo) {
         if (machine->ram_size < 64 * MiB ||
@@ -173,9 +174,9 @@ static void artinchip_d33x_board_init(MachineState *machine)
     }
 }
 
-static void artinchip_demo132_instance_init(Object *object)
+static void artinchip_d33x_demo132_instance_init(Object *object)
 {
-    ArtInChipDemo132 *s = ARTINCHIP_DEMO132(object);
+    ArtInChipD33xBoardState *s = ARTINCHIP_D33X_DEMO132(object);
 
     for (unsigned index = 0; index < ARRAY_SIZE(s->canbus); index++) {
         g_autofree char *name = g_strdup_printf("canbus%u", index);
@@ -186,7 +187,8 @@ static void artinchip_demo132_instance_init(Object *object)
     }
 }
 
-static void artinchip_demo132_class_init(ObjectClass *klass, const void *data)
+static void artinchip_d33x_demo132_class_init(ObjectClass *klass,
+                                            const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(klass);
 
@@ -203,20 +205,20 @@ static void artinchip_demo132_class_init(ObjectClass *klass, const void *data)
     mc->no_parallel = true;
 }
 
-static const TypeInfo artinchip_demo132_type = {
-    .name = TYPE_ARTINCHIP_DEMO132,
+static const TypeInfo artinchip_d33x_demo132_type = {
+    .name = TYPE_ARTINCHIP_D33X_DEMO132,
     .parent = TYPE_MACHINE,
-    .instance_size = sizeof(ArtInChipDemo132),
-    .instance_init = artinchip_demo132_instance_init,
-    .class_init = artinchip_demo132_class_init,
+    .instance_size = sizeof(ArtInChipD33xBoardState),
+    .instance_init = artinchip_d33x_demo132_instance_init,
+    .class_init = artinchip_d33x_demo132_class_init,
 };
 
-static void artinchip_demo_instance_init(Object *object)
+static void artinchip_d33x_demo_instance_init(Object *object)
 {
-    ARTINCHIP_DEMO132(object)->demo = true;
+    ARTINCHIP_D33X_DEMO132(object)->demo = true;
 }
 
-static void artinchip_demo_class_init(ObjectClass *klass, const void *data)
+static void artinchip_d33x_demo_class_init(ObjectClass *klass, const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(klass);
 
@@ -225,17 +227,17 @@ static void artinchip_demo_class_init(ObjectClass *klass, const void *data)
     mc->default_ram_id = "demo.ddr";
 }
 
-static const TypeInfo artinchip_demo_type = {
-    .name = TYPE_ARTINCHIP_DEMO,
-    .parent = TYPE_ARTINCHIP_DEMO132,
-    .instance_init = artinchip_demo_instance_init,
-    .class_init = artinchip_demo_class_init,
+static const TypeInfo artinchip_d33x_demo_type = {
+    .name = TYPE_ARTINCHIP_D33X_DEMO,
+    .parent = TYPE_ARTINCHIP_D33X_DEMO132,
+    .instance_init = artinchip_d33x_demo_instance_init,
+    .class_init = artinchip_d33x_demo_class_init,
 };
 
-static void artinchip_demo132_register(void)
+static void artinchip_d33x_boards_register(void)
 {
-    type_register_static(&artinchip_demo132_type);
-    type_register_static(&artinchip_demo_type);
+    type_register_static(&artinchip_d33x_demo132_type);
+    type_register_static(&artinchip_d33x_demo_type);
 }
 
-type_init(artinchip_demo132_register)
+type_init(artinchip_d33x_boards_register)

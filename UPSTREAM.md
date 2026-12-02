@@ -138,10 +138,10 @@ trigger, which allows the DMA handshake to progress. The D213 QTests exercise
 the UART DMA path.
 
 The USB token hook keeps existing USB devices on core control-transfer handling
-unless their class selects raw tokens. The shared branch contains the EHCI
-interrupt mask and PPM screenshot fixes. The integration branch carries the
-corresponding Demo88 and D213 QTests. The WAV exit fix includes the standalone
-audio test linkage. The shared branch also carries the digital video source
+unless their class selects raw tokens. The shared branch tests the EHCI
+interrupt mask on q35 and packed PPM output with Bochs display. Platform
+QTests verify the ArtInChip USB routes and display pixels. The WAV exit fix
+includes the standalone audio test linkage. The shared branch also carries the digital video source
 interface. The [C906/C907FD CPU validation](docs/system/riscv/artinchip-c9xx-cpu.rst)
 describes the CPU-only probes and shared RISC-V findings. Fork-specific code
 remains experimental and is subject to the code provenance requirements in
@@ -163,6 +163,6 @@ remains experimental and is subject to the code provenance requirements in
   and Luban-Lite. The guest read and wrote the SDMC1 FAT volume. A QMP
   reset ran the functional ROM again and the written file was still present.
 
-The tests ran under emulation. See `docs/system/riscv/artinchip-d213.rst`
+The tests ran under emulation. See `docs/system/riscv/artinchip-d21x.rst`
 and `docs/system/riscv/artinchip-d13x.rst` for media preparation and board
 limitations.

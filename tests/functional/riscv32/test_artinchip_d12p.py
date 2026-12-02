@@ -36,7 +36,7 @@ class ArtInChipD126(QemuSystemTest):
                        check=True)
         subprocess.run([objcopy, '-O', 'binary', elf, rom], check=True)
 
-        self.set_machine('artinchip-d126-demo124-nor')
+        self.set_machine('artinchip-d12p-d126-demo124-nor')
         self.require_accelerator('tcg')
         self.vm.set_console()
         drive = f'if=none,id=nor,format=raw,snapshot=on,file={image}'

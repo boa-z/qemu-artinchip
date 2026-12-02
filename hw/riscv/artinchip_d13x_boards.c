@@ -13,33 +13,33 @@
 #include "hw/riscv/artinchip_d13x.h"
 #include "system/address-spaces.h"
 
-#define TYPE_ARTINCHIP_DEMO88_MACHINE MACHINE_TYPE_NAME("artinchip-demo88-base")
-OBJECT_DECLARE_TYPE(ArtInChipDemo88State, ArtInChipDemo88Class,
-                    ARTINCHIP_DEMO88_MACHINE)
+#define TYPE_ARTINCHIP_D13X_BOARD MACHINE_TYPE_NAME("artinchip-d13x-board")
+OBJECT_DECLARE_TYPE(ArtInChipD13xBoardState, ArtInChipD13xBoardClass,
+                    ARTINCHIP_D13X_BOARD)
 
 #define DEMO88_PSRAM_SIZE (8 * MiB)
 #define DEMO88_TOUCH_RESET 10
 #define DEMO88_TOUCH_IRQ 11
 #define DEMO88_NAND_ROM "artinchip-demo88-rom.bin"
 #define D133CBV_NOR_ROM "artinchip-d133cbv-nor-rom.bin"
-#define DEMO88_ROM_RUN_PBP 0x3003fffc
+#define D13X_ROM_RUN_PBP 0x3003fffc
 
-typedef struct ArtInChipDemo88BootConfig {
+typedef struct ArtInChipD13xBoardBootConfig {
     const char *machine_desc;
     const char *property;
     const char *property_desc;
     const char *rom;
     bool gmac0_rtl8201f;
-} ArtInChipDemo88BootConfig;
+} ArtInChipD13xBoardBootConfig;
 
-static const ArtInChipDemo88BootConfig demo88_nand_boot = {
+static const ArtInChipD13xBoardBootConfig demo88_nand_boot = {
     .machine_desc = "ArtInChip D13x Demo88 NAND (experimental)",
     .property = "boot-nand",
     .property_desc = "Boot from SPI NAND on QSPI0 CS0",
     .rom = DEMO88_NAND_ROM,
 };
 
-static const ArtInChipDemo88BootConfig d133cbv_nor_boot = {
+static const ArtInChipD13xBoardBootConfig d133cbv_nor_boot = {
     .machine_desc = "ArtInChip D133CBV-QFN88-V1-0 NOR (experimental)",
     .property = "boot-nor",
     .property_desc = "Boot from SPI NOR on QSPI0 CS0",
@@ -47,22 +47,22 @@ static const ArtInChipDemo88BootConfig d133cbv_nor_boot = {
     .gmac0_rtl8201f = true,
 };
 
-struct ArtInChipDemo88Class {
+struct ArtInChipD13xBoardClass {
     MachineClass parent_class;
-    const ArtInChipDemo88BootConfig *boot;
+    const ArtInChipD13xBoardBootConfig *boot;
 };
 
-struct ArtInChipDemo88State {
+struct ArtInChipD13xBoardState {
     MachineState parent_obj;
     ArtInChipD13xState soc;
     bool boot_flash;
     bool run_pbp;
 };
 
-static void artinchip_demo88_init(MachineState *machine)
+static void artinchip_d13x_board_init(MachineState *machine)
 {
-    ArtInChipDemo88State *board = ARTINCHIP_DEMO88_MACHINE(machine);
-    ArtInChipDemo88Class *bc = ARTINCHIP_DEMO88_MACHINE_GET_CLASS(board);
+    ArtInChipD13xBoardState *board = ARTINCHIP_D13X_BOARD(machine);
+    ArtInChipD13xBoardClass *bc = ARTINCHIP_D13X_BOARD_GET_CLASS(board);
     const char *firmware = machine->firmware;
     I2CSlave *touch;
 
@@ -127,32 +127,34 @@ static void artinchip_demo88_init(MachineState *machine)
         const uint32_t run_pbp = cpu_to_le32(1);
 
         rom_add_blob_fixed("demo88-rom-run-pbp", &run_pbp, sizeof(run_pbp),
-                           DEMO88_ROM_RUN_PBP);
+                           D13X_ROM_RUN_PBP);
     }
 }
 
-static bool artinchip_demo88_get_boot_flash(Object *obj, Error **errp)
+static bool artinchip_d13x_board_get_boot_flash(Object *obj, Error **errp)
 {
-    return ARTINCHIP_DEMO88_MACHINE(obj)->boot_flash;
+    return ARTINCHIP_D13X_BOARD(obj)->boot_flash;
 }
 
-static void artinchip_demo88_set_boot_flash(Object *obj, bool enable,
+static void artinchip_d13x_board_set_boot_flash(Object *obj, bool enable,
                                           Error **errp)
 {
-    ARTINCHIP_DEMO88_MACHINE(obj)->boot_flash = enable;
+    ARTINCHIP_D13X_BOARD(obj)->boot_flash = enable;
 }
 
-static bool artinchip_demo88_get_run_pbp(Object *obj, Error **errp)
+static bool artinchip_d13x_board_get_run_pbp(Object *obj, Error **errp)
 {
-    return ARTINCHIP_DEMO88_MACHINE(obj)->run_pbp;
+    return ARTINCHIP_D13X_BOARD(obj)->run_pbp;
 }
 
-static void artinchip_demo88_set_run_pbp(Object *obj, bool enable, Error **errp)
+static void artinchip_d13x_board_set_run_pbp(Object *obj, bool enable,
+                                           Error **errp)
 {
-    ARTINCHIP_DEMO88_MACHINE(obj)->run_pbp = enable;
+    ARTINCHIP_D13X_BOARD(obj)->run_pbp = enable;
 }
 
-static void artinchip_demo88_class_init(ObjectClass *klass, const void *data)
+static void artinchip_d13x_board_class_init(ObjectClass *klass,
+                                          const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(klass);
     static const char *const valid_cpu_types[] = {
@@ -160,7 +162,7 @@ static void artinchip_demo88_class_init(ObjectClass *klass, const void *data)
         NULL,
     };
 
-    mc->init = artinchip_demo88_init;
+    mc->init = artinchip_d13x_board_init;
     mc->max_cpus = 1;
     mc->default_cpu_type = TYPE_RISCV_CPU_THEAD_E907FD;
     mc->valid_cpu_types = valid_cpu_types;
@@ -170,49 +172,49 @@ static void artinchip_demo88_class_init(ObjectClass *klass, const void *data)
     mc->no_cdrom = true;
     mc->no_parallel = true;
     object_class_property_add_bool(klass, "run-pbp",
-                                  artinchip_demo88_get_run_pbp,
-                                  artinchip_demo88_set_run_pbp);
+                                  artinchip_d13x_board_get_run_pbp,
+                                  artinchip_d13x_board_set_run_pbp);
     object_class_property_set_description(klass, "run-pbp",
                                           "Run the original PBP from flash");
 }
 
-static void artinchip_demo88_flash_class_init(ObjectClass *klass,
+static void artinchip_d13x_board_flash_class_init(ObjectClass *klass,
                                              const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(klass);
-    ArtInChipDemo88Class *bc = ARTINCHIP_DEMO88_MACHINE_CLASS(klass);
-    const ArtInChipDemo88BootConfig *boot = data;
+    ArtInChipD13xBoardClass *bc = ARTINCHIP_D13X_BOARD_CLASS(klass);
+    const ArtInChipD13xBoardBootConfig *boot = data;
 
     mc->desc = boot->machine_desc;
     bc->boot = boot;
     object_class_property_add_bool(klass, boot->property,
-                                   artinchip_demo88_get_boot_flash,
-                                   artinchip_demo88_set_boot_flash);
+                                   artinchip_d13x_board_get_boot_flash,
+                                   artinchip_d13x_board_set_boot_flash);
     object_class_property_set_description(klass, boot->property,
                                           boot->property_desc);
 }
 
-static const TypeInfo artinchip_demo88_types[] = {
+static const TypeInfo artinchip_d13x_board_types[] = {
     {
-        .name = TYPE_ARTINCHIP_DEMO88_MACHINE,
+        .name = TYPE_ARTINCHIP_D13X_BOARD,
         .parent = TYPE_MACHINE,
         .abstract = true,
-        .class_size = sizeof(ArtInChipDemo88Class),
-        .instance_size = sizeof(ArtInChipDemo88State),
-        .class_init = artinchip_demo88_class_init,
+        .class_size = sizeof(ArtInChipD13xBoardClass),
+        .instance_size = sizeof(ArtInChipD13xBoardState),
+        .class_init = artinchip_d13x_board_class_init,
     },
     {
-        .name = MACHINE_TYPE_NAME("artinchip-demo88-nand"),
-        .parent = TYPE_ARTINCHIP_DEMO88_MACHINE,
-        .class_init = artinchip_demo88_flash_class_init,
+        .name = MACHINE_TYPE_NAME("artinchip-d13x-demo88-nand"),
+        .parent = TYPE_ARTINCHIP_D13X_BOARD,
+        .class_init = artinchip_d13x_board_flash_class_init,
         .class_data = &demo88_nand_boot,
     },
     {
-        .name = MACHINE_TYPE_NAME("artinchip-d133cbv-nor"),
-        .parent = TYPE_ARTINCHIP_DEMO88_MACHINE,
-        .class_init = artinchip_demo88_flash_class_init,
+        .name = MACHINE_TYPE_NAME("artinchip-d13x-d133cbv-nor"),
+        .parent = TYPE_ARTINCHIP_D13X_BOARD,
+        .class_init = artinchip_d13x_board_flash_class_init,
         .class_data = &d133cbv_nor_boot,
     },
 };
 
-DEFINE_TYPES(artinchip_demo88_types)
+DEFINE_TYPES(artinchip_d13x_board_types)

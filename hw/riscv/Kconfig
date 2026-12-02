@@ -13,7 +13,7 @@ config RISCV_DEVICE_COMMON
 
 # RISC-V machines in alphabetical order
 
-config ARTINCHIP_D213
+config ARTINCHIP_D21X
     bool
     default y
     depends on RISCV64 && TCG
@@ -60,7 +60,7 @@ config ARTINCHIP_D213
     select SSI_W25N01GV
     select TP2825
 
-config ARTINCHIP_D13X_DEMO88
+config ARTINCHIP_D13X
     bool
     default y
     depends on RISCV32 && TCG
@@ -105,7 +105,7 @@ config ARTINCHIP_D13X_DEMO88
     select SSI_M25P80
     select SSI_W25N01GV
 
-config ARTINCHIP_D126
+config ARTINCHIP_D12P
     bool
     default y
     depends on RISCV32 && TCG
@@ -148,7 +148,7 @@ config ARTINCHIP_D126
     select SPLIT_IRQ
     select SSI_M25P80
 
-config ARTINCHIP_D33X_DEMO132
+config ARTINCHIP_D33X
     bool
     default y
     depends on RISCV64 && TCG

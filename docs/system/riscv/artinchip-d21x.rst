@@ -1,4 +1,4 @@
-ArtInChip D213ECV-DEMO-V4-0 (``artinchip-d213-evb``)
+ArtInChip D213ECV-DEMO-V4-0 (``artinchip-d21x-d213ecv-demo``)
 ====================================================
 
 The machine models one RV64 T-Head C906 hart and 128 MiB of DDR3 at
@@ -32,12 +32,12 @@ the D13x and D21x system emulators from the same source tree.
   mkdir build-d213
   cd build-d213
   ../configure --target-list=riscv64-softmmu
-  ninja qemu-system-riscv64 tests/qtest/artinchip-d213-test
+  ninja qemu-system-riscv64 tests/qtest/artinchip-d21x-test
   ./qemu-system-riscv64 -machine help
   ./run ./pyvenv/bin/meson test --no-rebuild \
-    qtest-riscv64/artinchip-d213-test func-riscv64-artinchip_d213
+    qtest-riscv64/artinchip-d21x-test func-riscv64-artinchip_d21x
 
-The functional test compiles ``tests/functional/riscv64/artinchip_d213.S``
+The functional test compiles ``tests/functional/riscv64/artinchip_d21x.S``
 and boots it as ELF, raw firmware, and SPL from a synthetic NAND image.
 The NAND tests check the SPL handoff arguments, an inactive machine timer
 at SPL entry, loading again after system reset, and rejection of a corrupt
@@ -72,7 +72,7 @@ and heap on the existing firmware build.
 
 .. code-block:: sh
 
-  ./qemu-system-riscv64 -M artinchip-d213-evb -display none \
+  ./qemu-system-riscv64 -M artinchip-d21x-d213ecv-demo -display none \
     -serial stdio -monitor none \
     -bios /home/boa/Documents/d213-rtthread-firmware/out/minimal/rtthread.elf
 
@@ -177,7 +177,7 @@ With a firmware and kernel specified, QEMU passes the kernel entry in
 the OpenSBI dynamic information structure. By default the generated DTB
 describes the CPU, DDR, CLINT, PLIC, RTC and UARTs. ``-dtb`` selects a supplied
 tree whose enabled devices must match the emulated machine. It is possible
-to export the generated tree with ``-machine artinchip-d213-evb,dumpdtb=board.dtb``.
+to export the generated tree with ``-machine artinchip-d21x-d213ecv-demo,dumpdtb=board.dtb``.
 
 The locally available Linux 6.18.7 baseline kernel has initramfs support.
 The following uses the existing D213 Buildroot BusyBox and its dynamic
@@ -190,7 +190,7 @@ loader to build a small initramfs. At the shell, ``uname -m`` reports
   root="$linux_sdk/output/d213ecv-demo128-nand-linux618/target"
   (cd "$root" && find bin lib -print0 | cpio --quiet --null -o -H newc) \
     | gzip -1 > busybox.cpio.gz
-  ./qemu-system-riscv64 -M artinchip-d213-evb -display none \
+  ./qemu-system-riscv64 -M artinchip-d21x-d213ecv-demo -display none \
     -serial stdio -monitor none \
     -bios /usr/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin \
     -kernel "$linux_sdk/artifacts/baseline/Image" \
@@ -215,7 +215,7 @@ register ``rtc0``. Use the storage configuration below to attach the
   luban=/home/boa/Documents/luban-d211/output/d211_demo128_nand
   root_args='console=ttyS0,115200 earlycon ubi.mtd=ubiroot'
   root_args="$root_args root=ubi0:rootfs rootfstype=ubifs panic=-1"
-  ./qemu-system-riscv64 -M artinchip-d213-evb -display none \
+  ./qemu-system-riscv64 -M artinchip-d21x-d213ecv-demo -display none \
     -serial stdio -monitor none \
     -bios /usr/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin \
     -kernel "$luban/images/Image" -append "$root_args"
@@ -237,7 +237,7 @@ certificate loading.
   "$luban/host/bin/mkimage" -A riscv -O linux -T kernel -C none \
     -a 0x40000000 -e 0x40000000 -n 'Luban D211 Linux 5.10' \
     -d "$luban/images/Image" luban-d211-510.uImage
-  ./qemu-system-riscv64 -M artinchip-d213-evb -display none \
+  ./qemu-system-riscv64 -M artinchip-d21x-d213ecv-demo -display none \
     -serial stdio -monitor none -bios "$luban/images/fw_dynamic.elf" \
     -kernel luban-d211-510.uImage -dtb "$luban/images/u-boot.dtb" \
     -append "$root_args"
@@ -339,7 +339,7 @@ writable data partition payloads match byte for byte.
           raise ValueError('unexpected trailing data in burner image')
   PY
 
-  ./qemu-system-riscv64 -M artinchip-d213-evb,boot-nand=on \
+  ./qemu-system-riscv64 -M artinchip-d21x-d213ecv-demo,boot-nand=on \
     -display none -audio driver=none -nic none -serial stdio -monitor none \
     -drive if=none,id=nand,format=raw,file="$scratch/nand.raw" \
     -device w25n01gv,bus=qspi0,drive=nand
@@ -395,7 +395,7 @@ than the on-media UBI image.
           raise ValueError('unexpected trailing data in burner image')
   PY
 
-  ./qemu-system-riscv64 -M artinchip-d213-evb,boot-nand=on \
+  ./qemu-system-riscv64 -M artinchip-d21x-d213ecv-demo,boot-nand=on \
     -display none -serial stdio -monitor none \
     -drive if=none,id=nand,format=raw,file="$scratch/nand.raw",snapshot=on \
     -device w25n01gv,bus=qspi0,drive=nand
@@ -489,7 +489,7 @@ snapshots so the supplied NAND files can be reused.
   cd build-d213
   QEMU_TEST_D213_RTTHREAD_NAND=/path/to/rtthread/nand.raw \
     QEMU_TEST_D213_LINUX_NAND=/path/to/linux/nand.raw \
-    ./run ./pyvenv/bin/meson test --no-rebuild func-riscv64-artinchip_d213
+    ./run ./pyvenv/bin/meson test --no-rebuild func-riscv64-artinchip_d21x
 
 Each stock test skips when its image variable is unset.
 
@@ -641,7 +641,7 @@ SDK init scripts. Use ``init=/bin/sh`` for a direct BusyBox shell.
 
   root_args='console=ttyS0,115200 earlycon mtdparts=spi0.0:64m@32m(ubiroot)'
   root_args="$root_args ubi.mtd=ubiroot root=ubi0:rootfs rootfstype=ubifs"
-  ./qemu-system-riscv64 -M artinchip-d213-evb -display none \
+  ./qemu-system-riscv64 -M artinchip-d21x-d213ecv-demo -display none \
     -serial stdio -monitor none -bios "$luban/images/fw_dynamic.elf" \
     -kernel luban-d211-510.uImage -dtb "$luban/images/u-boot.dtb" \
     -drive if=none,id=nand,format=raw,file=luban-nand.raw \
@@ -692,7 +692,7 @@ extension and leaving the FPU unavailable to userspace.
 .. code-block:: sh
 
   d213=/home/boa/Documents/artinchip-linux/output/d213ecv-demo128-nand-linux618
-  ./qemu-system-riscv64 -M artinchip-d213-evb,dumpdtb=d213-qemu.dtb
+  ./qemu-system-riscv64 -M artinchip-d21x-d213ecv-demo,dumpdtb=d213-qemu.dtb
   for prop in riscv,isa riscv,isa-base riscv,isa-extensions; do
     fdtput -t s d213-nand.dtb /cpus/cpu@0 "$prop" \
       $(fdtget -t s d213-qemu.dtb /cpus/cpu@0 "$prop")
@@ -701,7 +701,7 @@ extension and leaving the FPU unavailable to userspace.
   "$luban/host/bin/mkimage" -A riscv -O linux -T kernel -C none \
     -a 0x40000000 -e 0x40000000 -n 'D213 Linux 6.18.52' \
     -d d213-linux618.Image d213-linux618.uImage
-  ./qemu-system-riscv64 -M artinchip-d213-evb -display none \
+  ./qemu-system-riscv64 -M artinchip-d21x-d213ecv-demo -display none \
     -serial stdio -monitor none -bios "$luban/images/fw_dynamic.elf" \
     -kernel d213-linux618.uImage -dtb d213-nand.dtb \
     -drive if=none,id=nand,format=raw,file=d213-nand.raw,snapshot=on \
@@ -906,7 +906,7 @@ the software test coverage. Every row is pending physical board comparison.
        with PLIC sources 88 and 89. The model supports classical CAN
        frames, acceptance filters, self-reception, receive FIFO overrun,
        and W1C interrupt status. Link the controllers to QEMU CAN buses
-       with ``-object can-bus,id=can0 -M artinchip-d213-evb,canbus0=can0``.
+       with ``-object can-bus,id=can0 -M artinchip-d21x-d213ecv-demo,canbus0=can0``.
        QTest exercises traffic between both controllers, IRQ delivery,
        missing acknowledgment, clock gating, and reset. ``canstat`` finds
        both controllers in stock Luban-Lite. Guest CAN traffic and SocketCAN

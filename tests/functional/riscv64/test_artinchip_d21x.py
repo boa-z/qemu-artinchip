@@ -14,20 +14,20 @@ class ArtInChipD213(QemuSystemTest):
     timeout = 15
 
     def _set_nand_boot(self):
-        self.set_machine('artinchip-d213-evb')
+        self.set_machine('artinchip-d21x-d213ecv-demo')
         self.require_accelerator('tcg')
-        self.vm.set_machine('artinchip-d213-evb,boot-nand=on')
+        self.vm.set_machine('artinchip-d21x-d213ecv-demo,boot-nand=on')
         self.vm.add_args('-accel', 'tcg')
 
     def _boot(self, raw):
-        self.set_machine('artinchip-d213-evb')
+        self.set_machine('artinchip-d21x-d213ecv-demo')
         self.require_accelerator('tcg')
         gcc = shutil.which('riscv64-unknown-elf-gcc')
         objcopy = shutil.which('riscv64-unknown-elf-objcopy')
         if not gcc or (raw and not objcopy):
             self.skipTest('RISC-V bare-metal toolchain is unavailable')
 
-        source = self.data_file('riscv64', 'artinchip_d213.S')
+        source = self.data_file('riscv64', 'artinchip_d21x.S')
         firmware = self.scratch_file('d213.elf')
         subprocess.run([gcc, '-march=rv64gc', '-mabi=lp64d', '-nostdlib',
                         '-Wl,-n,-Ttext=0x40000000,--build-id=none',
@@ -106,7 +106,7 @@ class ArtInChipD213(QemuSystemTest):
         if not gcc or not objcopy:
             self.skipTest('RISC-V bare-metal toolchain is unavailable')
 
-        source = self.data_file('riscv64', 'artinchip_d213.S')
+        source = self.data_file('riscv64', 'artinchip_d21x.S')
         firmware = self.scratch_file('d213-spl.elf')
         binary = self.scratch_file('d213-spl.bin')
         subprocess.run([gcc, '-march=rv64gc', '-mabi=lp64d', '-nostdlib',
@@ -133,7 +133,7 @@ class ArtInChipD213(QemuSystemTest):
         if not gcc or not objcopy:
             self.skipTest('RISC-V bare-metal toolchain is unavailable')
 
-        source = self.data_file('riscv64', 'artinchip_d213.S')
+        source = self.data_file('riscv64', 'artinchip_d21x.S')
         firmware = self.scratch_file('d213-pbp.elf')
         binary = self.scratch_file('d213-pbp.bin')
         subprocess.run([gcc, '-march=rv64gc', '-mabi=lp64d', '-nostdlib',
@@ -174,7 +174,7 @@ class ArtInChipD213StockNAND(QemuSystemTest):
         if not image:
             self.skipTest(f'Set {image_var} to a stock D213 NAND backing file')
         image = str(Path(image).resolve()).replace(',', ',,')
-        self.set_machine('artinchip-d213-evb')
+        self.set_machine('artinchip-d21x-d213ecv-demo')
         self.require_accelerator('tcg')
         self.vm.set_console()
         drive = f'if=none,id=nand,format=raw,snapshot=on,file={image}'

@@ -317,25 +317,25 @@ qtests_s390x = \
    'migration-test']
 
 qtests_riscv32 = \
-  (config_all_devices.has_key('CONFIG_ARTINCHIP_D126') or
-   config_all_devices.has_key('CONFIG_ARTINCHIP_D13X_DEMO88') ?
+  (config_all_devices.has_key('CONFIG_ARTINCHIP_D12P') or
+   config_all_devices.has_key('CONFIG_ARTINCHIP_D13X') ?
    ['artinchip-i2s-migration-test', 'artinchip-capture-test',
     'artinchip-epwm-test', 'artinchip-pwm-test', 'artinchip-qep-test'] : []) + \
-  (config_all_devices.has_key('CONFIG_ARTINCHIP_D126') ?
-   ['artinchip-d126-test', 'artinchip-can-test'] : []) + \
-  (config_all_devices.has_key('CONFIG_ARTINCHIP_D13X_DEMO88') ?
+  (config_all_devices.has_key('CONFIG_ARTINCHIP_D12P') ?
+   ['artinchip-d12p-test', 'artinchip-can-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_ARTINCHIP_D13X') ?
    ['artinchip-d13x-test'] : []) + \
   (config_all_devices.has_key('CONFIG_SIFIVE_E_AON') ? ['sifive-e-aon-watchdog-test'] : [])
 
 qtests_riscv64 = ['riscv-csr-test'] + \
   (config_all_devices.has_key('CONFIG_SIFIVE_U') and
    config_all_devices.has_key('CONFIG_SSI_W25N01GV') ? ['w25n01gv-test'] : []) + \
-  (config_all_devices.has_key('CONFIG_ARTINCHIP_D213') or
-   config_all_devices.has_key('CONFIG_ARTINCHIP_D33X_DEMO132') ?
+  (config_all_devices.has_key('CONFIG_ARTINCHIP_D21X') or
+   config_all_devices.has_key('CONFIG_ARTINCHIP_D33X') ?
    ['artinchip-pwm-test', 'artinchip-qep-test'] : []) + \
-  (config_all_devices.has_key('CONFIG_ARTINCHIP_D213') ?
-   ['artinchip-d213-test'] : []) + \
-  (config_all_devices.has_key('CONFIG_ARTINCHIP_D33X_DEMO132') ?
+  (config_all_devices.has_key('CONFIG_ARTINCHIP_D21X') ?
+   ['artinchip-d21x-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_ARTINCHIP_D33X') ?
    ['artinchip-d33x-test', 'artinchip-capture-test',
     'artinchip-can-test', 'artinchip-epwm-test'] : []) + \
   (unpack_edk2_blobs ? ['bios-tables-test'] : []) + \

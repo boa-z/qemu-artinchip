@@ -18,9 +18,9 @@
 #define PWM_IRQ_PENDING 0x4c
 
 #define D33X_MACHINE "artinchip-d33x-demo132-nand"
-#define D126_MACHINE "artinchip-d126-demo124-nor"
-#define D213_MACHINE "artinchip-d213-evb"
-#define D133_MACHINE "artinchip-d133cbv-nor"
+#define D126_MACHINE "artinchip-d12p-d126-demo124-nor"
+#define D213_MACHINE "artinchip-d21x-d213ecv-demo"
+#define D133_MACHINE "artinchip-d13x-d133cbv-nor"
 
 #define XPWM_ENABLE     BIT(0)
 #define XPWM_FIFO_DMA   (BIT(1) | BIT(4) | BIT(6))

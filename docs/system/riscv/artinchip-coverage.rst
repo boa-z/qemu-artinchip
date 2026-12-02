@@ -276,13 +276,13 @@ From a build directory configured for both RISC-V system targets, run::
 
   ninja qemu-system-riscv32 qemu-system-riscv64
   ./run meson test --print-errorlogs \
-      qtest-riscv32/artinchip-d126-test qtest-riscv32/artinchip-d13x-test \
+      qtest-riscv32/artinchip-d12p-test qtest-riscv32/artinchip-d13x-test \
       qtest-riscv32/artinchip-i2s-migration-test \
       qtest-riscv32/artinchip-can-test qtest-riscv32/artinchip-capture-test \
-      qtest-riscv64/artinchip-d213-test qtest-riscv64/artinchip-d33x-test \
+      qtest-riscv64/artinchip-d21x-test qtest-riscv64/artinchip-d33x-test \
       qtest-riscv64/artinchip-can-test qtest-riscv64/artinchip-capture-test \
-      func-riscv32-artinchip_d126 func-riscv32-artinchip_d13x \
-      func-riscv64-artinchip_d213 func-riscv64-artinchip_d33x \
+      func-riscv32-artinchip_d12p func-riscv32-artinchip_d13x \
+      func-riscv64-artinchip_d21x func-riscv64-artinchip_d33x \
       func-riscv32-thead_e907fd func-riscv64-thead_c907fd \
       func-riscv64-thead_c9xx
 

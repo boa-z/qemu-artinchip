@@ -1,7 +1,7 @@
 ArtInChip D133CBV-QFN88-V1-0 and D13x Demo88 NAND
 ================================================
 
-The experimental ``artinchip-demo88-nand`` and ``artinchip-d133cbv-nor``
+The experimental ``artinchip-d13x-demo88-nand`` and ``artinchip-d13x-d133cbv-nor``
 machines run on the RV32 system target. Both supply 8 MiB of PSRAM at
 ``0x40000000`` to the same D13x SoC.
 The SoC contains one ``thead-e907fd`` hart, the SRAM and reset ROM
@@ -21,7 +21,7 @@ Build both ArtInChip machines from the same source tree::
   ./run ./pyvenv/bin/meson test --no-rebuild --num-processes 1 \
     func-riscv32-thead_e907fd func-riscv32-artinchip_d13x \
     qtest-riscv32/artinchip-d13x-test \
-    func-riscv64-artinchip_d213 qtest-riscv64/artinchip-d213-test
+    func-riscv64-artinchip_d21x qtest-riscv64/artinchip-d21x-test
 
 The E907FD test exercises double-precision arithmetic, ``sync.i``,
 machine-mode ``ecall`` and the 13 packed DSP operations observed in the
@@ -73,7 +73,7 @@ corresponding existing ``images/d13x.elf``.
 
 Load an ELF using the generic loader::
 
-  ./qemu-system-riscv32 -M artinchip-demo88-nand -display none \
+  ./qemu-system-riscv32 -M artinchip-d13x-demo88-nand -display none \
     -serial stdio -monitor none -device loader,file=d13x.elf,cpu-num=0
 
 The official RT-Thread ELF prints its startup banner, completes the
@@ -144,7 +144,7 @@ SPI NAND cold boot
 Use the packaged replacement ROM with a physical NAND image populated
 from the SDK burner layout::
 
-  ./qemu-system-riscv32 -M artinchip-demo88-nand,boot-nand=on -display none \
+  ./qemu-system-riscv32 -M artinchip-d13x-demo88-nand,boot-nand=on -display none \
     -serial stdio -monitor none \
     -drive if=none,format=raw,id=nand,file=demo88-oob.raw \
     -device w25n01gv,bus=qspi0,drive=nand
@@ -161,7 +161,7 @@ source directory::
 
 For the NOR ROM, add ``-DDEMO88_BOOT_NOR=1`` to the compiler invocation.
 
-For a custom ROM, use ``-M artinchip-demo88-nand -bios demo88-rom.bin``
+For a custom ROM, use ``-M artinchip-d13x-demo88-nand -bios demo88-rom.bin``
 in the boot command. Omitting both ROM options leaves the machine
 available for direct boot with the generic loader.
 
@@ -231,7 +231,7 @@ Use the SDK burner image or import the complete AIC.FW container::
 
 Attach the resulting 16 MiB image to QSPI0 CS0::
 
-  ./qemu-system-riscv32 -M artinchip-d133cbv-nor,boot-nor=on -display none \
+  ./qemu-system-riscv32 -M artinchip-d13x-d133cbv-nor,boot-nor=on -display none \
     -serial stdio -monitor none -audio driver=none \
     -drive if=none,format=raw,id=nor,file=demo88-nor.raw \
     -device w25q128,bus=qspi0,drive=nor
@@ -267,8 +267,8 @@ Add ``run-pbp=on`` to either flash boot command to exercise the PBP in the
 SDK image. For example, use these machine options with the corresponding
 flash backend shown above::
 
-  -M artinchip-d133cbv-nor,boot-nor=on,run-pbp=on
-  -M artinchip-demo88-nand,boot-nand=on,run-pbp=on
+  -M artinchip-d13x-d133cbv-nor,boot-nor=on,run-pbp=on
+  -M artinchip-d13x-demo88-nand,boot-nand=on,run-pbp=on
 
 The replacement ROM verifies the outer AIC image, its embedded PBP and
 the Private Data records. It stages the AIC image in SRAM and calls the

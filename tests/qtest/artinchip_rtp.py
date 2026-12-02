@@ -23,11 +23,11 @@ WORDS = [0x10132, 0x784, 0x285, 0x10799]
 CONTACT = DOWN | sum(value << (12 * index)
                      for index, value in enumerate(SAMPLES))
 BOARDS = {
-    'D21x': ('riscv64', 'artinchip-d213-evb', 0x19252000, 0x100,
+    'D21x': ('riscv64', 'artinchip-d21x-d213ecv-demo', 0x19252000, 0x100,
              93, False, 12, 13, 24_000_000, 0),
-    'D13x': ('riscv32', 'artinchip-d133cbv-nor', 0x19252000, 0x100,
+    'D13x': ('riscv32', 'artinchip-d13x-d133cbv-nor', 0x19252000, 0x100,
              93, True, 12, 13, 24_000_000, 0),
-    'D12P': ('riscv32', 'artinchip-d126-demo124-nor', 0x18403000, 0x201,
+    'D12P': ('riscv32', 'artinchip-d12p-d126-demo124-nor', 0x18403000, 0x201,
              93, True, 20, 24, 12_000_000, 49),
     'D33x': ('riscv64', 'artinchip-d33x-demo132-nand', 0x19252000, 0x200,
              149, False, 20, 24, 12_000_000, 79),

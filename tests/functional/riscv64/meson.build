@@ -2,7 +2,7 @@
 
 test_riscv64_timeouts = {
   'artinchip_d33x' : 600,
-  'artinchip_d213' : 450,
+  'artinchip_d21x' : 450,
   'boston' : 120,
   'k230' : 120,
   'server_ref' : 120,
@@ -10,7 +10,7 @@ test_riscv64_timeouts = {
 }
 
 tests_riscv64_system_quick = [
-  'artinchip_d213',
+  'artinchip_d21x',
   'artinchip_d33x',
   'thead_c907fd',
   'thead_c9xx',
