@@ -36,6 +36,8 @@
 #include "hw/ssi/artinchip_xspi.h"
 #include "hw/timer/artinchip_gtc.h"
 #include "hw/timer/artinchip_cap.h"
+#include "hw/timer/artinchip_epwm.h"
+#include "hw/timer/artinchip_qep.h"
 #include "hw/timer/artinchip_xpwm.h"
 #include "hw/usb/artinchip_udc.h"
 #include "hw/usb/artinchip_usb.h"
@@ -71,6 +73,7 @@
 #define D12P_PWMCS_GLOBAL 0x1104f000
 #define D12P_CAP0_IRQ 113
 #define D12P_CAP_COUNT 2
+#define D12P_EPWM_COUNT 3
 
 typedef struct D12PPeripheral {
     const char *name;
@@ -225,6 +228,7 @@ static void d12p_realize(DeviceState *dev, Error **errp)
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *clic, *coret, *cmu, *dma, *role;
     DeviceState *cap;
+    DeviceState *epwm, *pwmcs_reset, *qep;
     RISCVCPU *cpu;
 
     clic = soc_device(soc, "clic", TYPE_RISCV_CLIC);
@@ -264,7 +268,6 @@ static void d12p_realize(DeviceState *dev, Error **errp)
     cap = soc_device(soc, "cap", TYPE_ARTINCHIP_CAP);
     qdev_prop_set_bit(cap, "v1-2", true);
     soc_clock(cmu, "pwmcs", cap, "clock");
-    soc_connect(cmu, "pwmcs-reset", cap, "reset", 0);
     if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(cap), errp)) {
         return;
     }
@@ -274,6 +277,51 @@ static void d12p_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(SYS_BUS_DEVICE(cap), index,
                           qdev_get_gpio_in(clic, D12P_CAP0_IRQ + index));
     }
+
+    epwm = soc_device(soc, "epwm", TYPE_ARTINCHIP_EPWM);
+    qdev_prop_set_bit(epwm, "v1-2", true);
+    soc_clock(cmu, "pwmcs", epwm, "clock");
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(epwm), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 0, 0x11040000);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(epwm), 1, D12P_PWMCS_GLOBAL, 1);
+    for (unsigned index = 0; index < D12P_EPWM_COUNT; index++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(epwm), index,
+                          qdev_get_gpio_in(clic, 108 + index));
+    }
+    for (unsigned index = 0; index < 2 * D12P_EPWM_COUNT; index++) {
+        qdev_connect_gpio_out_named(epwm, "pwm", index,
+                          qdev_get_gpio_in_named(cap, "epwm-in", index));
+    }
+
+    qep = soc_device(soc, "qep", TYPE_ARTINCHIP_QEP);
+    qdev_prop_set_uint8(qep, "layout", 12);
+    qdev_prop_set_uint32(qep, "version", 0);
+    soc_clock(cmu, "pwmcs", qep, "clock");
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(qep), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(qep), 0, 0x11042000);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(qep), 1, D12P_PWMCS_GLOBAL, 1);
+    for (unsigned index = 0; index < 2; index++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(qep), index,
+                          qdev_get_gpio_in(clic, 119 + index));
+    }
+
+    pwmcs_reset = soc_device(soc, "pwmcs-reset", TYPE_SPLIT_IRQ);
+    qdev_prop_set_uint16(pwmcs_reset, "num-lines", 3);
+    if (!qdev_realize_and_unref(pwmcs_reset, NULL, errp)) {
+        return;
+    }
+    qdev_connect_gpio_out_named(cmu, "pwmcs-reset", 0,
+                               qdev_get_gpio_in(pwmcs_reset, 0));
+    qdev_connect_gpio_out(pwmcs_reset, 0,
+                         qdev_get_gpio_in_named(cap, "reset", 0));
+    qdev_connect_gpio_out(pwmcs_reset, 1,
+                         qdev_get_gpio_in_named(epwm, "reset", 0));
+    qdev_connect_gpio_out(pwmcs_reset, 2,
+                         qdev_get_gpio_in_named(qep, "reset", 0));
 
     for (unsigned index = 0; index < ARRAY_SIZE(peripherals); index++) {
         const D12PPeripheral *p = &peripherals[index];
@@ -440,15 +488,20 @@ static void d12p_realize(DeviceState *dev, Error **errp)
         g_autofree char *reset = g_strdup_printf("%s-reset", name);
         DeviceState *xpwm = soc_device(soc, name, TYPE_ARTINCHIP_XPWM);
         SysBusDevice *busdev = SYS_BUS_DEVICE(xpwm);
+        hwaddr base = D12P_XPWM0_BASE + index * 0x100;
+        unsigned request = 40 + index;
 
+        qdev_prop_set_bit(xpwm, "v11", true);
         soc_clock(cmu, name, xpwm, "clock");
         soc_connect(cmu, reset, xpwm, "reset", 0);
         if (!sysbus_realize_and_unref(busdev, errp)) {
             return;
         }
-        sysbus_mmio_map(busdev, 0, D12P_XPWM0_BASE + index * 0x100);
+        sysbus_mmio_map(busdev, 0, base);
         sysbus_connect_irq(busdev, 0,
                            qdev_get_gpio_in(clic, D12P_XPWM0_IRQ + index));
+        artinchip_dma_set_port(dma, request, 0, base + ARTINCHIP_XPWM_FIFO);
+        soc_connect(xpwm, "tx-request", dma, "tx-request", request);
     }
     soc_connect(soc_child(soc, "wdt"), "timeout", soc_child(soc, "wri"),
                 "watchdog", 0);

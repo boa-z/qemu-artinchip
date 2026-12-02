@@ -47,6 +47,7 @@
 #include "hw/timer/artinchip_gtc.h"
 #include "hw/timer/artinchip_gpt.h"
 #include "hw/timer/artinchip_epwm.h"
+#include "hw/timer/artinchip_qep.h"
 #include "hw/timer/artinchip_xpwm.h"
 #include "hw/usb/artinchip_udc.h"
 #include "hw/usb/artinchip_usb.h"
@@ -149,6 +150,7 @@
 #define D33X_EPWM_BASE 0x11200000
 #define D33X_EPWM_GLOBAL_BASE 0x1120f000
 #define D33X_EPWM_IRQ 51
+#define D33X_QEP_IRQ 53
 #define D33X_CAP_BASE 0x11201000
 #define D33X_CAP_IRQ 52
 #define D33X_RTC_BASE 0x09030000
@@ -165,7 +167,8 @@
 #define D33X_XPWM_BASE 0x11240000
 #define D33X_XPWM_STRIDE 0x100
 #define D33X_XPWM_IRQ 144
-#define D33X_XPWM_AP_IRQ_COUNT 4
+#define D33X_XPWM4_IRQ 152
+#define D33X_RPWM_IRQ 28
 #define D33X_XPWM_AP_COUNT 8
 #define D33X_XPWM_RT_COUNT 4
 #define D33X_USB_DEV_BASE 0x10200000
@@ -357,24 +360,30 @@ static void artinchip_d33x_i2s(ArtInChipD33xState *soc, DeviceState *cmu,
 }
 
 static void artinchip_d33x_xpwm(ArtInChipD33xState *soc, DeviceState *cmu,
-                               unsigned channel, DeviceState *plic)
+                               unsigned channel, DeviceState *intc,
+                               DeviceState *dma, bool rt)
 {
     g_autofree char *clock_name = g_strdup_printf("xpwm%u", channel);
-    g_autofree char *name = plic ? g_strdup_printf("app-%s", clock_name) : NULL;
+    g_autofree char *name = rt ? NULL : g_strdup_printf("app-%s", clock_name);
     DeviceState *xpwm = qdev_new(TYPE_ARTINCHIP_XPWM);
     SysBusDevice *busdev = SYS_BUS_DEVICE(xpwm);
-    hwaddr base = plic ? D33X_XPWM_BASE : D33X_RPWM_BASE;
+    hwaddr base = (rt ? D33X_RPWM_BASE : D33X_XPWM_BASE) +
+                  channel * D33X_XPWM_STRIDE;
+    unsigned request = (rt ? 2 : 56) + channel;
+    unsigned irq = rt ? D33X_RPWM_IRQ + channel :
+                   channel < 4 ? D33X_XPWM_IRQ + channel :
+                   D33X_XPWM4_IRQ + channel - 4;
 
     object_property_add_child(OBJECT(soc), name ?: clock_name, OBJECT(xpwm));
     qdev_connect_clock_in(xpwm, "clock", qdev_get_clock_out(cmu, clock_name));
     qdev_connect_gpio_out_named(cmu, "xpwm-reset", channel,
                                qdev_get_gpio_in_named(xpwm, "reset", 0));
     sysbus_realize_and_unref(busdev, &error_fatal);
-    sysbus_mmio_map(busdev, 0, base + channel * D33X_XPWM_STRIDE);
-    if (plic && channel < D33X_XPWM_AP_IRQ_COUNT) {
-        sysbus_connect_irq(busdev, 0,
-                           qdev_get_gpio_in(plic, D33X_XPWM_IRQ + channel));
-    }
+    sysbus_mmio_map(busdev, 0, base);
+    artinchip_dma_set_port(dma, request, 0, base + ARTINCHIP_XPWM_FIFO);
+    qdev_connect_gpio_out_named(xpwm, "tx-request", 0,
+                           qdev_get_gpio_in_named(dma, "tx-request", request));
+    sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(intc, irq));
 }
 
 static DeviceState *artinchip_d33x_rt_init(ArtInChipD33xState *soc,
@@ -430,6 +439,25 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
         { { 3, 1, 10 }, { 3, 4, 10 }, { 4, 5, 7 }, { 5, 1, 9 }, { 5, 26, 7 } },
         { { 3, 2, 10 }, { 3, 5, 10 }, { 4, 6, 7 }, { 5, 2, 9 }, { 5, 27, 7 } },
     };
+    static const ArtInChipGPIOInputMux qep0_pins[][2] = {
+        { { 3, 6, 10 }, { 4, 0, 10 } },
+        { { 3, 7, 10 }, { 4, 1, 10 } },
+        { { 3, 8, 10 }, { 4, 2, 10 } },
+    };
+    static const ArtInChipGPIOInputMux gpt_pins[][3][3] = {
+        { { { 4,  0, 8 }, { 5,  4, 10 }, { 5, 16, 10 } },
+          { { 4,  1, 8 }, { 5,  5, 10 }, { 5, 17, 10 } },
+          { { 4,  2, 8 }, { 5,  6, 10 }, { 5, 18, 10 } } },
+        { { { 4,  5, 8 }, { 5,  9, 10 }, { 5, 21, 10 } },
+          { { 4,  4, 8 }, { 5,  8, 10 }, { 5, 20, 10 } },
+          { { 4,  3, 8 }, { 5,  7, 10 }, { 5, 19, 10 } } },
+        { { { 4,  6, 8 }, { 5, 10, 10 }, { 5, 22, 10 } },
+          { { 4,  7, 8 }, { 5, 11, 10 }, { 5, 23, 10 } },
+          { { 4,  8, 8 }, { 5, 12, 10 }, { 5, 24, 10 } } },
+        { { { 4, 11, 8 }, { 5, 15, 10 }, { 5, 27, 10 } },
+          { { 4, 10, 8 }, { 5, 14, 10 }, { 5, 26, 10 } },
+          { { 4,  9, 8 }, { 5, 13, 10 }, { 5, 25, 10 } } },
+    };
     ArtInChipD33xState *soc = ARTINCHIP_D33X(dev);
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *plic;
@@ -438,6 +466,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *ce = qdev_new(TYPE_ARTINCHIP_CE);
     DeviceState *epwm = qdev_new(TYPE_ARTINCHIP_EPWM);
     DeviceState *cap = qdev_new(TYPE_ARTINCHIP_CAP);
+    DeviceState *qep = qdev_new(TYPE_ARTINCHIP_QEP);
     DeviceState *pwmcs_reset = qdev_new(TYPE_SPLIT_IRQ);
     DeviceState *axicfg = qdev_new(TYPE_ARTINCHIP_AXICFG);
     DeviceState *mtop = qdev_new(TYPE_ARTINCHIP_MTOP);
@@ -465,6 +494,7 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     DeviceState *gpio;
     DeviceState *rt_gpio;
     DeviceState *rt_clic = NULL;
+    DeviceState *pwm_dma[2] = { NULL };
     char plic_contexts[] = "MS,MS";
     Object *app_parent = OBJECT(soc);
 
@@ -719,6 +749,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(epwm), 1, D33X_EPWM_GLOBAL_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(epwm), 0,
                        qdev_get_gpio_in(plic, D33X_EPWM_IRQ));
+    qdev_connect_gpio_out_named(epwm, "fault-irq", 0,
+                               qdev_get_gpio_in(plic, 50));
 
     object_property_add_child(OBJECT(soc), "cap", OBJECT(cap));
     qdev_connect_clock_in(cap, "clock", qdev_get_clock_out(cmu, "pwmcs"));
@@ -738,8 +770,24 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                                                           index));
     }
 
+    object_property_add_child(OBJECT(soc), "qep", OBJECT(qep));
+    qdev_prop_set_uint8(qep, "layout", 33);
+    qdev_prop_set_uint8(qep, "channels", 10);
+    qdev_prop_set_uint32(qep, "version", 0x230);
+    qdev_connect_clock_in(qep, "clock", qdev_get_clock_out(cmu, "pwmcs"));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(qep), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(qep), 0, D33X_EPWM_BASE + 0x2000);
+    sysbus_mmio_map_overlap(SYS_BUS_DEVICE(qep), 1, D33X_EPWM_GLOBAL_BASE, 1);
+    sysbus_connect_irq(SYS_BUS_DEVICE(qep), 0, qdev_get_gpio_in(plic,
+                                                             D33X_QEP_IRQ));
+    for (unsigned signal = 0; signal < ARRAY_SIZE(qep0_pins); signal++) {
+        artinchip_gpio_connect_mux_input(gpio,
+            qdev_get_gpio_in_named(qep, "encoder-in", signal),
+            qep0_pins[signal], ARRAY_SIZE(qep0_pins[signal]));
+    }
+
     object_property_add_child(OBJECT(soc), "pwmcs-reset", OBJECT(pwmcs_reset));
-    qdev_prop_set_uint16(pwmcs_reset, "num-lines", 2);
+    qdev_prop_set_uint16(pwmcs_reset, "num-lines", 3);
     qdev_realize_and_unref(pwmcs_reset, NULL, &error_fatal);
     qdev_connect_gpio_out_named(cmu, "pwmcs-reset", 0,
                                qdev_get_gpio_in(pwmcs_reset, 0));
@@ -747,6 +795,8 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                          qdev_get_gpio_in_named(epwm, "reset", 0));
     qdev_connect_gpio_out(pwmcs_reset, 1,
                          qdev_get_gpio_in_named(cap, "reset", 0));
+    qdev_connect_gpio_out(pwmcs_reset, 2,
+                         qdev_get_gpio_in_named(qep, "reset", 0));
 
     object_property_add_child(OBJECT(soc), "mtop", OBJECT(mtop));
     qdev_connect_clock_in(mtop, "clock", qdev_get_clock_out(cmu, "mtop"));
@@ -824,8 +874,10 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
         }
         if (rt) {
             artinchip_d33x_qspi(soc, prcm, plic, dma, true);
+            pwm_dma[1] = dma;
         }
         if (index == 0) {
+            pwm_dma[0] = dma;
             artinchip_d33x_i2s(soc, cmu, plic, dma);
             artinchip_d33x_qspi(soc, cmu, plic, dma, false);
             artinchip_d33x_uart(soc, plic, dma, cmu, false);
@@ -853,10 +905,11 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
     }
 
     for (unsigned channel = 0; channel < D33X_XPWM_RT_COUNT; channel++) {
-        artinchip_d33x_xpwm(soc, prcm, channel, NULL);
+        artinchip_d33x_xpwm(soc, prcm, channel, rt_clic ?: plic, pwm_dma[1],
+                            true);
     }
     for (unsigned channel = 0; channel < D33X_XPWM_AP_COUNT; channel++) {
-        artinchip_d33x_xpwm(soc, cmu, channel, plic);
+        artinchip_d33x_xpwm(soc, cmu, channel, plic, pwm_dma[0], false);
     }
     for (unsigned channel = 0; channel < D33X_GPT_COUNT; channel++) {
         g_autofree char *name = g_strdup_printf("gpt%u", channel);
@@ -869,9 +922,18 @@ static void artinchip_d33x_realize(DeviceState *dev, Error **errp)
                                    qdev_get_gpio_in_named(gpt, "reset", 0));
         sysbus_realize_and_unref(busdev, &error_fatal);
         sysbus_mmio_map(busdev, 0, D33X_GPT_BASE + channel * D33X_GPT_STRIDE);
-        if (channel == 0) {
-            sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(plic, D33X_GPT0_IRQ));
+        sysbus_connect_irq(busdev, 0, qdev_get_gpio_in(plic,
+                                                    D33X_GPT0_IRQ + channel));
+        for (unsigned output = 0; output < 2; output++) {
+            const ArtInChipGPIOInputMux *pins = gpt_pins[channel][output];
+            qemu_irq route = artinchip_gpio_mux_output(gpio, pins,
+                                ARRAY_SIZE(gpt_pins[channel][output]), NULL);
+
+            qdev_connect_gpio_out_named(gpt, "compare-out", output, route);
         }
+        artinchip_gpio_connect_mux_input(gpio,
+            qdev_get_gpio_in_named(gpt, "trigger-in", 0), gpt_pins[channel][2],
+            ARRAY_SIZE(gpt_pins[channel][2]));
     }
 
     object_property_add_child(OBJECT(soc), "syscfg", OBJECT(syscfg));
