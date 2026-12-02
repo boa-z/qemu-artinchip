@@ -8,6 +8,13 @@ config ARTINCHIP_GPT
 config ARTINCHIP_CAP
     bool
 
+config ARTINCHIP_PWM
+    bool
+    select PTIMER
+
+config ARTINCHIP_QEP
+    bool
+
 config ARTINCHIP_EPWM
     bool
     select PTIMER
