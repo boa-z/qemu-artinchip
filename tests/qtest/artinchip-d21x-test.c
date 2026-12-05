@@ -2669,6 +2669,7 @@ static void test_can(void)
     qtest_writel(qts, CMU_CAN0, 0x3000);
     qtest_writel(qts, CMU_CAN1, 0x3000);
     g_assert_cmphex(qtest_readl(qts, CAN0_BASE + CAN_MODE), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, CAN0_BASE + 0x034), ==, 96);
     qtest_writel(qts, CAN0_BASE + 0x018, 0x41);
     qtest_writel(qts, CAN0_BASE + 0x01c, 0x1c);
     for (unsigned index = 4; index < 8; index++) {
