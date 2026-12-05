@@ -382,12 +382,20 @@ static void artinchip_can_write(void *opaque, hwaddr offset, uint64_t value,
     artinchip_can_update_irq(s);
 }
 
+static bool artinchip_can_accepts(void *opaque, hwaddr offset, unsigned size,
+                                  bool is_write, MemTxAttrs attrs)
+{
+    /* Registers are word-spaced, but the SDK reads some as bytes. */
+    return (offset & 3) == 0 && (size == 4 || (size == 1 && !is_write));
+}
+
 static const MemoryRegionOps artinchip_can_ops = {
     .read = artinchip_can_read,
     .write = artinchip_can_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid.min_access_size = 4,
+    .valid.min_access_size = 1,
     .valid.max_access_size = 4,
+    .valid.accepts = artinchip_can_accepts,
     .impl.min_access_size = 4,
     .impl.max_access_size = 4,
 };
