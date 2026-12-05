@@ -7,12 +7,14 @@
 #include "hw/audio/artinchip_codec.h"
 #include "hw/char/artinchip_uart.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/or-irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
 #include "hw/core/split-irq.h"
 #include "hw/display/artinchip_de.h"
 #include "hw/display/artinchip_dvp.h"
 #include "hw/display/artinchip_ge.h"
+#include "hw/display/artinchip_rgb.h"
 #include "hw/display/artinchip_ve.h"
 #include "hw/dma/artinchip_dma.h"
 #include "hw/gpio/artinchip_gpio.h"
@@ -93,6 +95,7 @@
 #define D13X_GPIO_BASE 0x18700000
 #define D13X_GPIO_IRQ 68
 #define D13X_GPIO_IRQ_BANKS 5
+#define D13X_RGB_BASE 0x18800000
 #define D13X_LVDS_BASE 0x18810000
 #define D13X_DE_BASE 0x18a00000
 #define D13X_DE_IRQ 59
@@ -193,7 +196,7 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     const hwaddr i2s_base = 0x18600000;
     const unsigned i2s_port = 12;
     DeviceState *gmac;
-    DeviceState *display, *lvds, *ge, *ve, *dvp;
+    DeviceState *display, *display_output, *rgb, *lvds, *ge, *ve, *dvp;
     DeviceState *codec;
     DeviceState *syscfg, *adcim, *tsen, *psadc, *gpai, *ce;
     DeviceState *rtc, *wdt, *wri;
@@ -255,7 +258,8 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
         object_property_add_child(OBJECT(soc), "xspi", OBJECT(xspi));
         object_property_set_link(OBJECT(xspi), "psram", OBJECT(soc->psram),
                                  &error_abort);
-        qdev_prop_set_uint32(xspi, "device-id", D13X_DEMO88_PSRAM_ID);
+        qdev_prop_set_uint32(xspi, "device-id",
+                             soc->psram_id ?: D13X_DEMO88_PSRAM_ID);
         qdev_connect_clock_in(xspi, "clock",
                               qdev_get_clock_out(cmu, "xspi-clock"));
         qdev_connect_clock_in(xspi, "bus-clock",
@@ -344,17 +348,40 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     sysbus_connect_irq(SYS_BUS_DEVICE(display), 0,
                        qdev_get_gpio_in(clic, D13X_DE_IRQ));
 
+    display_output = qdev_new(TYPE_OR_IRQ);
+    object_property_add_child(OBJECT(soc), "display-output",
+                              OBJECT(display_output));
+    qdev_prop_set_uint16(display_output, "num-lines", 2);
+    if (!qdev_realize_and_unref(display_output, NULL, errp)) {
+        return;
+    }
+    qdev_connect_gpio_out(display_output, 0,
+                          qdev_get_gpio_in_named(display, "output-enable", 0));
+
     lvds = qdev_new(TYPE_ARTINCHIP_LVDS);
     object_property_add_child(OBJECT(soc), "lvds", OBJECT(lvds));
     qdev_connect_clock_in(lvds, "clock", qdev_get_clock_out(cmu, "lvds-clock"));
     qdev_connect_gpio_out_named(cmu, "lvds-reset", 0,
                                 qdev_get_gpio_in_named(lvds, "reset", 0));
     qdev_connect_gpio_out_named(lvds, "output", 0,
-                      qdev_get_gpio_in_named(display, "output-enable", 0));
+                               qdev_get_gpio_in(display_output, 0));
     if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(lvds), errp)) {
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(lvds), 0, D13X_LVDS_BASE);
+
+    rgb = qdev_new(TYPE_ARTINCHIP_RGB);
+    object_property_add_child(OBJECT(soc), "rgb", OBJECT(rgb));
+    qdev_connect_clock_in(rgb, "clock", qdev_get_clock_out(cmu, "rgb-clock"));
+    qdev_connect_gpio_out_named(cmu, "rgb-reset", 0,
+                               qdev_get_gpio_in_named(rgb, "reset", 0));
+    qdev_connect_gpio_out_named(rgb, "video", 0,
+                               qdev_get_gpio_in(display_output, 1));
+    soc->rgb = rgb;
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(rgb), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(rgb), 0, D13X_RGB_BASE);
 
     dvp = qdev_new(TYPE_ARTINCHIP_DVP);
     object_property_add_child(OBJECT(soc), "dvp", OBJECT(dvp));
@@ -741,6 +768,8 @@ static void artinchip_d13x_realize(DeviceState *dev, Error **errp)
     }
 
     sid = qdev_new(TYPE_ARTINCHIP_SID);
+    qdev_prop_set_uint32(sid, "mark-word", soc->sid_mark_word);
+    qdev_prop_set_uint32(sid, "feature-word", soc->sid_feature_word);
     object_property_add_child(OBJECT(soc), "sid", OBJECT(sid));
     qdev_connect_clock_in(sid, "bus-clock",
                           qdev_get_clock_out(cmu, "sid-bus-clock"));
