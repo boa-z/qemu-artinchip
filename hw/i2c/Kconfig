@@ -1,6 +1,10 @@
 config I2C
     bool
 
+config AW86233
+    bool
+    select I2C
+
 config TP2825
     bool
     select I2C
