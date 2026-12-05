@@ -57,6 +57,15 @@ QTestState *qtest_vinitf(const char *fmt, va_list ap) G_GNUC_PRINTF(1, 0);
 const char *qtest_qemu_binary(const char *var);
 
 /**
+ * qtest_quote_arg:
+ * @arg: a single argument to the QEMU process
+ *
+ * Quote @arg for use in the command-line fragment passed to qtest_init().
+ * The caller frees the result with g_free().
+ */
+char *qtest_quote_arg(const char *arg);
+
+/**
  * qtest_init_after_exec:
  * @qts: the previous QEMU state
  *

@@ -377,6 +377,37 @@ const char *qtest_qemu_binary(const char *var)
     return qemu_bin;
 }
 
+char *qtest_quote_arg(const char *arg)
+{
+#ifdef _WIN32
+    GString *quoted = g_string_new("\"");
+    size_t backslashes = 0;
+
+    /* The Windows C runtime only treats backslashes before quotes specially. */
+    for (const char *p = arg; *p; p++) {
+        if (*p == '\\') {
+            backslashes++;
+            continue;
+        }
+        if (*p == '"') {
+            backslashes = backslashes * 2 + 1;
+        }
+        for (size_t i = 0; i < backslashes; i++) {
+            g_string_append_c(quoted, '\\');
+        }
+        g_string_append_c(quoted, *p);
+        backslashes = 0;
+    }
+    for (size_t i = 0; i < backslashes * 2; i++) {
+        g_string_append_c(quoted, '\\');
+    }
+    g_string_append_c(quoted, '"');
+    return g_string_free(quoted, false);
+#else
+    return g_shell_quote(arg);
+#endif
+}
+
 #ifdef _WIN32
 static pid_t qtest_create_process(char *cmd)
 {
