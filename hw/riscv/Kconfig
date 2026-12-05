@@ -73,6 +73,7 @@ config ARTINCHIP_D13X
     select ARTINCHIP_CMU
     select ARTINCHIP_CODEC
     select ARTINCHIP_DE
+    select ARTINCHIP_RGB
     select ARTINCHIP_DMA
     select ARTINCHIP_DVP
     select ARTINCHIP_EPWM
@@ -104,6 +105,7 @@ config ARTINCHIP_D13X
     select RISCV_CLIC
     select RISCV_ACLINT
     select SPLIT_IRQ
+    select OR_IRQ
     select SSI_M25P80
     select SSI_W25N01GV
 

@@ -18,8 +18,12 @@ struct ArtInChipD13xState {
     MemoryRegion brom;
     MemoryRegion sram;
     MemoryRegion *psram;
+    uint32_t psram_id;
+    uint32_t sid_mark_word;
+    uint32_t sid_feature_word;
     bool gmac0_rtl8201f;
     DeviceState *gpio;
+    DeviceState *rgb;
     I2CBus *i2c[D13X_I2C_COUNT];
 };
 
