@@ -48,6 +48,7 @@
 #define CMU_GPIO        0x83c
 #define CMU_UART0       0x840
 #define CMU_UART7       0x85c
+#define CMU_RGB         0x880
 #define CMU_LVDS        0x884
 #define CMU_DVP         0x890
 #define CMU_DE          0x8c0
@@ -145,6 +146,7 @@ struct ArtInChipCMUState {
     Clock *de_bus_clock;
     Clock *de_pixel_clock;
     Clock *lvds_clock;
+    Clock *rgb_clock;
     Clock *ge_clock;
     Clock *ve_clock;
     Clock *i2s_bus_clock[2];
@@ -182,6 +184,7 @@ struct ArtInChipCMUState {
     qemu_irq pwm_reset;
     qemu_irq de_reset;
     qemu_irq lvds_reset;
+    qemu_irq rgb_reset;
     qemu_irq ge_reset;
     qemu_irq ve_reset;
     qemu_irq i2s_reset[2];
@@ -214,6 +217,7 @@ struct ArtInChipCMUState {
     uint32_t sid;
     uint32_t de;
     uint32_t lvds;
+    uint32_t rgb;
     uint32_t ge;
     uint32_t ve;
     uint32_t i2s[2];
@@ -372,6 +376,9 @@ static void artinchip_cmu_update_display(ArtInChipCMUState *s)
     clock_update_hz(s->lvds_clock,
                     (s->lvds & (CMU_BUS_MASK | CMU_MOD_ENABLE)) ==
                     (CMU_BUS_MASK | CMU_MOD_ENABLE) ? rate : 0);
+    clock_update_hz(s->rgb_clock,
+                    (s->rgb & (CMU_BUS_MASK | CMU_MOD_ENABLE)) ==
+                    (CMU_BUS_MASK | CMU_MOD_ENABLE) ? rate : 0);
 }
 
 static void artinchip_cmu_update_i2s(ArtInChipCMUState *s)
@@ -451,6 +458,8 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
         return s->usbd;
     case CMU_DE:
         return s->de;
+    case CMU_RGB:
+        return s->rgb;
     case CMU_LVDS:
         return s->lvds;
     case CMU_GE:
@@ -595,6 +604,14 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
         artinchip_cmu_update_display(s);
         if ((old & CMU_RESET_N) && !(s->de & CMU_RESET_N)) {
             qemu_irq_pulse(s->de_reset);
+        }
+        break;
+    case CMU_RGB:
+        old = s->rgb;
+        s->rgb = value & (CMU_BUS_MASK | CMU_MOD_ENABLE);
+        artinchip_cmu_update_display(s);
+        if ((old & CMU_RESET_N) && !(s->rgb & CMU_RESET_N)) {
+            qemu_irq_pulse(s->rgb_reset);
         }
         break;
     case CMU_LVDS:
@@ -933,6 +950,7 @@ static void artinchip_cmu_init(Object *obj)
     s->de_bus_clock = qdev_init_clock_out(DEVICE(s), "de-bus-clock");
     s->de_pixel_clock = qdev_init_clock_out(DEVICE(s), "de-pixel-clock");
     s->lvds_clock = qdev_init_clock_out(DEVICE(s), "lvds-clock");
+    s->rgb_clock = qdev_init_clock_out(DEVICE(s), "rgb-clock");
     s->ge_clock = qdev_init_clock_out(DEVICE(s), "ge-clock");
     s->ve_clock = qdev_init_clock_out(DEVICE(s), "ve-clock");
     qdev_init_gpio_out_named(DEVICE(s), &s->ge_reset, "ge-reset", 1);
@@ -972,6 +990,7 @@ static void artinchip_cmu_init(Object *obj)
                             ARRAY_SIZE(s->sdmc_reset));
     qdev_init_gpio_out_named(DEVICE(s), &s->de_reset, "de-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->lvds_reset, "lvds-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->rgb_reset, "rgb-reset", 1);
     for (unsigned index = 0; index < ARTINCHIP_D21X_QSPI_COUNT; index++) {
         g_autofree char *name = g_strdup_printf("qspi%u-clock", index);
 
@@ -1023,6 +1042,7 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     s->sid = CMU_MOD_ENABLE;
     s->de = 0;
     s->lvds = 0;
+    s->rgb = 0;
     s->ge = 0;
     s->ve = 0;
     clock_update_hz(s->ge_clock, 0);
@@ -1244,7 +1264,7 @@ static const VMStateDescription vmstate_artinchip_cmu_audio_sclk = {
 
 static const VMStateDescription vmstate_artinchip_cmu = {
     .name = TYPE_ARTINCHIP_CMU,
-    .version_id = 21,
+    .version_id = 22,
     .minimum_version_id = 1,
     .post_load = artinchip_cmu_post_load,
     .fields = (const VMStateField[]) {
@@ -1274,6 +1294,8 @@ static const VMStateDescription vmstate_artinchip_cmu = {
         VMSTATE_CLOCK_V(de_bus_clock, ArtInChipCMUState, 8),
         VMSTATE_CLOCK_V(de_pixel_clock, ArtInChipCMUState, 8),
         VMSTATE_CLOCK_V(lvds_clock, ArtInChipCMUState, 8),
+        VMSTATE_UINT32_V(rgb, ArtInChipCMUState, 22),
+        VMSTATE_CLOCK_V(rgb_clock, ArtInChipCMUState, 22),
         VMSTATE_UINT32_V(codec, ArtInChipCMUState, 9),
         VMSTATE_CLOCK_V(codec_bus_clock, ArtInChipCMUState, 9),
         VMSTATE_CLOCK_V(codec_module_clock, ArtInChipCMUState, 9),

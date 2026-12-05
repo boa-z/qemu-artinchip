@@ -1150,7 +1150,7 @@ the software test coverage. Every row is pending physical board comparison.
      - WRI v1.0 at ``0x1900f000`` records initial power-on and watchdog
        reset flags. QTest verifies W1C and preservation of the watchdog
        flag across system reset. The stock firmware reports Power-On.
-   * - Display Engine and LVDS
+   * - Display Engine, LVDS and parallel RGB
      - Partially implemented
      - DE at ``0x18a00000`` generates VBlank on PLIC source 59 and
        composites packed RGB UI rectangles over the video layer. RGB
@@ -1162,9 +1162,12 @@ the software test coverage. Every row is pending physical board comparison.
        packed YUV pixels through QMP, framebuffer latching, LVDS enable,
        VBlank and underflow. The UYVY case samples luma and chroma from
        different rows and checks rejection of a short packed stride.
-       LVDS link control is functional. PHY timing, polyphase filtering,
-       additional video formats, writeback and real-board comparison
-       remain open.
+       LVDS link control is functional. The parallel RGB controller at
+       ``0x18800000`` provides the enable and format registers; its video
+       output is ORed with LVDS to drive DE output-enable. RGB timing
+       generation, PHY timing,
+       polyphase filtering, additional video formats, writeback and
+       real-board comparison remain open.
    * - Audio codec
      - Partially implemented
      - Codec v1.0 at ``0x18610000`` provides PCM playback, digital and

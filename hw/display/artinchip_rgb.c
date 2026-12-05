@@ -43,9 +43,9 @@ static void rgb_update(ArtInChipRGBState *s)
 {
     uint32_t control = s->regs[RGB_CONTROL / 4];
 
+    /* The parallel RGB bus width does not change the DE scanout format. */
     qemu_set_irq(s->video, clock_is_enabled(s->clock) && s->backlight &&
-                 (control & (RGB_ENABLE | RGB_MODE_MASK | RGB_FORMAT_MASK)) ==
-                 RGB_ENABLE);
+                 (control & (RGB_ENABLE | RGB_MODE_MASK)) == RGB_ENABLE);
 }
 
 static void rgb_clock_changed(void *opaque, ClockEvent event)
