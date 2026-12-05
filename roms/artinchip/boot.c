@@ -105,12 +105,14 @@
 #else
 #define PSRAM_BASE 0x40000000
 #define PSRAM_END 0x40800000
+#define D13X_PSRAM_16M_END 0x41000000
 #define D13X_PBP_BUFFER 0x30055000
 #define D13X_PBP_ENTRY 0x30044000
 #define D13X_PBP_HEADER_SIZE 8
 #define D13X_PBP_MAGIC 0x20504250
 #define D13X_PRIVATE_END 0x4149ffff
 #define D13X_ROM_RUN_PBP 0x3003fffc
+#define D13X_ROM_PSRAM_END 0x3003fff8
 #define D13X_XSPI_CONTROL 0x10300000
 #define D13X_XSPI_XIP_ENABLED 5
 #define D13X_CMU_DMA 0x18020410
@@ -849,9 +851,16 @@ bool d13x_pbp_encrypted_boot(void)
     return MMIO32(D13X_ROM_CAPABILITIES) & D13X_ROM_ENCRYPTED_BOOT;
 }
 
+static uint32_t d13x_psram_end(void)
+{
+    return MMIO32(D13X_ROM_PSRAM_END) == D13X_PSRAM_16M_END ?
+           D13X_PSRAM_16M_END : PSRAM_END;
+}
+
 int d13x_pbp_check_header(const ImageHeader *image, uint32_t magic)
 {
     uint32_t load = image->load_address;
+    uint32_t end = d13x_psram_end();
     size_t image_length = image->image_len;
     size_t firmware_length = image->firmware_len;
     size_t padded_length = (image_length + NAND_PAGE_BYTES - 1) &
@@ -870,8 +879,8 @@ int d13x_pbp_check_header(const ImageHeader *image, uint32_t magic)
                image->loader_offset > NOR_SPL_PART_BYTES - BOOT_HEADER_BYTES ||
                (image->loader_offset & 3);
     }
-    return load < PSRAM_BASE || load >= PSRAM_END ||
-           image_length > PSRAM_END - load || padded_length > PSRAM_END - load ||
+    return load < PSRAM_BASE || load >= end ||
+           image_length > end - load || padded_length > end - load ||
            firmware_length > image_length - BOOT_HEADER_BYTES ||
            image->entry_point < load + BOOT_HEADER_BYTES ||
            image->entry_point >= load + BOOT_HEADER_BYTES + firmware_length ||
@@ -961,11 +970,11 @@ bool d13x_pbp_nor_failed(void)
 int d13x_pbp_read_nand(uint32_t page, void *buffer, size_t length)
 {
     uintptr_t address = (uintptr_t)buffer;
+    uint32_t end = d13x_psram_end();
 
     if (page >= NAND_PAGE_COUNT || !length || length > NAND_PAGE_BYTES ||
         (address != D13X_NAND_SCRATCH &&
-         (address < PSRAM_BASE || address >= PSRAM_END ||
-          length > PSRAM_END - address))) {
+         (address < PSRAM_BASE || address >= end || length > end - address))) {
         return -1;
     }
     return !(nand_cache_page(page) && nand_read_cache(0, buffer, length));
@@ -1055,7 +1064,7 @@ static void nand_load_spl(const uint8_t *buffer, size_t length,
     }
 
     spl = (const ImageHeader *)(buffer + pbp->loader_offset);
-    if (!spl_valid(spl, length - pbp->loader_offset, PSRAM_END)) {
+    if (!spl_valid(spl, length - pbp->loader_offset, d13x_psram_end())) {
         boot_print("Demo88 boot ROM: invalid SPL image\r\n");
         return;
     }
@@ -1177,7 +1186,7 @@ static void nor_boot(uint8_t *buffer, bool run_pbp)
 #endif
     offset = image->loader_offset;
     if (!nor_read_image(offset, buffer) ||
-        !spl_valid(image, NOR_SPL_PART_BYTES - offset, PSRAM_END)) {
+        !spl_valid(image, NOR_SPL_PART_BYTES - offset, d13x_psram_end())) {
         boot_print("Demo88 boot ROM: invalid SPL image\r\n");
         return;
     }
