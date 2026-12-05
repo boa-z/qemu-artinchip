@@ -1128,7 +1128,7 @@ static void test_codec_dma_playback(void)
     close(fd);
     option = g_strdup_printf("wav,id=pcm,path=%s,out.channels=2,"
                              "out.frequency=48000", path);
-    quoted = g_shell_quote(option);
+    quoted = qtest_quote_arg(option);
     qts = qtest_initf(MACHINE " -audiodev %s"
                       " -global artinchip-codec.audiodev=pcm", quoted);
     for (unsigned index = 0; index < ARRAY_SIZE(samples); index++) {

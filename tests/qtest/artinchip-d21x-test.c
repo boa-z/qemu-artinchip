@@ -2861,7 +2861,7 @@ static void test_sdmc(void)
     qtest_wait_qemu(qts);
     qtest_quit(qts);
 
-    fd = open(path, O_RDONLY);
+    fd = open(path, O_RDONLY | O_BINARY);
     g_assert_cmpint(fd, >=, 0);
     g_assert_cmpint(read(fd, actual, sizeof(actual)), ==, sizeof(actual));
     g_assert_cmpmem(actual, sizeof(actual), expected, sizeof(expected));
@@ -3108,7 +3108,7 @@ static void test_codec_wav_path(bool stereo)
     close(fd);
     option = g_strdup_printf("wav,id=codec-test,path=%s,out.channels=2,"
                              "out.frequency=48000", filename);
-    quoted = g_shell_quote(option);
+    quoted = qtest_quote_arg(option);
     qts = qtest_initf("-M artinchip-d21x-d213ecv-demo -audiodev %s "
                      "-global artinchip-codec.audiodev=codec-test", quoted);
     qtest_writel(qts, CMU_CODEC, 0x3100);
