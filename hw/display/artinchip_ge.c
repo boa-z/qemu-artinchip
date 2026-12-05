@@ -372,6 +372,25 @@ static uint8_t *ge_read_yuv(const uint32_t *regs, GESurface *src,
     return pixels;
 }
 
+static uint32_t ge_dither_pixel(uint32_t pixel, unsigned format,
+                                unsigned x, unsigned y)
+{
+    static const uint8_t bayer[4][4] = {
+        {  0,  8,  2, 10 },
+        { 12,  4, 14,  6 },
+        {  3, 11,  1,  9 },
+        { 15,  7, 13,  5 },
+    };
+    unsigned threshold = bayer[y % 4][x % 4];
+    unsigned rb_step = format >= 16 ? 16 : 8;
+    unsigned g_step = (format & ~1) == 14 ? 4 : rb_step;
+    unsigned red = MIN(255, extract32(pixel, 16, 8) + threshold * rb_step / 16);
+    unsigned green = MIN(255, extract32(pixel, 8, 8) + threshold * g_step / 16);
+    unsigned blue = MIN(255, extract32(pixel, 0, 8) + threshold * rb_step / 16);
+
+    return (pixel & 0xff000000) | (red << 16) | (green << 8) | blue;
+}
+
 static bool ge_render(ArtInChipGEState *s)
 {
     uint32_t *regs = s->regs;
@@ -390,6 +409,7 @@ static bool ge_render(ArtInChipGEState *s)
     unsigned rotation = extract32(ctrl, 4, 2);
     unsigned function = extract32(ctrl, 16, 2);
     bool rot1 = function == 1;
+    bool dither = output & BIT(4);
     uint32_t src_center = regs[GE_ROT1_SRC / 4];
     uint32_t dst_center = regs[GE_ROT1_DST / 4];
     int sine = sextract32(regs[GE_ROT1_ANGLE / 4], 0, 14);
@@ -402,7 +422,7 @@ static bool ge_render(ArtInChipGEState *s)
                                       regs[GE_DST_STRIDE / 4],
                                       regs[GE_DST_ADDR / 4]);
     bool invalid_rot1 = rot1 &&
-        (mode || csc || keying || (ctrl & 0xf0) ||
+        (mode || csc || keying || dither || (ctrl & 0xf0) ||
          (blending && background.address != dst.address));
     unsigned rot_w = rotation & 1 ? src.height : src.width;
     unsigned rot_h = rotation & 1 ? src.width : src.height;
@@ -422,7 +442,7 @@ static bool ge_render(ArtInChipGEState *s)
         (gradient && (scaler_on || (ctrl & 0xf0) || src.width != dst.width ||
                       src.height != dst.height)) ||
         (csc && (mode || src.bpp || keying)) ||
-        (output & (BIT(1) | BIT(4) | BIT(16))) ||
+        (output & (BIT(1) | BIT(16))) ||
         (!blending && (ctrl & BIT(21))) ||
         (!read_background && (dst_ctrl & BIT(0)))) {
         qemu_log_mask(LOG_UNIMP, "artinchip-ge: unsupported operation\n");
@@ -523,6 +543,13 @@ static bool ge_render(ArtInChipGEState *s)
                 } else if (blending) {
                     pixel = ge_blend(pixel, back, ctrl, dst_ctrl, blend);
                 }
+            }
+            /*
+             * Approximate the hardware dither at the final RGB quantization
+             * step. Apply it after blending and leave source alpha intact.
+             */
+            if (dither && dst.bpp == 2) {
+                pixel = ge_dither_pixel(pixel, dst.format, col, row);
             }
             artinchip_rgb_store(line + col * dst.bpp, dst.format, pixel);
             first = MIN(first, col);
