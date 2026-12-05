@@ -111,12 +111,13 @@ static int rgb_post_load(void *opaque, int version)
 
 static const VMStateDescription vmstate_rgb = {
     .name = TYPE_ARTINCHIP_RGB,
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = rgb_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, ArtInChipRGBState, RGB_SEQUENCE / 4 + 1),
         VMSTATE_BOOL(backlight, ArtInChipRGBState),
+        VMSTATE_CLOCK_V(clock, ArtInChipRGBState, 2),
         VMSTATE_END_OF_LIST()
     },
 };
