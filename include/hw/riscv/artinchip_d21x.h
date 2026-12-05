@@ -42,6 +42,7 @@ struct ArtInChipD21xState {
     CanBusState *canbus[2];
     I2CBus *i2c[D21X_I2C_COUNT];
     DeviceState *gpio;
+    DeviceState *rgb;
     SSIBus *boot_spi;
 };
 

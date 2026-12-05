@@ -7,12 +7,14 @@
 #include "hw/audio/artinchip_i2s.h"
 #include "hw/char/artinchip_uart.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/or-irq.h"
 #include "hw/core/split-irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
 #include "hw/display/artinchip_de.h"
 #include "hw/display/artinchip_dvp.h"
 #include "hw/display/artinchip_ge.h"
+#include "hw/display/artinchip_rgb.h"
 #include "hw/display/artinchip_ve.h"
 #include "hw/dma/artinchip_dma.h"
 #include "hw/gpio/artinchip_gpio.h"
@@ -90,6 +92,7 @@
 #define D21X_GPIO_BASE      0x18700000
 #define D21X_GPIO_IRQ       68
 #define D21X_LVDS_BASE      0x18810000
+#define D21X_RGB_BASE       0x18800000
 #define D21X_DE_BASE        0x18a00000
 #define D21X_DE_IRQ         59
 #define D21X_GE_BASE        0x18b00000
@@ -153,6 +156,8 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     DeviceState *ddr_phy;
     DeviceState *display;
     DeviceState *lvds;
+    DeviceState *rgb;
+    DeviceState *display_output;
     DeviceState *ge;
     DeviceState *ve;
     DeviceState *dma;
@@ -330,17 +335,40 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     sysbus_connect_irq(SYS_BUS_DEVICE(display), 0,
                        qdev_get_gpio_in(plic, D21X_DE_IRQ));
 
+    display_output = qdev_new(TYPE_OR_IRQ);
+    object_property_add_child(OBJECT(soc), "display-output",
+                              OBJECT(display_output));
+    qdev_prop_set_uint16(display_output, "num-lines", 2);
+    if (!qdev_realize_and_unref(display_output, NULL, errp)) {
+        return;
+    }
+    qdev_connect_gpio_out(display_output, 0,
+                          qdev_get_gpio_in_named(display, "output-enable", 0));
+
     lvds = qdev_new(TYPE_ARTINCHIP_LVDS);
     object_property_add_child(OBJECT(soc), "lvds", OBJECT(lvds));
     qdev_connect_clock_in(lvds, "clock", qdev_get_clock_out(cmu, "lvds-clock"));
     qdev_connect_gpio_out_named(cmu, "lvds-reset", 0,
                                 qdev_get_gpio_in_named(lvds, "reset", 0));
     qdev_connect_gpio_out_named(lvds, "output", 0,
-                      qdev_get_gpio_in_named(display, "output-enable", 0));
+                                qdev_get_gpio_in(display_output, 0));
     if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(lvds), errp)) {
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(lvds), 0, D21X_LVDS_BASE);
+
+    rgb = qdev_new(TYPE_ARTINCHIP_RGB);
+    object_property_add_child(OBJECT(soc), "rgb", OBJECT(rgb));
+    qdev_connect_clock_in(rgb, "clock", qdev_get_clock_out(cmu, "rgb-clock"));
+    qdev_connect_gpio_out_named(cmu, "rgb-reset", 0,
+                                qdev_get_gpio_in_named(rgb, "reset", 0));
+    qdev_connect_gpio_out_named(rgb, "video", 0,
+                                qdev_get_gpio_in(display_output, 1));
+    soc->rgb = rgb;
+    if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(rgb), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(rgb), 0, D21X_RGB_BASE);
 
     ge = qdev_new(TYPE_ARTINCHIP_GE);
     object_property_add_child(OBJECT(soc), "ge", OBJECT(ge));

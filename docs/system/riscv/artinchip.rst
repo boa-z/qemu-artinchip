@@ -202,7 +202,7 @@ write semantics. For PWMCS and ADC, check register layout, FIFO address and
 request direction per revision before sharing configuration.
 
 The SoC realize functions currently span 299 lines (D12P), 678 (D13x),
-658 (D21x) and 668 (D33x), including pin tables. Twelve UART, QSPI and
+683 (D21x) and 668 (D33x), including pin tables. Twelve UART, QSPI and
 I2S wiring sites across those functions and their helpers now describe
 the same pair of DMA requests once per instance. Further changes should
 preserve the SoC's clock, interrupt and reset checks independently. For

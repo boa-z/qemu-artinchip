@@ -162,8 +162,8 @@ was used. Real-board comparison for these paths remains unverified.
        QTest covers DVP v2.1 NV12, strided RGB24 and mid-frame migration. Port 1,
        DSI1/D-PHY1, LCD1, DBI, LVDS TX/RX, CSI, DSI RX, DIT and TVE
        are missing.
-     - QTest DE/LVDS, GE and DVP v1.1 pixel DMA. LCD RGB/DBI and MIPI
-       DSI/CSI missing.
+     - QTest DE/LVDS, parallel RGB, GE and DVP v1.1 pixel DMA. RGB
+       timing generation, DBI and MIPI DSI/CSI missing.
      - DE/GE and MIPI DSI. QTest covers DVP v2.2 NV12 capture DMA and
        mid-frame migration. The D12P SDK HAL captures two consecutive NV16
        frames into separate buffers. LCD RGB/DBI is missing.
