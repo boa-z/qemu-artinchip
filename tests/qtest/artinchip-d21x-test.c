@@ -3631,6 +3631,30 @@ static void test_graphics_packed_yuv(void)
     qtest_quit(qts);
 }
 
+static void test_graphics_rgb565_dither(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo "
+                                "-bios none -nic none");
+    uint32_t dest = DDR_BASE + 0x1000;
+
+    qtest_writel(qts, CMU_GE, 0x3100);
+    qtest_writel(qts, DDR_BASE, 0xff040204);
+    qtest_writel(qts, DDR_BASE + 4, 0xff040204);
+    qtest_writel(qts, GE_BASE + 0x010, 1);
+    qtest_writel(qts, GE_BASE + 0x014, 0x00010002);
+    qtest_writel(qts, GE_BASE + 0x018, 8);
+    qtest_writel(qts, GE_BASE + 0x020, DDR_BASE);
+    qtest_writel(qts, GE_BASE + 0x100, (14 << 8) | BIT(4));
+    qtest_writel(qts, GE_BASE + 0x104, 0x00010002);
+    qtest_writel(qts, GE_BASE + 0x108, 4);
+    qtest_writel(qts, GE_BASE + 0x110, dest);
+    qtest_writel(qts, GE_BASE + 0x008, 5);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, GE_BASE + 0x004), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, dest), ==, 0x08210000);
+    qtest_quit(qts);
+}
+
 static void test_graphics_queue(void)
 {
     static const uint32_t commands[] = {
@@ -4502,6 +4526,8 @@ int main(int argc, char **argv)
                    test_graphics_packed_yuv);
     qtest_add_func("/artinchip-d21x/graphics-nv12", test_graphics_nv12);
     qtest_add_func("/artinchip-d21x/graphics-rgb16", test_graphics_rgb16);
+    qtest_add_func("/artinchip-d21x/graphics-rgb565-dither",
+                   test_graphics_rgb565_dither);
     qtest_add_func("/artinchip-d21x/graphics-rot1", test_graphics_rot1);
     qtest_add_func("/artinchip-d21x/graphics-queue", test_graphics_queue);
     qtest_add_func("/artinchip-d21x/video-engine", test_video_engine);

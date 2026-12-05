@@ -1224,8 +1224,11 @@ the software test coverage. Every row is pending physical board comparison.
        their destination values. QTest checks the signed sine value and
        preserved surrounding pixels. The stock Luban Linux LVGL demo
        exercises this in normal mode. Real-board sampling precision,
-       Linux command queue integration, YUV color keying, YUV output
-       and dithering remain open. See the `D21x GE functional description
+       Linux command queue integration, YUV color keying and YUV output
+       remain open. The model uses ordered dithering for packed 16-bit
+       RGB output. QTest checks RGB565 quantization. The hardware's dither
+       algorithm and guest scratch-buffer traffic remain unverified.
+       See the `D21x GE functional description
        <https://aicdoc.artinchip.com/topics/ic/ge/ge-function-d21x.html>`__.
    * - GT911 touchscreen
      - Partially implemented
