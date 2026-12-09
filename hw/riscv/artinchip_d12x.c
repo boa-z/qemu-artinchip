@@ -17,6 +17,7 @@
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/riscv_clic.h"
 #include "hw/misc/artinchip_adcim.h"
+#include "hw/misc/artinchip_axicfg.h"
 #include "hw/misc/artinchip_cir.h"
 #include "hw/misc/artinchip_cmu.h"
 #include "hw/misc/artinchip_dce.h"
@@ -74,6 +75,7 @@ static const D12xPeripheral peripherals[] = {
     { "de", TYPE_ARTINCHIP_DE, 0x18a00000, 59, "bus-clock" },
     { "ge", TYPE_ARTINCHIP_GE, 0x18b00000, 60, "clock" },
     { "ve", TYPE_ARTINCHIP_VE, 0x18c00000, 61, "clock" },
+    { "axicfg", TYPE_ARTINCHIP_AXICFG, 0x184fe000 },
     { "mtop", TYPE_ARTINCHIP_MTOP, 0x184ff000, 51, "clock" },
     { "gtc", TYPE_ARTINCHIP_GTC, 0x19050000, 0, "clock" },
     { "sid", TYPE_ARTINCHIP_SID, 0x19010000 },
@@ -228,6 +230,8 @@ static void d12x_realize(DeviceState *dev, Error **errp)
             qdev_prop_set_bit(device, "v12", true);
         } else if (!strcmp(desc->name, "tsen")) {
             qdev_prop_set_bit(device, "v20", true);
+        } else if (!strcmp(desc->name, "axicfg")) {
+            qdev_prop_set_bit(device, "v11", true);
         }
         if (!soc_map(device, desc->address, clic, desc->irq, errp)) {
             return;

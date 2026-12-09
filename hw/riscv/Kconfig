@@ -114,6 +114,7 @@ config ARTINCHIP_D12X
     default y
     depends on RISCV32 && TCG
     select ARTINCHIP_ADCIM
+    select ARTINCHIP_AXICFG
     select ARTINCHIP_CAN
     select ARTINCHIP_CIR
     select ARTINCHIP_CMU

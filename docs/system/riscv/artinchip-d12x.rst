@@ -79,7 +79,9 @@ and Gamma lookup tables to composed RGB pixels. The RGB output QTest
 checks the signed matrix offsets, clamping, and Gamma interpolation.
 Alternate pad functions, analog behavior, power modes, display dithering,
 and codec/DMIC operation with SDK workloads remain partial or unverified.
-The SPI encryption engine and AHB/AXI bus configuration models are missing.
+AXICFG v1.1 exposes read and write configuration for the CPU, AHB bridge,
+DE, GE and VE. Bus arbitration timing, AHBCFG and SPI encryption are
+outside the current model.
 
 Hardware references
 -------------------
