@@ -186,6 +186,9 @@ overflow and underrun on CLIC source 54. QTest checks the threshold boundary,
 interrupt masks, write-one-to-clear status, flush and reset. The model follows
 the register descriptions in the D12x user manual and uses the strictly greater
 comparison described in the interrupt section for the free-space threshold.
+Playback uses the same DMA port 14 as DMIC capture, with separate transmit and
+receive requests. QTest covers the SDK's mono halfword and stereo word writes,
+including a stall at the FIFO free-space threshold and completion after resume.
 The DMIC QTest uses the silent audio backend to check the SDK's mono
 halfword and packed stereo word transfers on DMA port 14. The test also
 checks that DMA waits while the codec module clock is gated.

@@ -56,7 +56,7 @@
 #define D12X_QSPI0_DMA 10
 #define D12X_CODEC_BASE 0x18610000
 #define D12X_CODEC_IRQ 54
-#define D12X_DMIC_DMA 14
+#define D12X_CODEC_DMA 14
 #define D12X_MTOP_DMA_PORT (2 * ARTINCHIP_MTOP_PORTS_PER_GROUP + 1)
 
 typedef struct D12xPeripheral {
@@ -265,10 +265,13 @@ static void d12x_realize(DeviceState *dev, Error **errp)
                                 qdev_get_gpio_in_named(mtop, "axi-enable", 0));
     artinchip_dma_set_accounting(dma, artinchip_mtop_account, mtop,
                                  D12X_MTOP_DMA_PORT);
-    artinchip_dma_set_port(dma, D12X_DMIC_DMA,
-                          D12X_CODEC_BASE + ARTINCHIP_CODEC_DMIC_DATA, 0);
+    artinchip_dma_set_port(dma, D12X_CODEC_DMA,
+                          D12X_CODEC_BASE + ARTINCHIP_CODEC_DMIC_DATA,
+                          D12X_CODEC_BASE + ARTINCHIP_CODEC_TX_DATA);
+    qdev_connect_gpio_out_named(codec, "dma-request", ARTINCHIP_CODEC_TX_DRQ,
+        qdev_get_gpio_in_named(dma, "tx-request", D12X_CODEC_DMA));
     qdev_connect_gpio_out_named(codec, "dma-request", ARTINCHIP_CODEC_DMIC_DRQ,
-        qdev_get_gpio_in_named(dma, "rx-request", D12X_DMIC_DMA));
+        qdev_get_gpio_in_named(dma, "rx-request", D12X_CODEC_DMA));
     if (!artinchip_rtp_create(OBJECT(soc), cmu, "rtp-clock", clic, 93,
                              0x19252000, 0x100, errp)) {
         return;
