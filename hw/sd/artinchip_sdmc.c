@@ -97,6 +97,7 @@ struct ArtInChipSDMCState {
     SDBus bus;
     char *bus_name;
     Clock *clock;
+    Clock *module_clock;
     qemu_irq irq;
     uint32_t regs[SDMC_WORDS];
     uint32_t remaining;
@@ -109,10 +110,17 @@ static bool sdmc_writing(ArtInChipSDMCState *s)
     return s->regs[SDMC_CMD / 4] & CMD_WRITE;
 }
 
+static bool sdmc_module_enabled(ArtInChipSDMCState *s)
+{
+    return !clock_has_source(s->module_clock) ||
+           clock_is_enabled(s->module_clock);
+}
+
 static bool sdmc_card_ready(ArtInChipSDMCState *s)
 {
-    return sdmc_writing(s) ? sdbus_receive_ready(&s->bus) :
-                             sdbus_data_ready(&s->bus);
+    return sdmc_module_enabled(s) &&
+           (sdmc_writing(s) ? sdbus_receive_ready(&s->bus) :
+                              sdbus_data_ready(&s->bus));
 }
 
 static void sdmc_irq(ArtInChipSDMCState *s)
@@ -252,7 +260,7 @@ static void sdmc_command(ArtInChipSDMCState *s, uint32_t value)
     s->regs[SDMC_CMD / 4] = value & ~CMD_START;
     s->remaining = 0;
     memset(&s->regs[SDMC_RESP / 4], 0, sizeof(response));
-    len = s->card_clock_enabled ?
+    len = s->card_clock_enabled && sdmc_module_enabled(s) ?
           sdbus_do_command(&s->bus, &request, response, sizeof(response)) : 0;
     s->regs[SDMC_RAW / 4] |= IRQ_CMD;
     if (value & CMD_RESP) {
@@ -297,6 +305,9 @@ static uint32_t sdmc_fifo(ArtInChipSDMCState *s, bool write, uint32_t value)
     uint8_t data[4];
     unsigned len = MIN(s->remaining, sizeof(data));
 
+    if (!sdmc_module_enabled(s)) {
+        return 0;
+    }
     stl_le_p(data, write ? value : 0);
     if (!len || write != sdmc_writing(s) || !sdmc_transfer(s, data, len)) {
         s->remaining = 0;
@@ -489,6 +500,8 @@ static void sdmc_init(Object *obj)
 
     s->clock = qdev_init_clock_in(DEVICE(s), "clock", sdmc_clock_update,
                                   s, ClockUpdate);
+    s->module_clock = qdev_init_clock_in(DEVICE(s), "module-clock", NULL,
+                                         NULL, 0);
     qdev_init_gpio_in_named(DEVICE(s), sdmc_reset_in, "reset", 1);
     memory_region_init_io(&s->mmio, obj, &sdmc_ops, s, TYPE_ARTINCHIP_SDMC,
                           0x1000);

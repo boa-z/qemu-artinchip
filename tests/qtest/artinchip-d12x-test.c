@@ -13,6 +13,7 @@
 #define XSPI_BASE 0x10300000
 #define QSPI0_BASE 0x10400000
 #define QSPI1_BASE 0x10410000
+#define SDMC1_BASE 0x10450000
 #define SPIENC_BASE 0x18100000
 #define NOR_XIP_BASE 0x60000000
 #define UART0_BASE 0x18710000
@@ -48,7 +49,7 @@ static void test_memory(void)
     qtest_quit(qts);
 }
 
-static void assert_codec_clock(QTestState *qts, const char *name, uint64_t hz)
+static void assert_cmu_clock(QTestState *qts, const char *name, uint64_t hz)
 {
     g_autofree char *path = g_strdup_printf("/machine/soc/cmu/%s", name);
     QDict *response = qtest_qmp(qts, "{'execute':'qom-get', 'arguments':"
@@ -66,37 +67,76 @@ static void test_codec_clock(void)
     const char *module = "codec-module-clock";
     const char *bus = "codec-bus-clock";
 
-    assert_codec_clock(qts, module, 0);
+    assert_cmu_clock(qts, module, 0);
     qtest_writel(qts, CMU_BASE + 0x830, UINT32_MAX);
     g_assert_cmphex(qtest_readl(qts, CMU_BASE + 0x830), ==, CMU_MODULE);
-    assert_codec_clock(qts, bus, 24000000);
-    assert_codec_clock(qts, module, 24000000);
+    assert_cmu_clock(qts, bus, 24000000);
+    assert_cmu_clock(qts, module, 24000000);
 
     qtest_writel(qts, CMU_BASE + 0x230, 0xfffffe18);
     g_assert_cmphex(qtest_readl(qts, CMU_BASE + 0x230), ==, 24);
-    assert_codec_clock(qts, module, 960000);
+    assert_cmu_clock(qts, module, 960000);
     qtest_writel(qts, CMU_BASE + 0x004, 0x88153100);
-    assert_codec_clock(qts, module, 48000000);
+    assert_cmu_clock(qts, module, 48000000);
 
     qtest_writel(qts, CMU_BASE + 0x020, 0x88152800);
     qtest_writel(qts, CMU_BASE + 0x230, BIT(8) | 23);
-    assert_codec_clock(qts, module, 41000000);
+    assert_cmu_clock(qts, module, 41000000);
     qtest_writel(qts, CMU_BASE + 0x060, BIT(20) | 0x1ffff);
-    assert_codec_clock(qts, module, 42000000);
+    assert_cmu_clock(qts, module, 42000000);
     qtest_writel(qts, CMU_BASE + 0x0a0, 0x80000008);
-    assert_codec_clock(qts, module, 0);
+    assert_cmu_clock(qts, module, 0);
     qtest_writel(qts, CMU_BASE + 0x0a0, 0x80000009);
-    assert_codec_clock(qts, module, 42000000);
+    assert_cmu_clock(qts, module, 42000000);
 
     qtest_writel(qts, CMU_BASE + 0x830, CMU_BUS);
-    assert_codec_clock(qts, module, 0);
-    assert_codec_clock(qts, bus, 24000000);
+    assert_cmu_clock(qts, module, 0);
+    assert_cmu_clock(qts, bus, 24000000);
     qtest_writel(qts, CMU_BASE + 0x830, CMU_MODULE);
-    assert_codec_clock(qts, module, 42000000);
+    assert_cmu_clock(qts, module, 42000000);
     qtest_system_reset(qts);
     g_assert_cmphex(qtest_readl(qts, CMU_BASE + 0x230), ==, 0);
-    assert_codec_clock(qts, module, 0);
-    assert_codec_clock(qts, bus, 0);
+    assert_cmu_clock(qts, module, 0);
+    assert_cmu_clock(qts, bus, 0);
+    qtest_quit(qts);
+}
+
+static void test_storage_clocks(void)
+{
+    QTestState *qts = qtest_init(MACHINE
+        " -blockdev driver=null-co,node-name=test-sd,size=67108864"
+        " -device sd-card,bus=sdmc1,drive=test-sd");
+    const uint32_t command_start = BIT(31);
+    const uint32_t cmd8 = command_start | BIT(6) | 8;
+    const uint32_t cmd_status = BIT(8) | BIT(2);
+
+    qtest_writel(qts, CMU_BASE + 0x460, CMU_MODULE | 3);
+    qtest_writel(qts, CMU_BASE + 0x464, CMU_MODULE | 7);
+    qtest_writel(qts, CMU_BASE + 0x474, CMU_MODULE | 15);
+    assert_cmu_clock(qts, "qspi0-clock", 6000000);
+    assert_cmu_clock(qts, "qspi1-clock", 3000000);
+    assert_cmu_clock(qts, "sdmc1-module-clock", 1500000);
+    qtest_writel(qts, CMU_BASE + 0x020, 0x88152700);
+    assert_cmu_clock(qts, "qspi0-clock", 240000000);
+    assert_cmu_clock(qts, "qspi1-clock", 120000000);
+    assert_cmu_clock(qts, "sdmc1-module-clock", 60000000);
+
+    qtest_writel(qts, SDMC1_BASE + 0x34, 1);
+    qtest_writel(qts, SDMC1_BASE + 0x0c, command_start | BIT(21));
+    qtest_writel(qts, SDMC1_BASE + 0x0c, command_start);
+    qtest_writel(qts, SDMC1_BASE + 0x44, UINT32_MAX);
+    qtest_writel(qts, CMU_BASE + 0x474, CMU_BUS | 15);
+    assert_cmu_clock(qts, "sdmc1-clock", 24000000);
+    assert_cmu_clock(qts, "sdmc1-module-clock", 0);
+    qtest_writel(qts, SDMC1_BASE + 0x08, 0x1aa);
+    qtest_writel(qts, SDMC1_BASE + 0x0c, cmd8);
+    g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + 0x44), ==, cmd_status);
+
+    qtest_writel(qts, SDMC1_BASE + 0x44, cmd_status);
+    qtest_writel(qts, CMU_BASE + 0x474, CMU_MODULE | 15);
+    qtest_writel(qts, SDMC1_BASE + 0x0c, cmd8);
+    g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + 0x44), ==, BIT(2));
+    g_assert_cmphex(qtest_readl(qts, SDMC1_BASE + 0x10), ==, 0x1aa);
     qtest_quit(qts);
 }
 
@@ -932,6 +972,7 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/artinchip-d12x/memory", test_memory);
     qtest_add_func("/artinchip-d12x/codec-clock", test_codec_clock);
+    qtest_add_func("/artinchip-d12x/storage-clocks", test_storage_clocks);
     qtest_add_func("/artinchip-d12x/dmic-dma", test_dmic_dma);
     qtest_add_func("/artinchip-d12x/dma-mtop", test_dma_mtop);
     qtest_add_func("/artinchip-d12x/dce", test_dce);
