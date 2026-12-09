@@ -147,8 +147,11 @@ level interrupts, clock gating and CMU reset. The model qualifies transitions by
 elapsed clock periods. A rate change or clock gate restarts pending
 qualification windows while preserving the last filtered level.
 CIR QTest injects an infrared envelope at PC6 and observes carrier output
-on PC7. CIR receiver noise filtering and hardware FIFO behavior have yet
-to be compared with silicon or an SDK infrared workload.
+on PC7. The SDK CIR HAL probe checks the NEC and RC5 carrier and sample
+dividers, transmitter busy state and packet completion. Set
+``QEMU_TEST_LUBAN_LITE`` to the SDK checkout with its cross toolchain to run
+``ArtInChipDemo68.test_sdk_cir_hal``. Real infrared receive/decode, noise
+filtering and hardware FIFO timing still need a board comparison.
 The display engine applies the SDK-programmed color correction matrix
 and Gamma lookup tables to composed RGB pixels. The RGB output QTest
 checks the signed matrix offsets, clamping, Gamma interpolation, and the
@@ -195,6 +198,9 @@ comparison described in the interrupt section for the free-space threshold.
 Playback uses the same DMA port 14 as DMIC capture, with separate transmit and
 receive requests. QTest covers the SDK's mono halfword and stereo word writes,
 including a stall at the FIFO free-space threshold and completion after resume.
+The standalone codec test compares 64 distinct stereo frames against the host
+WAV output at 48 kHz, checking sample content and channel order. Run it with
+``python3 tests/qtest/artinchip_codec.py /path/to/build``.
 The DMIC QTest uses the silent audio backend to check the SDK's mono
 halfword and packed stereo word transfers on DMA port 14. The test also
 checks that DMA waits while the codec module clock is gated.
