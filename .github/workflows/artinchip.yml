@@ -29,7 +29,7 @@ jobs:
     env:
       QEMU_ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Install build dependencies
@@ -37,7 +37,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libavcodec-dev libavutil-dev libfdt-dev \
             gcc-riscv64-unknown-elf libglib2.0-dev libjpeg-dev libpixman-1-dev \
-            ninja-build zstd
+            mtools ninja-build zstd
       - name: Configure and build
         run: |
           mkdir build-ci
@@ -49,25 +49,37 @@ jobs:
         run: |
           build-ci/pyvenv/bin/meson test -C build-ci --print-errorlogs \
             --logbase artinchip-qtest "qtest-${QEMU_ARCH}/artinchip-*"
+      - name: Verify codec output samples
+        if: matrix.arch == 'riscv32'
+        run: |
+          python3 tests/qtest/artinchip_codec.py build-ci \
+            | tee build-ci/meson-logs/artinchip-codec.log
       - name: Run firmware-independent functional tests
         run: |
           build-ci/pyvenv/bin/meson test -C build-ci --print-errorlogs \
             --logbase artinchip-functional "func-${QEMU_ARCH}*artinchip*"
       - name: Run pinned SDK cold-boot tests
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feat/artinchip' && vars.ARTINCHIP_FIRMWARE_REPO != ''
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feat/artinchip'
         env:
-          GH_TOKEN: ${{ secrets.ARTINCHIP_FIRMWARE_TOKEN || github.token }}
+          FIRMWARE_READ_TOKEN: ${{ secrets.ARTINCHIP_FIRMWARE_TOKEN || github.token }}
           FIRMWARE_REPO: ${{ vars.ARTINCHIP_FIRMWARE_REPO }}
           FIRMWARE_TAG: ${{ vars.ARTINCHIP_FIRMWARE_TAG }}
           MANIFEST_SHA256: ${{ vars.ARTINCHIP_FIRMWARE_MANIFEST_SHA256 }}
         run: |
-          [[ -n "$FIRMWARE_TAG" && "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          if [[ ! "$FIRMWARE_REPO" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ ||
+                -z "$FIRMWARE_TAG" || ! "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo '::error::Release tests require a firmware repository, tag and pinned manifest SHA-256.'
+            exit 1
+          fi
           firmware_dir=$(mktemp -d)
           trap 'rm -rf -- "$firmware_dir"' EXIT
-          gh release download --repo "$FIRMWARE_REPO" --dir "$firmware_dir" \
+          printf 'Firmware release %s@%s\n' "$FIRMWARE_REPO" "$FIRMWARE_TAG" \
+            | tee build-ci/meson-logs/artinchip-sdk.log
+          GH_TOKEN="$FIRMWARE_READ_TOKEN" gh release download \
+            --repo "$FIRMWARE_REPO" --dir "$firmware_dir" \
             --pattern firmware-manifest.json \
             --pattern "${QEMU_ARCH}-*.raw.zst" -- "$FIRMWARE_TAG"
-          unset GH_TOKEN
+          unset FIRMWARE_READ_TOKEN
           (
             cd "$firmware_dir"
             printf '%s  firmware-manifest.json\n' "$MANIFEST_SHA256" | sha256sum --check --strict
@@ -80,8 +92,8 @@ jobs:
           esac
           python3 scripts/artinchip-sdk-regression.py build-ci \
             "$firmware_dir/firmware-manifest.json" "${families[@]}" 2>&1 \
-            | tee build-ci/meson-logs/artinchip-sdk.log
-      - uses: actions/upload-artifact@v4
+            | tee -a build-ci/meson-logs/artinchip-sdk.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: artinchip-${{ matrix.arch }}-test-logs

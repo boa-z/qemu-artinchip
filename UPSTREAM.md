@@ -120,6 +120,49 @@ regressions continue to exercise the devices maintained on `feat/qemu-common`.
 Use it when updating launch commands after a machine rename or adding
 another board or boot-medium profile.
 
+### Firmware release inputs
+
+Build the SDK defconfig and convert its output to the raw medium described
+in the corresponding [machine chapter](docs/system/riscv/artinchip.rst).
+Keep an input JSON object keyed by the `QEMU_TEST_*` variables in
+`scripts/artinchip-sdk-regression.py`. For each raw file, record its `path`
+relative to the JSON file or as an absolute path, its `sdk_repo`, full Git
+commit as `sdk_revision`, `defconfig`, and the raw-media `conversion`.
+Archive the SDK build and conversion commands with the release evidence.
+The packager emits architecture-prefixed zstd assets plus a manifest with
+the raw byte size and SHA-256. It verifies each compressed file by decoding
+it before making the output directory available.
+
+```sh
+python3 scripts/artinchip-sdk-regression.py /path/to/new-release-dir \
+    /path/to/sdk-built-images.json --pack
+```
+
+Package all five families for a release. Use `--family` for a local subset.
+To validate the release locally, decompress the assets beside the manifest
+and run the script without `--pack`, with a QEMU build directory as the
+first argument. In addition to the selected SDK cold boots, the Demo68
+release gate requires the JPEG-backed screen test, NOR persistence and SD
+file I/O. The gate requires each named TAP case to pass and rejects a
+missing image, integrity mismatch, skip or incomplete result.
+
+Review permission to distribute the complete media before uploading it.
+Check vendor PBP blobs, third-party packages and other binary inputs
+separately from the SDK source license. Record the source offer and notices
+where applicable, and verify that the generated media contains only fixture
+data. Create the versioned release with a maintainer credential. Set
+`ARTINCHIP_FIRMWARE_REPO`, `ARTINCHIP_FIRMWARE_TAG` and
+`ARTINCHIP_FIRMWARE_MANIFEST_SHA256` on `boa-z/qemu-artinchip` using the
+reviewed release and the packager's reported manifest digest.
+
+The QEMU workflow has read-only repository permissions, disables persisted
+checkout credentials and never publishes firmware. For a private asset
+repository, use a credential scoped to Contents read on that repository in
+`ARTINCHIP_FIRMWARE_TOKEN`. Only the trusted branch's download step receives
+that credential. Pull requests run platform checks without the firmware
+credential. A release requires both trusted-branch architecture jobs to
+pass. Missing release settings fail that run explicitly.
+
 The board series uses the shared RISC-V CPU target, system memory and UI
 core, GT911 I2C touchscreen and W25N01GV SPI NAND. The independent GT911
 fixture uses i.MX25 I2C and the NAND fixture uses SiFive U SPI. Board
