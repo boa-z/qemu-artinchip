@@ -501,6 +501,7 @@ static void test_watchdog(void)
     g_assert_cmphex(qtest_readl(qts, WRI_BASE), ==, 1);
     qtest_writel(qts, WRI_BASE, 1);
     qtest_writel(qts, WRI_BASE + 0x100, 0x12345678);
+    g_assert_cmphex(qtest_readb(qts, WRI_BASE + 0x100), ==, 0x78);
     qtest_writel(qts, 0x19000048, 7);
     qtest_writel(qts, 0x19000000, 1);
     qtest_clock_step(qts, 8 * 31250);

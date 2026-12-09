@@ -85,13 +85,24 @@ static void artinchip_wri_write(void *opaque, hwaddr offset, uint64_t value,
     }
 }
 
+static bool artinchip_wri_accepts(void *opaque, hwaddr offset, unsigned size,
+                                bool is_write, MemTxAttrs attrs)
+{
+    ArtInChipWRIState *s = opaque;
+
+    return size == 4 ||
+           (size == 1 && !is_write && offset == WRI_BOOT_INFO &&
+            s->version == WRI_VERSION_12);
+}
+
 static const MemoryRegionOps artinchip_wri_ops = {
     .read = artinchip_wri_read,
     .write = artinchip_wri_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid.min_access_size = 4,
+    .valid.min_access_size = 1,
     .valid.max_access_size = 4,
-    .impl.min_access_size = 4,
+    .valid.accepts = artinchip_wri_accepts,
+    .impl.min_access_size = 1,
     .impl.max_access_size = 4,
 };
 
