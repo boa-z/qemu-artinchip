@@ -220,6 +220,65 @@ static void test_storage_clocks(void)
     qtest_quit(qts);
 }
 
+static void test_codec_tx_fifo_irq(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t empty = BIT(24);
+    const uint32_t overflow = BIT(25);
+    const uint32_t underflow = BIT(26);
+    const uint32_t fifo_control = CODEC_BASE + 0x34;
+    const uint32_t irq_enable = CODEC_BASE + 0x38;
+    const uint32_t status = CODEC_BASE + 0x3c;
+    const uint32_t data = CODEC_BASE + 0x48;
+    const uint32_t pending = CLIC_IP(54);
+
+    qtest_writel(qts, CMU_BASE + 0x830, CMU_MODULE);
+    g_assert_cmphex(qtest_readl(qts, status), ==, empty | (128 << 16));
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 0);
+    qtest_writel(qts, irq_enable, BIT(4));
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 1);
+    qtest_writel(qts, status, empty);
+    g_assert_cmphex(qtest_readl(qts, status), ==, 128 << 16);
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 0);
+
+    qtest_writel(qts, fifo_control, (127 << 8) | 3);
+    qtest_writel(qts, data, 0x11223344);
+    g_assert_cmphex(qtest_readl(qts, status), ==, 127 << 16);
+    qtest_writel(qts, fifo_control, (126 << 8) | 3);
+    g_assert_cmphex(qtest_readl(qts, status), ==, empty | (127 << 16));
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 1);
+    qtest_writel(qts, status, empty);
+
+    for (unsigned sample = 1; sample < 128; sample++) {
+        qtest_writel(qts, data, sample);
+    }
+    g_assert_cmphex(qtest_readl(qts, status), ==, 0);
+    qtest_writel(qts, data, 0);
+    g_assert_cmphex(qtest_readl(qts, status), ==, overflow);
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 0);
+    qtest_writel(qts, irq_enable, BIT(5));
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 1);
+
+    qtest_writel(qts, fifo_control, BIT(31) | (127 << 8) | 3);
+    g_assert_cmphex(qtest_readl(qts, status), ==,
+                    empty | overflow | (128 << 16));
+    qtest_writel(qts, status, overflow);
+    g_assert_cmphex(qtest_readl(qts, status), ==, empty | (128 << 16));
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 0);
+
+    qtest_writel(qts, irq_enable, BIT(6));
+    qtest_writel(qts, CODEC_BASE + 0x24, BIT(4));
+    qtest_writel(qts, CODEC_BASE + 0x60, BIT(1));
+    qtest_clock_step(qts, 100000000);
+    g_assert_cmphex(qtest_readl(qts, status), ==,
+                    empty | underflow | (128 << 16));
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 1);
+    qtest_writel(qts, CODEC_BASE + 0x60, BIT(2));
+    g_assert_cmphex(qtest_readl(qts, status), ==, empty | (128 << 16));
+    g_assert_cmphex(qtest_readb(qts, pending), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_dmic_dma(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -1150,6 +1209,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/memory", test_memory);
     qtest_add_func("/artinchip-d12x/codec-clock", test_codec_clock);
     qtest_add_func("/artinchip-d12x/storage-clocks", test_storage_clocks);
+    qtest_add_func("/artinchip-d12x/codec-tx-fifo-irq", test_codec_tx_fifo_irq);
     qtest_add_func("/artinchip-d12x/dmic-dma", test_dmic_dma);
     qtest_add_func("/artinchip-d12x/dma-mtop", test_dma_mtop);
     qtest_add_func("/artinchip-d12x/dce", test_dce);

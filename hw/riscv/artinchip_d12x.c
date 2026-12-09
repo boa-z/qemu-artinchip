@@ -55,6 +55,7 @@
 #define D12X_QSPI0_IRQ 44
 #define D12X_QSPI0_DMA 10
 #define D12X_CODEC_BASE 0x18610000
+#define D12X_CODEC_IRQ 54
 #define D12X_DMIC_DMA 14
 #define D12X_MTOP_DMA_PORT (2 * ARTINCHIP_MTOP_PORTS_PER_GROUP + 1)
 
@@ -87,7 +88,7 @@ static const D12xPeripheral peripherals[] = {
     { "wri", TYPE_ARTINCHIP_WRI, 0x1900f000 },
     { "wdt", TYPE_ARTINCHIP_WDT, 0x19000000, 64 },
     { "gpio", TYPE_ARTINCHIP_GPIO, 0x18700000 },
-    { "codec", TYPE_ARTINCHIP_CODEC, D12X_CODEC_BASE },
+    { "codec", TYPE_ARTINCHIP_CODEC, D12X_CODEC_BASE, D12X_CODEC_IRQ },
 };
 
 static const ArtInChipGPIOInputMux pwm_pins[][3] = {
@@ -238,6 +239,7 @@ static void d12x_realize(DeviceState *dev, Error **errp)
             qdev_prop_set_bit(device, "v30", true);
             qdev_prop_set_uint32(device, "version", 0x400);
         } else if (!strcmp(desc->name, "codec")) {
+            qdev_prop_set_bit(device, "tx-fifo-irq", true);
             soc_clock(cmu, "codec-bus-clock", device, "bus-clock");
             soc_clock(cmu, "codec-module-clock", device, "module-clock");
             soc_reset(cmu, "codec-reset", 0, device);
