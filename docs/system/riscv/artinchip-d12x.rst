@@ -98,6 +98,9 @@ checks the signed matrix offsets, clamping, and Gamma interpolation.
 The UART exposes the RS485 configuration registers used by the SDK. The
 bus busy bit follows local UART transmit activity. RS485 direction timing,
 address detection and reception filtering are outside the current model.
+XSPI FIFO thresholds drive RX and TX requests on DMA port 24. QTest
+checks both directions through the PSRAM mode-register commands and verifies
+that changing a threshold resumes a paused DMA transfer.
 Alternate pad functions, analog behavior, power modes, display dithering,
 and codec/DMIC operation with SDK workloads remain partial or unverified.
 AXICFG v1.1 exposes read and write configuration for the CPU, AHB bridge,
@@ -114,6 +117,7 @@ Hardware references
 * `CIR register reference <https://aicdoc.artinchip.com/topics/ic/cir/cir-register.html>`__
 * `SPI ENC register reference <https://aicdoc.artinchip.com/topics/ic/spi-enc/spi-enc-register.html>`__
 * `UART register reference <https://aicdoc.artinchip.com/topics/ic/uart/uart-register.html>`__
+* `XSPI register reference <https://aicdoc.artinchip.com/topics/ic/xspi/xspi-register.html>`__
 * `Display engine register reference <https://aicdoc.artinchip.com/topics/ic/de/de-register_2-1.html>`__
 * `Demo68 reference board <https://aicdoc.artinchip.com/topics/product/d12x-demo-v1.html>`__
 * `Demo68 schematic <https://aicdoc.artinchip.com/out/downloads/D12x-DEMO-V1-0.pdf>`__

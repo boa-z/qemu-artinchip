@@ -24,13 +24,14 @@
 #define XSPI_LUT_LOCK 0x54
 #define XSPI_LUT_UPDATE 0x58
 #define XSPI_LUT 0x100
-#define XSPI_TX 0x200
-#define XSPI_RX 0x300
 #define XSPI_VERSION 0xffc
 #define XSPI_EN BIT(0)
 #define XSPI_XIP BIT(2)
 #define XSPI_RX_RESET BIT(15)
 #define XSPI_TX_RESET BIT(31)
+#define XSPI_RX_DRQ BIT(8)
+#define XSPI_TX_DRQ BIT(24)
+#define XSPI_FIFO_MASK 0x017f017f
 #define XSPI_CS0_DONE BIT(12)
 #define XSPI_TX_UNDERFLOW BIT(11)
 #define XSPI_TX_OVERFLOW BIT(10)
@@ -50,6 +51,8 @@ struct ArtInChipXSPIState {
     Clock *clock;
     Clock *bus_clock;
     qemu_irq irq;
+    qemu_irq rx_request;
+    qemu_irq tx_request;
     Fifo8 tx;
     Fifo8 rx;
     uint32_t regs[0x90 / 4];
@@ -72,6 +75,19 @@ static void xspi_update_irq(ArtInChipXSPIState *s)
                  (s->regs[XSPI_INT_STATUS / 4] & s->regs[XSPI_INT_ENABLE / 4]));
 }
 
+static void xspi_update_requests(ArtInChipXSPIState *s)
+{
+    uint32_t control = s->regs[XSPI_FIFO_CONTROL / 4];
+    bool enabled = (s->regs[XSPI_CTL / 4] & XSPI_EN) && xspi_bus_enabled(s) &&
+                   clock_is_enabled(s->clock);
+
+    qemu_set_irq(s->rx_request, enabled && (control & XSPI_RX_DRQ) &&
+                 fifo8_num_used(&s->rx) > extract32(control, 0, 7));
+    qemu_set_irq(s->tx_request, enabled && (control & XSPI_TX_DRQ) &&
+                 !fifo8_is_full(&s->tx) &&
+                 fifo8_num_used(&s->tx) < extract32(control, 16, 7));
+}
+
 static void xspi_update_window(ArtInChipXSPIState *s)
 {
     unsigned wr = extract32(s->active_lut[1], 10, 6);
@@ -92,6 +108,7 @@ static void xspi_clock_changed(void *opaque, ClockEvent event)
 
     xspi_update_window(s);
     xspi_update_irq(s);
+    xspi_update_requests(s);
 }
 
 static void xspi_transfer(ArtInChipXSPIState *s, unsigned sequence)
@@ -208,7 +225,7 @@ static uint64_t xspi_read(void *opaque, hwaddr offset, unsigned size)
         return fifo8_num_used(&s->rx) | (fifo8_num_used(&s->tx) << 16);
     case XSPI_LUT ... XSPI_LUT + (LUT_WORDS - 1) * 4:
         return s->lut[(offset - XSPI_LUT) / 4];
-    case XSPI_RX:
+    case ARTINCHIP_XSPI_RX:
         if (size > fifo8_num_used(&s->rx)) {
             s->regs[XSPI_INT_STATUS / 4] |= XSPI_RX_UNDERFLOW;
             xspi_update_irq(s);
@@ -217,6 +234,7 @@ static uint64_t xspi_read(void *opaque, hwaddr offset, unsigned size)
              byte++) {
             value |= (uint32_t)fifo8_pop(&s->rx) << (byte * 8);
         }
+        xspi_update_requests(s);
         return value;
     case XSPI_VERSION:
         return 0x101;
@@ -237,6 +255,7 @@ static void xspi_write(void *opaque, hwaddr offset, uint64_t value,
     case XSPI_CTL:
         s->regs[offset / 4] = value;
         xspi_update_window(s);
+        xspi_update_requests(s);
         break;
     case XSPI_INT_ENABLE:
         s->regs[offset / 4] = value;
@@ -253,11 +272,13 @@ static void xspi_write(void *opaque, hwaddr offset, uint64_t value,
         if (value & XSPI_RX_RESET) {
             fifo8_reset(&s->rx);
         }
-        s->regs[offset / 4] = value & ~(XSPI_TX_RESET | XSPI_RX_RESET);
+        s->regs[offset / 4] = value & XSPI_FIFO_MASK;
+        xspi_update_requests(s);
         break;
     case XSPI_START:
         if (value < 8) {
             xspi_transfer(s, value);
+            xspi_update_requests(s);
         }
         break;
     case XSPI_LUT_LOCK:
@@ -276,7 +297,7 @@ static void xspi_write(void *opaque, hwaddr offset, uint64_t value,
             s->lut[(offset - XSPI_LUT) / 4] = value;
         }
         break;
-    case XSPI_TX:
+    case ARTINCHIP_XSPI_TX:
         if (size > fifo8_num_free(&s->tx)) {
             s->regs[XSPI_INT_STATUS / 4] |= XSPI_TX_OVERFLOW;
             xspi_update_irq(s);
@@ -285,10 +306,11 @@ static void xspi_write(void *opaque, hwaddr offset, uint64_t value,
              byte++, value >>= 8) {
             fifo8_push(&s->tx, value);
         }
+        xspi_update_requests(s);
         break;
     case XSPI_STATUS:
     case XSPI_FIFO_STATUS:
-    case XSPI_RX:
+    case ARTINCHIP_XSPI_RX:
     case XSPI_VERSION:
         break;
     default:
@@ -312,6 +334,7 @@ static void xspi_reset(Object *obj, ResetType type)
     ArtInChipXSPIState *s = ARTINCHIP_XSPI(obj);
 
     memset(s->regs, 0, sizeof(s->regs));
+    s->regs[XSPI_FIFO_CONTROL / 4] = 0x00400001;
     memset(s->lut, 0, sizeof(s->lut));
     memset(s->active_lut, 0, sizeof(s->active_lut));
     memset(s->mode, 0, sizeof(s->mode));
@@ -320,6 +343,7 @@ static void xspi_reset(Object *obj, ResetType type)
     fifo8_reset(&s->rx);
     xspi_update_window(s);
     xspi_update_irq(s);
+    xspi_update_requests(s);
 }
 
 static void xspi_reset_input(void *opaque, int line, int level)
@@ -340,6 +364,8 @@ static void xspi_init(Object *obj)
     s->bus_clock = qdev_init_clock_in(DEVICE(s), "bus-clock",
                                      xspi_clock_changed, s, ClockUpdate);
     qdev_init_gpio_in_named(DEVICE(s), xspi_reset_input, "reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->rx_request, "rx-request", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->tx_request, "tx-request", 1);
     memory_region_init_io(&s->mmio, obj, &xspi_ops, s, TYPE_ARTINCHIP_XSPI,
                           0x1000);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->mmio);
