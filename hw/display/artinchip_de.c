@@ -2,6 +2,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
+#include "qemu/host-utils.h"
 #include "qemu/log.h"
 #include "qemu/timer.h"
 #include "hw/core/irq.h"
@@ -50,6 +51,7 @@
 #define DE_IRQ_ENABLE       0x1d4
 #define DE_IRQ_STATUS       0x1d8
 #define DE_TIMING_LINE      0x1dc
+#define DE_LINE_MASK        0x1fff1fff
 #define DE_TIMING_SIZE      0x1e0
 #define DE_H_PORCH          0x1e4
 #define DE_V_PORCH          0x1e8
@@ -65,6 +67,7 @@
 #define DE_GAMMA_POINTS     64
 #define DE_GAMMA_WORDS      (DE_GAMMA_POINTS / 4)
 #define DE_VBLANK           BIT(0)
+#define DE_LINE             BIT(1)
 #define DE_UNDERFLOW        BIT(2)
 #define DE_CONFIG_DONE      BIT(3)
 #define DE_IRQ_W1C_MASK     (DE_VBLANK | DE_UNDERFLOW)
@@ -85,6 +88,7 @@ struct ArtInChipDEState {
     Clock *pixel_clock;
     qemu_irq irq;
     QEMUTimer frame_timer;
+    QEMUTimer line_timer;
     QemuConsole *console;
     uint32_t regs[DE_REG_COUNT];
     uint32_t active[DE_LAYER_WORDS];
@@ -436,7 +440,7 @@ static bool de_scanout(ArtInChipDEState *s, bool blank)
     return ok;
 }
 
-static uint64_t de_frame_period(ArtInChipDEState *s)
+static uint64_t de_frame_period(ArtInChipDEState *s, uint64_t *line_delay)
 {
     uint32_t size = s->regs[DE_TIMING_SIZE / 4];
     uint32_t hporch = s->regs[DE_H_PORCH / 4];
@@ -446,19 +450,51 @@ static uint64_t de_frame_period(ArtInChipDEState *s)
                       extract32(sync, 0, 11);
     unsigned vtotal = de_height(size) + de_width(vporch) + de_height(vporch) +
                       extract32(sync, 16, 11);
+    unsigned line = de_width(s->regs[DE_TIMING_LINE / 4]);
+    uint64_t period;
 
     if (!clock_is_enabled(s->bus_clock) || !clock_is_enabled(s->pixel_clock) ||
         !(s->regs[DE_TIMING_CTRL / 4] & BIT(0)) ||
         !de_width(size) || !de_height(size)) {
         return 0;
     }
-    return MAX(clock_ticks_to_ns(s->pixel_clock, (uint64_t)htotal * vtotal),
-               SCALE_MS);
+    period = MAX(clock_ticks_to_ns(s->pixel_clock, (uint64_t)htotal * vtotal),
+                 SCALE_MS);
+    if (line_delay) {
+        *line_delay = line < vtotal ? MAX(1, muldiv64(period, line, vtotal)) :
+                      period;
+    }
+    return period;
+}
+
+static void de_schedule_line(ArtInChipDEState *s, uint64_t period,
+                             uint64_t line_delay)
+{
+    int64_t deadline;
+
+    timer_del(&s->line_timer);
+    if (!s->color_correction || !timer_pending(&s->frame_timer) ||
+        !period || line_delay >= period) {
+        return;
+    }
+    deadline = timer_expire_time_ns(&s->frame_timer) - (period - line_delay);
+    if (deadline > qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)) {
+        timer_mod(&s->line_timer, deadline);
+    }
+}
+
+static void de_line_expire(void *opaque)
+{
+    ArtInChipDEState *s = opaque;
+
+    s->regs[DE_IRQ_STATUS / 4] |= DE_LINE;
+    de_update_irq(s);
 }
 
 static void de_schedule(ArtInChipDEState *s)
 {
-    uint64_t period = de_frame_period(s);
+    uint64_t line_delay = 0;
+    uint64_t period = de_frame_period(s, &line_delay);
 
     if (period) {
         timer_mod(&s->frame_timer,
@@ -467,6 +503,7 @@ static void de_schedule(ArtInChipDEState *s)
         timer_del(&s->frame_timer);
         s->redraw = true;
     }
+    de_schedule_line(s, period, line_delay);
 }
 
 static void de_frame(void *opaque)
@@ -503,7 +540,7 @@ static bool de_refresh(void *opaque)
     ArtInChipDEState *s = opaque;
 
     if (s->redraw) {
-        de_scanout(s, !de_frame_period(s));
+        de_scanout(s, !de_frame_period(s, NULL));
         s->redraw = false;
     }
     return true;
@@ -568,6 +605,7 @@ static void de_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
 {
     ArtInChipDEState *s = opaque;
     uint32_t config_irq = s->color_correction ? DE_CONFIG_DONE : 0;
+    uint32_t w1c_mask = DE_IRQ_W1C_MASK | (s->color_correction ? DE_LINE : 0);
 
     if (!clock_is_enabled(s->bus_clock)) {
         return;
@@ -599,14 +637,24 @@ static void de_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
         s->regs[offset / 4] = value & BIT(0);
         break;
     case DE_IRQ_STATUS:
-        s->regs[offset / 4] &= ~((value & DE_IRQ_W1C_MASK) | config_irq);
+        s->regs[offset / 4] &= ~((value & w1c_mask) | config_irq);
         s->regs[offset / 4] |= value & config_irq;
         de_update_irq(s);
         break;
     case DE_IRQ_ENABLE:
-        s->regs[offset / 4] = value & (DE_IRQ_W1C_MASK | config_irq);
+        s->regs[offset / 4] = value & (w1c_mask | config_irq);
         de_update_irq(s);
         break;
+    case DE_TIMING_LINE: {
+        uint64_t line_delay = 0;
+        uint64_t period;
+
+        s->regs[offset / 4] = value &
+            (s->color_correction ? DE_LINE_MASK : UINT32_MAX);
+        period = de_frame_period(s, &line_delay);
+        de_schedule_line(s, period, line_delay);
+        break;
+    }
     case DE_TIMING_CTRL:
     case DE_TIMING_SIZE ... DE_SYNC:
         s->regs[offset / 4] = value;
@@ -659,6 +707,7 @@ static void de_init(Object *obj)
     ArtInChipDEState *s = ARTINCHIP_DE(obj);
 
     timer_init_ns(&s->frame_timer, QEMU_CLOCK_VIRTUAL, de_frame, s);
+    timer_init_ns(&s->line_timer, QEMU_CLOCK_VIRTUAL, de_line_expire, s);
     s->bus_clock = qdev_init_clock_in(DEVICE(s), "bus-clock", de_clock_update,
                                       s, ClockUpdate);
     s->pixel_clock = qdev_init_clock_in(DEVICE(s), "pixel-clock",
@@ -688,6 +737,9 @@ static void de_reset(Object *obj, ResetType type)
     memset(s->ccm, 0, sizeof(s->ccm));
     memset(s->gamma, 0, sizeof(s->gamma));
     s->ccm[0] = s->ccm[5] = s->ccm[10] = 0x100;
+    if (s->color_correction) {
+        s->regs[DE_TIMING_LINE / 4] = 2 << 16;
+    }
     de_schedule(s);
     de_update_irq(s);
 }
@@ -698,6 +750,14 @@ static int de_post_load(void *opaque, int version_id)
 
     s->redraw = true;
     de_update_irq(s);
+    return 0;
+}
+
+static int de_pre_load(void *opaque)
+{
+    ArtInChipDEState *s = opaque;
+
+    timer_del(&s->line_timer);
     return 0;
 }
 
@@ -718,10 +778,27 @@ static const VMStateDescription de_vmstate_color_correction = {
     },
 };
 
+static bool de_line_pending(void *opaque)
+{
+    return timer_pending(&ARTINCHIP_DE(opaque)->line_timer);
+}
+
+static const VMStateDescription de_vmstate_line = {
+    .name = TYPE_ARTINCHIP_DE "/line-compare",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = de_line_pending,
+    .fields = (const VMStateField[]) {
+        VMSTATE_TIMER(line_timer, ArtInChipDEState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription de_vmstate = {
     .name = TYPE_ARTINCHIP_DE,
     .version_id = 2,
     .minimum_version_id = 1,
+    .pre_load = de_pre_load,
     .post_load = de_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, ArtInChipDEState, DE_REG_COUNT),
@@ -734,6 +811,7 @@ static const VMStateDescription de_vmstate = {
     },
     .subsections = (const VMStateDescription * const []) {
         &de_vmstate_color_correction,
+        &de_vmstate_line,
         NULL,
     },
 };

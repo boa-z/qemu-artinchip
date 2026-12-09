@@ -559,6 +559,48 @@ static void test_de_color_correction(void)
     qtest_quit(qts);
 }
 
+static void test_de_line_compare(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t line_irq = BIT(1);
+    const uint32_t line = DE_BASE + 0x1dc;
+    const uint32_t status = DE_BASE + 0x1d8;
+
+    qtest_writel(qts, CMU_BASE + 0x8c0, CMU_MODULE);
+    g_assert_cmphex(qtest_readl(qts, line), ==, 2 << 16);
+    qtest_writel(qts, DE_BASE + 0x1d4, line_irq);
+    qtest_writel(qts, DE_BASE + 0x1e0, (100 << 16) | 100);
+    qtest_writel(qts, line, 25);
+    qtest_writel(qts, DE_BASE + 0x1d0, 1);
+    qtest_clock_step(qts, 249999);
+    g_assert_cmphex(qtest_readl(qts, status) & line_irq, ==, 0);
+    qtest_clock_step(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, status) & (BIT(0) | line_irq), ==,
+                    line_irq);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(59)), ==, 1);
+    qtest_writel(qts, status, line_irq);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(59)), ==, 0);
+
+    qtest_writel(qts, line, 20);
+    qtest_clock_step(qts, 949999);
+    g_assert_cmphex(qtest_readl(qts, status) & (BIT(0) | line_irq), ==, BIT(0));
+    qtest_clock_step(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, status) & line_irq, ==, line_irq);
+    qtest_writel(qts, status, line_irq);
+    qtest_writel(qts, line, 100);
+    qtest_clock_step(qts, 2000000);
+    g_assert_cmphex(qtest_readl(qts, status) & line_irq, ==, 0);
+
+    qtest_writel(qts, DE_BASE + 0x1d0, 0);
+    qtest_writel(qts, line, 0);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, status) & line_irq, ==, 0);
+    qtest_writel(qts, DE_BASE + 0x1d0, 1);
+    qtest_clock_step(qts, 1);
+    g_assert_cmphex(qtest_readl(qts, status) & line_irq, ==, line_irq);
+    qtest_quit(qts);
+}
+
 static void test_watchdog(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -1052,6 +1094,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/ve-png-counter", test_ve_png_counter);
     qtest_add_func("/artinchip-d12x/de-color-correction",
                    test_de_color_correction);
+    qtest_add_func("/artinchip-d12x/de-line-compare", test_de_line_compare);
     qtest_add_func("/artinchip-d12x/pwm-pinmux", test_pwm_pinmux);
     qtest_add_func("/artinchip-d12x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d12x/tsen", test_tsen);

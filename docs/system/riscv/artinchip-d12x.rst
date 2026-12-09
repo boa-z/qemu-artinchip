@@ -146,6 +146,10 @@ checks the signed matrix offsets, clamping, Gamma interpolation, and the
 expands the quantized output back to 8-bit RGB for display.
 Configuration updates latch at the frame boundary, clear the update request,
 and set the configuration-complete status and optional interrupt.
+The display engine also latches the line flag when scanout reaches the
+programmed line. QTest verifies its position relative to vertical blank,
+rescheduling after a compare write, and interrupt acknowledgement through
+the CLIC. Line timing follows the model's virtual frame period.
 The VE counts PNG decoder cycles using its virtual job duration and exposes
 the counter through the legacy address read by the SDK.
 The UART exposes the RS485 configuration registers used by the SDK. The
@@ -196,9 +200,10 @@ Open hardware checks
 * Audio. The stock Demo68 configuration disables the RT-Thread audio
   device. A capture workload with a known input is needed to compare the
   sample rate and channel order. The silent backend verifies DMA flow.
-* Display. The output depth fields and the dither controls are documented.
-  The error diffusion patterns and frame-to-frame randomization still need
-  a known output sequence from hardware.
+* Display. Frame CRC, single-frame timing and the dither modes still need
+  hardware traces. The DE v1.2 register manual describes ``0x170`` as CRC
+  control, while the shared SDK HAL also defines writeback fields there.
+  A D12x frame CRC trace is needed to confirm the checksum input and format.
 * Power and boot. Chip standby and wake-up transitions, analog behavior,
   and the vendor ROM's secure boot path need dedicated fixtures. The
   existing NOR boot test uses the unsigned replacement ROM flow.
