@@ -44,6 +44,8 @@
 #define D12X_CORET_BASE 0x20004000
 #define D12X_CLIC_BASE 0x20800000
 #define D12X_CMU_BASE 0x18020000
+#define D12X_XSPI_BASE 0x10300000
+#define D12X_XSPI_DMA 24
 #define D12X_FLASH_XIP_BASE 0x60000000
 #define D12X_UART0_BASE 0x18710000
 #define D12X_UART0_IRQ 76
@@ -294,9 +296,12 @@ static void d12x_realize(DeviceState *dev, Error **errp)
     soc_clock(cmu, "xspi-clock", xspi, "clock");
     soc_clock(cmu, "xspi-bus-clock", xspi, "bus-clock");
     soc_reset(cmu, "xspi-reset", 0, xspi);
-    if (!soc_map(xspi, 0x10300000, clic, 49, errp)) {
+    if (!soc_map(xspi, D12X_XSPI_BASE, clic, 49, errp)) {
         return;
     }
+    artinchip_dma_connect_fifo(dma, D12X_XSPI_DMA, xspi,
+                               D12X_XSPI_BASE + ARTINCHIP_XSPI_RX,
+                               D12X_XSPI_BASE + ARTINCHIP_XSPI_TX);
 
     for (unsigned index = 0; index < 2; index++) {
         g_autofree char *qspi_name = g_strdup_printf("qspi%u", index);

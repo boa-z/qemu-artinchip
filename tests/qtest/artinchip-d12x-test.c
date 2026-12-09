@@ -9,6 +9,7 @@
 #define CMU_MODULE (CMU_BUS | BIT(8))
 #define DMA_BASE 0x10000000
 #define DCE_BASE 0x10010000
+#define XSPI_BASE 0x10300000
 #define QSPI0_BASE 0x10400000
 #define QSPI1_BASE 0x10410000
 #define SPIENC_BASE 0x18100000
@@ -571,6 +572,64 @@ static void test_uart_rs485(void)
     qtest_quit(qts);
 }
 
+static void test_xspi_dma(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU_BASE + 0x410, CMU_BUS);
+    qtest_writel(qts, CMU_BASE + 0x45c, CMU_MODULE);
+    g_assert_cmphex(qtest_readl(qts, XSPI_BASE + 0x28), ==, 0x00400001);
+    qtest_writel(qts, DMA_BASE, BIT(2));
+    qtest_writel(qts, SRC, 0x00005aa5);
+    qtest_writel(qts, TASK, BIT(24) | (24 << 16));
+    qtest_writel(qts, TASK + 4, SRC);
+    qtest_writel(qts, TASK + 8, XSPI_BASE + 0x200);
+    qtest_writel(qts, TASK + 12, 2);
+    qtest_writel(qts, TASK + 16, 0);
+    qtest_writel(qts, TASK + 20, 0xfffff800);
+    qtest_writel(qts, DMA_BASE + 0x128, BIT(3));
+    qtest_writel(qts, DMA_BASE + 0x108, TASK);
+    qtest_writel(qts, DMA_BASE + 0x100, 1);
+    qtest_writel(qts, XSPI_BASE + 0x28, BIT(24) | BIT(16));
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, XSPI_BASE + 0x2c), ==, 0);
+    qtest_writel(qts, XSPI_BASE, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, XSPI_BASE + 0x2c), ==, BIT(16));
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(32)), ==, 0);
+    qtest_writel(qts, XSPI_BASE + 0x28, BIT(24) | (2 << 16));
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, XSPI_BASE + 0x2c), ==, 2 << 16);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(32)), ==, 1);
+
+    qtest_writel(qts, XSPI_BASE + 0x34, 2);
+    qtest_writel(qts, XSPI_BASE + 0x100, 0x04c01001);
+    qtest_writel(qts, XSPI_BASE + 0x30, 0);
+    g_assert_cmphex(qtest_readl(qts, XSPI_BASE + 0x2c), ==, 0);
+    qtest_writel(qts, XSPI_BASE + 0x100, 0x04401401);
+    qtest_writel(qts, XSPI_BASE + 0x30, 0);
+    g_assert_cmphex(qtest_readl(qts, XSPI_BASE + 0x2c), ==, 2);
+
+    qtest_writel(qts, DMA_BASE + 0x10, 0xf);
+    qtest_writel(qts, DST, 0);
+    qtest_writel(qts, TASK, BIT(8) | 24);
+    qtest_writel(qts, TASK + 4, XSPI_BASE + 0x300);
+    qtest_writel(qts, TASK + 8, DST);
+    qtest_writel(qts, DMA_BASE + 0x128, BIT(2));
+    qtest_writel(qts, DMA_BASE + 0x108, TASK);
+    qtest_writel(qts, DMA_BASE + 0x100, 1);
+    qtest_writel(qts, XSPI_BASE + 0x28, BIT(8) | 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readw(qts, DST), ==, 0x00a5);
+    g_assert_cmphex(qtest_readl(qts, XSPI_BASE + 0x2c), ==, 1);
+    qtest_writel(qts, XSPI_BASE + 0x28, BIT(8));
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readw(qts, DST), ==, 0x5aa5);
+    g_assert_cmphex(qtest_readl(qts, XSPI_BASE + 0x2c), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(32)), ==, 1);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -588,5 +647,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/cir", test_cir);
     qtest_add_func("/artinchip-d12x/spienc", test_spienc);
     qtest_add_func("/artinchip-d12x/uart-rs485", test_uart_rs485);
+    qtest_add_func("/artinchip-d12x/xspi-dma", test_xspi_dma);
     return g_test_run();
 }
