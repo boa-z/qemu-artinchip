@@ -8,6 +8,8 @@ It has one T-Head E907F hart, a 96-source CLIC, a 4 MHz core timer,
 The board wires a 480×272 parallel RGB panel with a PE13 backlight and a
 GT911 at I2C0 address ``0x5d`` with reset on PA10 and interrupt on PA11.
 The SDK programs its own 1024×600 touch report range.
+PE13 also carries PWM0_A, and PC7 carries PWM1_B when their alternate
+functions are selected. QTest checks both output waveforms at the GPIO pads.
 
 Boot the SDK image
 ------------------
