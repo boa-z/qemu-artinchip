@@ -485,6 +485,13 @@ static const MemoryRegionOps artinchip_gpio_ops = {
     .impl.max_access_size = 4,
 };
 
+static void artinchip_gpio_reset_in(void *opaque, int line, int level)
+{
+    if (level) {
+        device_cold_reset(opaque);
+    }
+}
+
 static void artinchip_gpio_init(Object *obj)
 {
     ArtInChipGPIOState *s = ARTINCHIP_GPIO(obj);
@@ -505,6 +512,7 @@ static void artinchip_gpio_init(Object *obj)
     }
     qdev_init_gpio_in_named(DEVICE(s), gpio_set_input, "pin-in",
                             GPIO_BANKS * GPIO_PINS);
+    qdev_init_gpio_in_named(DEVICE(s), artinchip_gpio_reset_in, "reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), s->pins, "pin-out",
                              GPIO_BANKS * GPIO_PINS);
     qdev_init_gpio_out_named(DEVICE(s), s->pin_drive, "pin-drive",

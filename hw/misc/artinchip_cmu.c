@@ -180,6 +180,7 @@ struct ArtInChipCMUState {
     Clock *mtop_clock;
     Clock *gpio_clock;
     qemu_irq gtc_reset;
+    qemu_irq gpio_reset;
     qemu_irq xspi_reset;
     qemu_irq rtc_bus_enable;
     qemu_irq ddrc_apb_clock_enable;
@@ -933,9 +934,13 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
         }
         break;
     case CMU_GPIO:
+        old = s->gpio;
         s->gpio = value & CMU_BUS_MASK;
         if (s->d12x) {
             artinchip_cmu_update_d12x(s);
+            if ((old & CMU_RESET_N) && !(s->gpio & CMU_RESET_N)) {
+                qemu_irq_pulse(s->gpio_reset);
+            }
         }
         break;
     case CMU_UART0 ... CMU_UART7: {
@@ -1227,6 +1232,7 @@ static void artinchip_cmu_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), s->qspi_reset, "qspi-reset",
                             ARTINCHIP_D21X_QSPI_COUNT);
     qdev_init_gpio_out_named(DEVICE(s), &s->gtc_reset, "gtc-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->gpio_reset, "gpio-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->rtc_bus_enable,
                             "rtc-bus-enable", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->syscfg_reset, "syscfg-reset", 1);

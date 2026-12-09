@@ -115,6 +115,17 @@ static void test_gpio_debounce(void)
     qtest_set_irq_in(qts, gpio, "pin-in", pin, 1);
     g_assert_cmphex(qtest_readl(qts, GPIOA_BASE) & bit, ==, bit);
     g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 0xc) & bit, ==, bit);
+
+    qtest_set_irq_in(qts, gpio, "pin-in", pin, 0);
+    qtest_writel(qts, pin_config, debounce | rising);
+    qtest_set_irq_in(qts, gpio, "pin-in", pin, 1);
+    qtest_writel(qts, CMU_BASE + 0x83c, BIT(12));
+    qtest_writel(qts, CMU_BASE + 0x83c, CMU_BUS);
+    qtest_clock_step(qts, 20000);
+    g_assert_cmphex(qtest_readl(qts, pin_config), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 8), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 0xc), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(68)), ==, 0);
     qtest_quit(qts);
 }
 
