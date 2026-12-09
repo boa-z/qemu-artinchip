@@ -67,6 +67,7 @@ undocumented; you can get a complete list by running
    :maxdepth: 1
 
    riscv/artinchip-d12p
+   riscv/artinchip-d12x
    riscv/artinchip-d13x
    riscv/artinchip-d21x
    riscv/artinchip-d33x

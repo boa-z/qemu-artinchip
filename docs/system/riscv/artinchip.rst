@@ -1,7 +1,7 @@
 ArtInChip platform maintenance
 ==============================
 
-The ArtInChip machines in this fork share device models across four SoC
+The ArtInChip machines in this fork share device models across five SoC
 families. The board chapters describe their SDK configurations, boot media,
 and tested peripheral paths. See :doc:`artinchip-coverage` for the inventory.
 
@@ -26,6 +26,10 @@ under ``include/hw/riscv/``.
      - ``artinchip_d12p.c``
      - ``artinchip_d12p_boards.c``
      - ``ARTINCHIP_D12P``
+   * - D12x (RV32)
+     - ``artinchip_d12x.c``
+     - ``artinchip_d12x_boards.c``
+     - ``ARTINCHIP_D12X``
    * - D13x (RV32)
      - ``artinchip_d13x.c``
      - ``artinchip_d13x_boards.c``
@@ -92,6 +96,8 @@ chapter calls for a replacement ROM.
      - Medium and boot path
    * - ``artinchip-d12p-nor-rom.bin``
      - QSPI NOR, PBP2 and SDK SPL
+   * - ``artinchip-d12x-nor-rom.bin``
+     - QSPI NOR, PBP resource validation and SDK SPL for Demo68
    * - ``artinchip-d13x-nand-rom.bin``
      - QSPI NAND, AICP table and SDK SPL, with optional vendor PBP
    * - ``artinchip-d13x-nor-rom.bin``
@@ -107,6 +113,7 @@ chapter calls for a replacement ROM.
    * - ``artinchip-d33x-mmc-rom.bin``
      - SDMC0 eMMC, PBP2 and SDK SPL for Demo
 
+The packaged D12x binary supplies the ROM for ``boot-nor=on`` on Demo68.
 The two packaged D13x binaries in ``pc-bios/`` supply the default ROMs
 for ``boot-nand=on`` and ``boot-nor=on``. On D21x, ``boot-nand=on``
 defaults to the host-side model in ``hw/riscv/artinchip_d21x_boot.c``.
