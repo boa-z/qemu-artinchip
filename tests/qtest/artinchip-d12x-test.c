@@ -17,6 +17,7 @@
 #define WRI_BASE 0x1900f000
 #define MTOP_BASE 0x184ff000
 #define TSEN_BASE 0x19253000
+#define CIR_BASE 0x19260000
 #define SRC 0x40001000
 #define DST 0x40001200
 #define TASK 0x40001400
@@ -263,6 +264,79 @@ static void test_tsen(void)
     qtest_quit(qts);
 }
 
+static void test_cir(void)
+{
+    const char *gpio = "/machine/soc/gpio";
+    const unsigned pc6 = 2 * 32 + 6;
+    const unsigned pc7 = 2 * 32 + 7;
+    QTestState *qts = qtest_init(MACHINE);
+
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0xffc), ==, 0);
+    qtest_writel(qts, CMU_BASE + 0x9b0, CMU_BUS);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0xffc), ==, 0x101);
+    qtest_irq_intercept_out_named(qts, gpio, "pin-out");
+    qtest_writel(qts, GPIOA_BASE + 0x280 + 6 * 4, 8);
+    qtest_writel(qts, GPIOA_BASE + 0x280 + 7 * 4, 8);
+    qtest_set_irq_in(qts, gpio, "pin-in", pc6, 1);
+    qtest_writel(qts, CIR_BASE + 8, (2 << 8) | 0x66);
+    qtest_writel(qts, CIR_BASE + 0x14, 23);
+    qtest_writel(qts, CIR_BASE + 0x18, (4 << 16) | 32);
+    qtest_writel(qts, CIR_BASE + 0x1c, 2);
+    qtest_writel(qts, CIR_BASE, 1);
+    qtest_set_irq_in(qts, gpio, "pin-in", pc6, 0);
+    qtest_clock_step(qts, 10000);
+    qtest_set_irq_in(qts, gpio, "pin-in", pc6, 1);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0x10), ==, BIT(11));
+    qtest_clock_step(qts, 33000);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 4), ==, 6);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(95)), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0x10), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0x30), ==, 10);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0x30), ==, 0xa0);
+    qtest_writel(qts, CIR_BASE + 4, 6);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(95)), ==, 0);
+
+    qtest_writel(qts, CIR_BASE + 0x2c, (11 << 16) | 11);
+    qtest_writel(qts, CIR_BASE + 0x80, 0x85);
+    qtest_writel(qts, CIR_BASE + 0x80, 3);
+    qtest_writel(qts, CIR_BASE, BIT(8) | 2);
+    g_assert_true(qtest_get_irq(qts, pc7));
+    qtest_clock_step(qts, 600);
+    g_assert_false(qtest_get_irq(qts, pc7));
+    qtest_clock_step(qts, 500);
+    g_assert_true(qtest_get_irq(qts, pc7));
+    qtest_clock_step(qts, 4400);
+    g_assert_false(qtest_get_irq(qts, pc7));
+    qtest_clock_step(qts, 3000);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 4) & BIT(5), ==, BIT(5));
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(95)), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE), ==, 2);
+
+    qtest_writel(qts, CIR_BASE + 4, 0x77);
+    qtest_writel(qts, CIR_BASE + 0x20, BIT(2) | BIT(1));
+    qtest_writel(qts, CIR_BASE + 0x24, 4);
+    qtest_writel(qts, CIR_BASE + 0x80, 0x82);
+    qtest_writel(qts, CIR_BASE + 0x80, 2);
+    qtest_writel(qts, CIR_BASE, BIT(8) | 2);
+    g_assert_true(qtest_get_irq(qts, pc7));
+    qtest_clock_step(qts, 5000);
+    g_assert_false(qtest_get_irq(qts, pc7));
+    qtest_clock_step(qts, 4000);
+    g_assert_true(qtest_get_irq(qts, pc7));
+    qtest_writel(qts, CIR_BASE, BIT(9) | 2);
+    qtest_clock_step(qts, 5000);
+    g_assert_false(qtest_get_irq(qts, pc7));
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE), ==, 2);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 4), ==, BIT(5));
+
+    qtest_writel(qts, CMU_BASE + 0x9b0, BIT(12));
+    qtest_writel(qts, CMU_BASE + 0x9b0, CMU_BUS);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0xc), ==, 0x17f);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 4), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(95)), ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -274,5 +348,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/pwm-pinmux", test_pwm_pinmux);
     qtest_add_func("/artinchip-d12x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d12x/tsen", test_tsen);
+    qtest_add_func("/artinchip-d12x/cir", test_cir);
     return g_test_run();
 }

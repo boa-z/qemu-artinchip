@@ -17,6 +17,7 @@
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/riscv_clic.h"
 #include "hw/misc/artinchip_adcim.h"
+#include "hw/misc/artinchip_cir.h"
 #include "hw/misc/artinchip_cmu.h"
 #include "hw/misc/artinchip_dce.h"
 #include "hw/misc/artinchip_gpai.h"
@@ -67,6 +68,7 @@ static const D12xPeripheral peripherals[] = {
     { "adcim", TYPE_ARTINCHIP_ADCIM, 0x19250000, 0, "adc-clock" },
     { "gpai", TYPE_ARTINCHIP_GPAI, 0x19251000, 92, "clock" },
     { "tsen", TYPE_ARTINCHIP_TSEN, 0x19253000, 94, "clock" },
+    { "cir", TYPE_ARTINCHIP_CIR, 0x19260000, 95, "clock" },
     { "pwm", TYPE_ARTINCHIP_PWM, 0x19240000, 90, "clock" },
     { "rgb", TYPE_ARTINCHIP_RGB, 0x18800000, 0, "clock" },
     { "de", TYPE_ARTINCHIP_DE, 0x18a00000, 59, "bus-clock" },
@@ -86,6 +88,14 @@ static const ArtInChipGPIOInputMux pwm_pins[][3] = {
     { { 2, 5, 3 }, { 3, 7, 4 }, { 3, 25, 6 } },
     { { 2, 6, 3 }, { 3, 8, 4 }, { 3, 26, 6 } },
     { { 2, 7, 3 }, { 3, 27, 6 }, { 4, 12, 3 } },
+};
+
+static const ArtInChipGPIOInputMux cir_rx_pins[] = {
+    { 0, 1, 3 }, { 0, 10, 3 }, { 2, 6, 8 },
+};
+
+static const ArtInChipGPIOInputMux cir_tx_pins[] = {
+    { 0, 0, 3 }, { 0, 11, 3 }, { 2, 7, 8 },
 };
 
 static DeviceState *soc_device(ArtInChipD12xState *soc, const char *name,
@@ -147,7 +157,7 @@ static void d12x_realize(DeviceState *dev, Error **errp)
     ArtInChipD12xState *soc = ARTINCHIP_D12X_SOC(dev);
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *clic = soc_device(soc, "clic", TYPE_RISCV_CLIC);
-    DeviceState *cmu, *coret, *dma, *de, *xspi, *codec, *mtop, *pwm;
+    DeviceState *cmu, *coret, *dma, *de, *xspi, *codec, *mtop, *pwm, *cir;
 
     qdev_prop_set_uint16(clic, "num-sources", 96);
     if (!soc_map(clic, D12X_CLIC_BASE, NULL, 0, errp)) {
@@ -247,6 +257,13 @@ static void d12x_realize(DeviceState *dev, Error **errp)
             artinchip_gpio_mux_output(soc->gpio, pwm_pins[index],
                                      ARRAY_SIZE(pwm_pins[index]), NULL));
     }
+    cir = soc_child(soc, "cir");
+    artinchip_gpio_connect_mux_input(soc->gpio,
+        qdev_get_gpio_in_named(cir, "rx", 0), cir_rx_pins,
+        ARRAY_SIZE(cir_rx_pins));
+    qdev_connect_gpio_out_named(cir, "tx", 0,
+        artinchip_gpio_mux_output(soc->gpio, cir_tx_pins,
+                                 ARRAY_SIZE(cir_tx_pins), NULL));
     qdev_connect_gpio_out_named(soc->rgb, "video", 0,
                                 qdev_get_gpio_in_named(de, "output-enable", 0));
     qdev_connect_gpio_out_named(soc_child(soc, "wdt"), "timeout", 0,
