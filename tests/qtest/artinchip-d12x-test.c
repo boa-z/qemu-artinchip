@@ -13,6 +13,8 @@
 #define I2C_DATA (I2C0_BASE + 0x10)
 #define GPIOA_BASE 0x18700000
 #define PWM_BASE 0x19240000
+#define DE_BASE 0x18a00000
+#define RGB_BASE 0x18800000
 #define VE_BASE 0x18c00000
 #define WRI_BASE 0x1900f000
 #define MTOP_BASE 0x184ff000
@@ -210,6 +212,56 @@ static void test_pwm_pinmux(void)
     qtest_quit(qts);
 }
 
+static void test_de_color_correction(void)
+{
+    const uint32_t size = (1 << 16) | 2;
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU_BASE + 0x8c0, CMU_MODULE);
+    qtest_writel(qts, CMU_BASE + 0x880, CMU_MODULE);
+    qtest_writel(qts, GPIOA_BASE + 0x480 + 13 * 4, BIT(17) | 1);
+    qtest_writel(qts, GPIOA_BASE + 0x404, BIT(13));
+    qtest_writel(qts, RGB_BASE, 1);
+    g_assert_cmphex(qtest_readl(qts, DE_BASE + 0x900), ==, 0x100);
+    qtest_writel(qts, DE_BASE + 0x904, 0x100);
+    qtest_writel(qts, DE_BASE + 0x90c, -29);
+    qtest_writel(qts, DE_BASE + 0x91c, -64);
+    qtest_writel(qts, DE_BASE + 0x92c, 40);
+    g_assert_cmphex(qtest_readl(qts, DE_BASE + 0x90c), ==, 0x1e3);
+    qtest_writel(qts, DE_BASE + 0x940, 0x00005000);
+    qtest_writel(qts, DE_BASE + 0x980, 11);
+    qtest_writel(qts, DE_BASE + 0x9fc, 0xe1000000);
+    qtest_writel(qts, DE_BASE, 6);
+    qtest_writel(qts, DE_BASE + 0x100, 0x021ee1);
+    qtest_writel(qts, DE_BASE + 0x104, size);
+    qtest_writel(qts, DE_BASE + 0x008, 1);
+    qtest_writel(qts, DE_BASE + 0x1e0, size);
+    qtest_writel(qts, DE_BASE + 0x1d0, 1);
+    qtest_clock_step(qts, 1000000);
+
+#ifdef CONFIG_PIXMAN
+    static const char header[] = "P6\n2 1\n255\n";
+    static const uint8_t pixels[] = { 60, 11, 225, 60, 11, 225 };
+    g_autofree char *filename = NULL;
+    g_autofree char *image = NULL;
+    size_t length;
+    int fd = g_file_open_tmp("demo68-display-XXXXXX", &filename, NULL);
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    qtest_qmp_assert_success(qts, "{'execute':'screendump',"
+                            "'arguments': {'filename': %s}}", filename);
+    g_assert_true(g_file_get_contents(filename, &image, &length, NULL));
+    g_assert_cmpint(unlink(filename), ==, 0);
+    g_assert_cmpuint(length, ==, sizeof(header) - 1 + sizeof(pixels));
+    g_assert_cmpmem(image, sizeof(header) - 1, header, sizeof(header) - 1);
+    g_assert_cmpmem(image + sizeof(header) - 1, sizeof(pixels),
+                    pixels, sizeof(pixels));
+#endif
+
+    qtest_quit(qts);
+}
+
 static void test_watchdog(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -345,6 +397,8 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/dce", test_dce);
     qtest_add_func("/artinchip-d12x/touch", test_touch);
     qtest_add_func("/artinchip-d12x/ve-clock-reset", test_ve_clock_reset);
+    qtest_add_func("/artinchip-d12x/de-color-correction",
+                   test_de_color_correction);
     qtest_add_func("/artinchip-d12x/pwm-pinmux", test_pwm_pinmux);
     qtest_add_func("/artinchip-d12x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d12x/tsen", test_tsen);

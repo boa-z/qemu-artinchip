@@ -204,6 +204,7 @@ static void d12x_realize(DeviceState *dev, Error **errp)
 
         if (!strcmp(desc->name, "de")) {
             soc_clock(cmu, "de-pixel-clock", device, "pixel-clock");
+            qdev_prop_set_bit(device, "color-correction", true);
         } else if (!strcmp(desc->name, "adcim")) {
             soc_clock(cmu, "adcim-bus-clock", device, "bus-clock");
         } else if (!strcmp(desc->name, "sid")) {

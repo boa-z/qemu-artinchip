@@ -74,9 +74,12 @@ and completion interrupts. DCE operations complete synchronously in QEMU.
 CIR QTest injects an infrared envelope at PC6 and observes carrier output
 on PC7. CIR receiver noise filtering and hardware FIFO behavior have yet
 to be compared with silicon or an SDK infrared workload.
-Alternate pad functions, analog behavior, power modes, display
-color tables, and codec/DMIC operation with SDK workloads remain partial
-or unverified. SPI encryption is currently missing.
+The display engine applies the SDK-programmed color correction matrix
+and Gamma lookup tables to composed RGB pixels. The RGB output QTest
+checks the signed matrix offsets, clamping, and Gamma interpolation.
+Alternate pad functions, analog behavior, power modes, display dithering,
+and codec/DMIC operation with SDK workloads remain partial or unverified.
+The SPI encryption engine and AHB/AXI bus configuration models are missing.
 
 Hardware references
 -------------------
@@ -85,5 +88,6 @@ Hardware references
 * `D12x datasheet <https://aicdoc.artinchip.com/out/downloads/D12x_Datasheet_EN.pdf>`__
 * `DCE register reference <https://aicdoc.artinchip.com/topics/ic/dce/dce-register.html>`__
 * `CIR register reference <https://aicdoc.artinchip.com/topics/ic/cir/cir-register.html>`__
+* `Display engine register reference <https://aicdoc.artinchip.com/topics/ic/de/de-register_2-1.html>`__
 * `Demo68 reference board <https://aicdoc.artinchip.com/topics/product/d12x-demo-v1.html>`__
 * `Demo68 schematic <https://aicdoc.artinchip.com/out/downloads/D12x-DEMO-V1-0.pdf>`__
