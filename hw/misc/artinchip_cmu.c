@@ -81,6 +81,8 @@
 #define CMU_ADCIM_MASK  (CMU_BUS_MASK | CMU_MOD_ENABLE)
 #define CMU_SID_MASK    (CMU_BUS_ENABLE | CMU_MOD_ENABLE)
 #define CMU_MOD_MASK    (CMU_MOD_ENABLE | CMU_RESET_N)
+#define CMU_AUDIO_PLL_FRA0 BIT(8)
+#define CMU_AUDIO_DIV_MASK 0x1f
 #define CMU_UART_MASK   (CMU_BUS_MASK | CMU_MOD_ENABLE | MAKE_64BIT_MASK(0, 5))
 #define CMU_QSPI_MASK   (CMU_BUS_MASK | CMU_MOD_ENABLE | MAKE_64BIT_MASK(0, 5))
 #define CMU_GMAC_MASK   (CMU_BUS_MASK | CMU_MOD_ENABLE | MAKE_64BIT_MASK(0, 5))
@@ -271,7 +273,7 @@ struct ArtInChipCMUState {
     uint32_t wdt;
 };
 
-static void artinchip_cmu_update_xspi(ArtInChipCMUState *s)
+static uint64_t artinchip_cmu_pll_fra0_rate(ArtInChipCMUState *s)
 {
     uint32_t pll = s->boot_registers[CMU_PLL_FRA0_INDEX];
     uint32_t frac = s->boot_registers[CMU_PLL_FRA0_CFG_INDEX];
@@ -297,7 +299,14 @@ static void artinchip_cmu_update_xspi(ArtInChipCMUState *s)
             rate = 0;
         }
     }
-    rate /= extract32(s->xspi, 0, 5) + 1;
+    return rate;
+}
+
+static void artinchip_cmu_update_xspi(ArtInChipCMUState *s)
+{
+    uint64_t rate = artinchip_cmu_pll_fra0_rate(s) /
+                    (extract32(s->xspi, 0, 5) + 1);
+
     clock_update_hz(s->xspi_bus_clock,
                     (s->xspi & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
     clock_update(s->xspi_clock,
@@ -489,11 +498,19 @@ static void artinchip_cmu_update_i2s(ArtInChipCMUState *s)
 static void artinchip_cmu_update_codec(ArtInChipCMUState *s)
 {
     uint32_t value = s->codec;
+    uint64_t rate = 24576000;
+
+    if (s->d12x) {
+        rate = s->audio_sclk & CMU_AUDIO_PLL_FRA0 ?
+               artinchip_cmu_pll_fra0_rate(s) :
+               artinchip_cmu_pll_int1_rate(s);
+        rate /= (s->audio_sclk & CMU_AUDIO_DIV_MASK) + 1;
+    }
 
     clock_update_hz(s->codec_bus_clock,
                     (value & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
     clock_update_hz(s->codec_module_clock,
-                    (value & CMU_MOD_MASK) == CMU_MOD_MASK ? 24576000 : 0);
+                    (value & CMU_MOD_MASK) == CMU_MOD_MASK ? rate : 0);
 }
 
 static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
@@ -841,7 +858,10 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
         }
         break;
     case CMU_AUDIO_SCLK:
-        if (s->d13x_audio_clock) {
+        if (s->d12x) {
+            s->audio_sclk = value & (CMU_AUDIO_PLL_FRA0 | CMU_AUDIO_DIV_MASK);
+            artinchip_cmu_update_codec(s);
+        } else if (s->d13x_audio_clock) {
             s->audio_sclk = value & 1;
             artinchip_cmu_update_i2s(s);
         }
@@ -861,7 +881,7 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
     }
     case CMU_CODEC:
         old = s->codec;
-        s->codec = value & CMU_UART_MASK;
+        s->codec = value & (s->d12x ? CMU_ADCIM_MASK : CMU_UART_MASK);
         artinchip_cmu_update_codec(s);
         if ((old & CMU_RESET_N) && !(s->codec & CMU_RESET_N)) {
             qemu_irq_pulse(s->codec_reset);
@@ -1047,6 +1067,12 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
                 if (offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0_CFG ||
                     index == CMU_PLL_COMMON_INDEX) {
                     artinchip_cmu_update_xspi(s);
+                    if (s->d12x) {
+                        artinchip_cmu_update_codec(s);
+                    }
+                }
+                if (s->d12x && offset == CMU_PLL_INT1) {
+                    artinchip_cmu_update_codec(s);
                 }
                 if (s->d12x && (offset == CMU_PLL_INT1 ||
                                 index == CMU_APB0_INDEX)) {
@@ -1236,7 +1262,6 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     clock_update_hz(s->ge_clock, 0);
     clock_update_hz(s->ve_clock, 0);
     s->codec = 0;
-    artinchip_cmu_update_codec(s);
     s->disp = 0;
     s->ddr = 0;
     artinchip_cmu_update_ddr(s);
@@ -1252,6 +1277,7 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     artinchip_cmu_update_pwm(s);
     memset(s->i2s, 0, sizeof(s->i2s));
     s->audio_sclk = 0;
+    artinchip_cmu_update_codec(s);
     s->pll_fra1 = 0x88002801;
     s->pll_fra1_cfg = 0;
     s->pll_fra1_sdm = 0;
@@ -1322,6 +1348,7 @@ static int artinchip_cmu_post_load(void *opaque, int version_id)
     artinchip_cmu_update_xspi(s);
     if (s->d12x) {
         artinchip_cmu_update_d12x(s);
+        artinchip_cmu_update_codec(s);
     }
     qemu_set_irq(s->rtc_bus_enable, s->rtc != 0);
     for (unsigned index = 0; index < ARTINCHIP_D21X_QSPI_COUNT; index++) {
@@ -1449,7 +1476,7 @@ static bool artinchip_cmu_needs_audio_sclk(void *opaque)
 {
     ArtInChipCMUState *s = opaque;
 
-    return s->d13x_audio_clock && s->audio_sclk;
+    return (s->d12x || s->d13x_audio_clock) && s->audio_sclk;
 }
 
 static const VMStateDescription vmstate_artinchip_cmu_audio_sclk = {
