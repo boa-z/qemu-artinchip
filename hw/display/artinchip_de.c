@@ -20,6 +20,9 @@
 #define DE_GAMMA_ENABLE     BIT(1)
 #define DE_CCM_ENABLE       BIT(2)
 #define DE_CONFIG_UPDATE    0x008
+#define DE_COLOR_DEPTH      0x00c
+#define DE_DEPTH_MASK       0x030303
+#define DE_VERSION          0x010
 #define DE_VIDEO_CTRL       0x020
 #define DE_VIDEO_SIZE       0x024
 #define DE_VIDEO_STRIDE     0x030
@@ -294,6 +297,7 @@ static void de_correct_color(ArtInChipDEState *s, DisplaySurface *surface,
                              unsigned width, unsigned height)
 {
     uint32_t control = s->active[DE_CONTROL / 4];
+    uint32_t depth = s->active[DE_COLOR_DEPTH / 4];
     int32_t ccm[3][4];
     uint8_t gamma[3][256];
 
@@ -328,6 +332,7 @@ static void de_correct_color(ArtInChipDEState *s, DisplaySurface *surface,
 
             dst[col] = 0;
             for (unsigned channel = 0; channel < 3; channel++) {
+                unsigned shift = 16 - 8 * channel;
                 int value = rgb[channel];
 
                 if (control & DE_CCM_ENABLE) {
@@ -340,7 +345,15 @@ static void de_correct_color(ArtInChipDEState *s, DisplaySurface *surface,
                 if (control & DE_GAMMA_ENABLE) {
                     value = gamma[channel][value];
                 }
-                dst[col] |= (uint32_t)value << (16 - 8 * channel);
+                switch (extract32(depth, shift, 2)) {
+                case 1:
+                    value = (value & 0xfc) | (value >> 6);
+                    break;
+                case 2:
+                    value = artinchip_expand_5bit(value >> 3);
+                    break;
+                }
+                dst[col] |= (uint32_t)value << shift;
             }
         }
     }
@@ -414,7 +427,8 @@ static bool de_scanout(ArtInChipDEState *s, bool blank)
     if (!s->output_enabled) {
         memset(surface_data(surface), 0, surface_stride(surface) * height);
     } else if (s->color_correction &&
-               (regs[DE_CONTROL / 4] & (DE_CCM_ENABLE | DE_GAMMA_ENABLE))) {
+               ((regs[DE_CONTROL / 4] & (DE_CCM_ENABLE | DE_GAMMA_ENABLE)) ||
+                regs[DE_COLOR_DEPTH / 4])) {
         de_correct_color(s, surface, width, height);
     }
     qemu_console_update(s->console, 0, 0, width, height);
@@ -522,8 +536,11 @@ static uint64_t de_read(void *opaque, hwaddr offset, unsigned size)
         return 0;
     }
     if (s->color_correction) {
-        if (offset == DE_CONTROL) {
-            return s->regs[DE_CONTROL / 4];
+        if (offset == DE_CONTROL || offset == DE_COLOR_DEPTH) {
+            return s->regs[offset / 4];
+        }
+        if (offset == DE_VERSION) {
+            return 0x102;
         }
         if (offset >= DE_CCM_FIRST && offset <= DE_CCM_LAST) {
             return s->ccm[(offset - DE_CCM_FIRST) / 4];
@@ -552,6 +569,10 @@ static void de_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
     if (s->color_correction) {
         if (offset == DE_CONTROL) {
             s->regs[DE_CONTROL / 4] = value & 7;
+            return;
+        }
+        if (offset == DE_COLOR_DEPTH) {
+            s->regs[DE_COLOR_DEPTH / 4] = value & DE_DEPTH_MASK;
             return;
         }
         if (offset >= DE_CCM_FIRST && offset <= DE_CCM_LAST) {
