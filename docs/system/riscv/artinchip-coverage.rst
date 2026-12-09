@@ -1,9 +1,8 @@
 ArtInChip peripheral coverage
 =============================
 
-The D12x Demo68 model and its firmware validation are described in
-:doc:`artinchip-d12x`. The matrix below covers D12P, D13x, D21x and
-D33x. The D21x and D33x reference inventories are
+The inventory below covers D12x, D12P, D13x, D21x and D33x.
+The D21x and D33x reference inventories are
 the Luban ``target/d211/common/module.csv`` and ``target/d33x/common/module.csv`` tables
 and their DTSI files. The D13x and D12P references are the Luban-Lite
 ``bsp/artinchip/sys/<soc>/include/aic_*.h`` headers, clock and reset tables,
@@ -12,6 +11,42 @@ of SDK board defaults and package pin availability.
 
 The SDK snapshots used for the audit were Luban D21x ``42fe3bc9e26f``,
 Luban D33x ``c7d8dde7c800`` and Luban-Lite ``90a740fe9c1b``.
+
+D12x Demo68 NOR
+---------------
+
+The :doc:`artinchip-d12x` board chapter lists MMIO addresses, IRQ routes,
+supported operations and open hardware comparisons. The Demo68
+``d12x_demo68-nor_rt-thread_helloworld_defconfig`` provides the SDK baseline.
+
+.. list-table:: D12x validation and outstanding comparisons
+   :header-rows: 1
+
+   * - Path
+     - Exercised in QEMU
+     - Outstanding comparison
+   * - NOR cold boot
+     - Replacement ROM to original PBP, SPL and RT-Thread, with primary,
+       backup and rejected-image cases.
+     - Physical BROM handoff, board flash part and SFDP, secure boot.
+   * - QSPI, XSPI and SDMC
+     - NOR and SD storage through SDK drivers. QTest covers indirect OPI
+       PSRAM lanes, QSPI1 internal DMA and SDMC module clock gating.
+     - XSPI per-chip modes and odd-length parallel transfers on silicon.
+   * - Clock, reset and GPIO
+     - QTest covers selected CMU clock and reset paths, GPIO debounce,
+       IRQ and module reset.
+     - AHBCFG register and reset values, alternate pad functions and power modes.
+   * - Display and video
+     - SDK scanout; QTest covers DE line interrupts and JPEG paths in a
+       build with libjpeg.
+     - Frame CRC, single-frame behavior and dithering.
+   * - Codec and DMIC
+     - QTest checks the codec clock and mono/stereo DMA with a silent input.
+     - SDK workload with known input to compare sample rate and channel order.
+   * - UART, CAN and TSEN
+     - SDK console, CAN loopback and TSEN reads.
+     - Ninth-bit-aware RS485 transport and physical timing.
 
 .. _artinchip-governance-regression:
 

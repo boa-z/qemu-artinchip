@@ -1902,6 +1902,7 @@ F: tests/qtest/k230-gsdma-test.c
 F: tests/qtest/k230-decomp-gzip-test.c
 
 ArtInChip D12x machines (downstream)
+M: boa-z <boa-z@outlook.com>
 S: Maintained
 F: docs/system/riscv/artinchip-d12x.rst
 F: hw/riscv/artinchip_d12x*.c
@@ -1910,6 +1911,7 @@ F: tests/functional/riscv32/test_artinchip_d12x.py
 F: tests/qtest/artinchip-d12x-test.c
 
 ArtInChip D12P machines (downstream)
+M: boa-z <boa-z@outlook.com>
 S: Odd Fixes
 F: docs/system/riscv/artinchip-d12p.rst
 F: hw/display/artinchip_dsi.c
@@ -1928,6 +1930,7 @@ F: tests/qtest/artinchip-d12p-test.c
 F: tests/qtest/artinchip_codec.py
 
 ArtInChip D13x machines (downstream)
+M: boa-z <boa-z@outlook.com>
 S: Odd Fixes
 F: docs/system/riscv/artinchip-d13x.rst
 F: hw/riscv/artinchip_d13x*.c
@@ -1936,6 +1939,7 @@ F: tests/functional/riscv32/test_artinchip_d13x.py
 F: tests/qtest/artinchip-d13x-test.c
 
 ArtInChip D21x machines (downstream)
+M: boa-z <boa-z@outlook.com>
 S: Odd Fixes
 F: docs/system/riscv/artinchip-d21x.rst
 F: hw/riscv/artinchip_d21x*.c
@@ -1945,21 +1949,19 @@ F: scripts/artinchip-d21x-ddr.gdb
 F: tests/qtest/artinchip-d21x-test.c
 
 ArtInChip shared peripherals (downstream)
+M: boa-z <boa-z@outlook.com>
 S: Odd Fixes
 F: docs/system/riscv/artinchip-coverage.rst
-F: hw/display/artinchip_dvp.c
-F: hw/input/artinchip_rtp.c
-F: hw/misc/artinchip_cir.c
-F: hw/misc/artinchip_dce.c
-F: include/hw/input/artinchip_rtp.h
-F: include/hw/misc/artinchip_cir.h
-F: include/hw/misc/artinchip_dce.h
-F: tests/qtest/artinchip-can-test.c
-F: tests/qtest/artinchip-capture-test.c
-F: tests/qtest/artinchip-migration.[ch]
-F: tests/qtest/artinchip_rtp.py
+F: hw/*/artinchip_*
+F: hw/net/can/artinchip_*
+F: include/hw/*/artinchip_*
+F: tests/qtest/artinchip-*
+F: tests/qtest/artinchip_*
+X: hw/riscv/artinchip_*
+X: include/hw/riscv/artinchip_*
 
 ArtInChip D33x machines (downstream)
+M: boa-z <boa-z@outlook.com>
 S: Odd Fixes
 F: docs/system/riscv/artinchip-d33x.rst
 F: hw/riscv/artinchip_d33x*.c
@@ -1976,12 +1978,15 @@ F: tests/qtest/artinchip-d33x-ddr-test.c
 F: scripts/artinchip-d33x-rt.gdb
 
 ArtInChip Boot ROM and SDK image tools (downstream)
+M: boa-z <boa-z@outlook.com>
 S: Odd Fixes
 F: docs/system/riscv/artinchip.rst
 F: include/hw/riscv/artinchip_nand_boot.h
 F: pc-bios/artinchip-*-rom.bin
 F: roms/artinchip/
 F: scripts/artinchip-*-nand.py
+F: scripts/artinchip-sdk-regression.py
+F: .github/workflows/artinchip.yml
 
 Milk-V Duo
 M: Kuan-Wei Chiu <visitorckw@gmail.com>
