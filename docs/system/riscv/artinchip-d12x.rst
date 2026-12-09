@@ -133,7 +133,7 @@ and SUM, tail padding, address errors,
 and completion interrupts. DCE operations complete synchronously in QEMU.
 GPIO inputs use the two programmable debounce stages clocked by APB0.
 QTest checks pulse rejection at both stages, input readback, edge and
-level interrupts, and clock gating. The model qualifies transitions by
+level interrupts, clock gating and CMU reset. The model qualifies transitions by
 elapsed clock periods. A rate change or clock gate restarts pending
 qualification windows while preserving the last filtered level.
 CIR QTest injects an infrared envelope at PC6 and observes carrier output

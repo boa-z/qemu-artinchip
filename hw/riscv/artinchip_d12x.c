@@ -219,6 +219,7 @@ static void d12x_realize(DeviceState *dev, Error **errp)
             soc_clock(cmu, "adcim-bus-clock", device, "bus-clock");
         } else if (!strcmp(desc->name, "gpio")) {
             soc_clock(cmu, "gpio-clock", device, "debounce-clock");
+            soc_reset(cmu, "gpio-reset", 0, device);
         } else if (!strcmp(desc->name, "sid")) {
             qdev_prop_set_uint32(device, "mark-word", 0x08);
             soc_clock(cmu, "sid-bus-clock", device, "bus-clock");
