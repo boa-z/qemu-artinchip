@@ -109,6 +109,10 @@ address detection and reception filtering are outside the current model.
 XSPI FIFO thresholds drive RX and TX requests on DMA port 24. QTest
 checks both directions through the PSRAM mode-register commands and verifies
 that changing a threshold resumes a paused DMA transfer.
+Indirect OPI data commands access the same PSRAM as the CPU window.
+In parallel mode CS0 holds the even bytes and CS1 holds the odd bytes.
+An indirect single-channel command accesses only the selected byte lane.
+QTest checks both modes, transfer completion and FIFO underflow.
 The codec module clock follows the SDK's AUDIO_SCLK PLL selection and divider.
 QTest checks both parents, fractional PLL changes, clock gating and reset.
 Alternate pad functions, analog behavior, power modes, display dithering,
@@ -127,9 +131,11 @@ Open hardware checks
   to select the correct parameter table.
 * AHBCFG. The SDK identifies ``0x104fe000`` as the register base. A
   register map and reset values are still needed to model guest access.
-* XSPI. The stock firmware exercises mapped PSRAM. FIFO DMA is verified
-  with the mode-register commands. Indirect memory transfers still need
-  validation of the address and byte-lane layout in parallel mode.
+* XSPI. The stock firmware exercises mapped PSRAM. The indirect OPI model
+  uses the manual's even/odd lane layout and the SDK's command lengths.
+  Odd-length parallel transfers and per-chip mode registers still need a
+  hardware comparison. The CPU window keeps the Demo68 boot configuration's
+  interleaved layout across indirect mode changes.
 * RS485. The current backend carries byte data. A ninth-bit-aware test
   transport is needed to exercise address detection and filtering.
 * Display. The output depth fields and the dither controls are documented.
@@ -149,6 +155,7 @@ Hardware references
 * `SPI ENC register reference <https://aicdoc.artinchip.com/topics/ic/spi-enc/spi-enc-register.html>`__
 * `UART register reference <https://aicdoc.artinchip.com/topics/ic/uart/uart-register.html>`__
 * `XSPI register reference <https://aicdoc.artinchip.com/topics/ic/xspi/xspi-register.html>`__
+* `XSPI channel and byte-lane mapping <https://aicdoc.artinchip.com/topics/ic/xspi/xspi-single-dual-channel-mode.html>`__
 * `WRI register reference <https://aicdoc.artinchip.com/topics/ic/wri/wri-register.html>`__
 * `Display engine register reference <https://aicdoc.artinchip.com/topics/ic/de/de-register_2-1.html>`__
 * `Demo68 reference board <https://aicdoc.artinchip.com/topics/product/d12x-demo-v1.html>`__
