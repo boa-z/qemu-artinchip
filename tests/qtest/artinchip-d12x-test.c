@@ -8,6 +8,7 @@
 #define CMU_BUS (BIT(12) | BIT(13))
 #define CMU_MODULE (CMU_BUS | BIT(8))
 #define DMA_BASE 0x10000000
+#define DCE_BASE 0x10010000
 #define I2C0_BASE 0x19220000
 #define I2C_DATA (I2C0_BASE + 0x10)
 #define GPIOA_BASE 0x18700000
@@ -106,6 +107,52 @@ static void test_touch(void)
     qtest_quit(qts);
 }
 
+static void test_dce(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0xffc), ==, 0);
+    qtest_writel(qts, CMU_BASE + 0x414, CMU_BUS);
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0xffc), ==, 0x100);
+    qtest_memwrite(qts, SRC, "123456789", 9);
+    qtest_writel(qts, DCE_BASE + 0x004, 3);
+    qtest_writel(qts, DCE_BASE + 0x008, 0x07000003);
+    qtest_writel(qts, DCE_BASE + 0x010, SRC);
+    qtest_writel(qts, DCE_BASE + 0x014, 9);
+    qtest_writel(qts, DCE_BASE, 1);
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x00c), ==, 3);
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x040), ==, 0x77d55834);
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x0c0), ==, 0x77d55834);
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x140), ==, 0x6c6a689f);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(31)), ==, 1);
+    qtest_writel(qts, DCE_BASE + 0x00c, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(31)), ==, 1);
+    qtest_writel(qts, DCE_BASE + 0x00c, 2);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(31)), ==, 0);
+
+    qtest_writel(qts, DCE_BASE + 0x010, SRC + 1);
+    qtest_writel(qts, DCE_BASE, 1);
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x00c), ==, BIT(25));
+    qtest_writel(qts, DCE_BASE + 0x010, DCE_BASE);
+    qtest_writel(qts, DCE_BASE, 1);
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x00c), ==, BIT(25) | BIT(24));
+    qtest_writel(qts, DCE_BASE + 0x010, 0x407ffffc);
+    qtest_writel(qts, DCE_BASE, 1);
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x00c), ==, 0x07000000);
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x040), ==, 0x77d55834);
+
+    qtest_writel(qts, CMU_BASE + 0x414, BIT(13));
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(31)), ==, 0);
+    qtest_writel(qts, CMU_BASE + 0x414, CMU_BUS);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(31)), ==, 1);
+    qtest_writel(qts, CMU_BASE + 0x414, BIT(12));
+    qtest_writel(qts, CMU_BASE + 0x414, CMU_BUS);
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x00c), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x0c0), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(31)), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_ve_clock_reset(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -185,6 +232,7 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/artinchip-d12x/memory", test_memory);
     qtest_add_func("/artinchip-d12x/dma-mtop", test_dma_mtop);
+    qtest_add_func("/artinchip-d12x/dce", test_dce);
     qtest_add_func("/artinchip-d12x/touch", test_touch);
     qtest_add_func("/artinchip-d12x/ve-clock-reset", test_ve_clock_reset);
     qtest_add_func("/artinchip-d12x/watchdog", test_watchdog);

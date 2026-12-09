@@ -117,6 +117,7 @@ config ARTINCHIP_D12X
     select ARTINCHIP_CAN
     select ARTINCHIP_CMU
     select ARTINCHIP_CODEC
+    select ARTINCHIP_DCE
     select ARTINCHIP_DE
     select ARTINCHIP_DMA
     select ARTINCHIP_GE
