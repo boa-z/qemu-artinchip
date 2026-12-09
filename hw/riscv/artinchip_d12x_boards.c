@@ -15,12 +15,14 @@
 #define DEMO68_PANEL_ENABLE (4 * 32 + 13)
 #define DEMO68_TOUCH_RESET 10
 #define DEMO68_TOUCH_IRQ 11
+#define DEMO68_ROM "artinchip-d12x-nor-rom.bin"
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipDemo68State, ARTINCHIP_DEMO68)
 
 struct ArtInChipDemo68State {
     MachineState parent_obj;
     ArtInChipD12xState soc;
+    bool boot_nor;
 };
 
 static void demo68_init(MachineState *machine)
@@ -38,6 +40,13 @@ static void demo68_init(MachineState *machine)
         error_report("Use -bios for the D12x boot ROM or the generic loader "
                      "for direct boot");
         exit(EXIT_FAILURE);
+    }
+    if (board->boot_nor) {
+        if (firmware) {
+            error_report("boot-nor=on cannot be combined with -bios");
+            exit(EXIT_FAILURE);
+        }
+        firmware = DEMO68_ROM;
     }
     object_initialize_child(OBJECT(board), "soc", &board->soc,
                             TYPE_ARTINCHIP_D12X_SOC);
@@ -73,6 +82,16 @@ static void demo68_init(MachineState *machine)
     }
 }
 
+static bool demo68_get_boot_nor(Object *obj, Error **errp)
+{
+    return ARTINCHIP_DEMO68(obj)->boot_nor;
+}
+
+static void demo68_set_boot_nor(Object *obj, bool value, Error **errp)
+{
+    ARTINCHIP_DEMO68(obj)->boot_nor = value;
+}
+
 static void demo68_class_init(ObjectClass *klass, const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(klass);
@@ -88,6 +107,10 @@ static void demo68_class_init(ObjectClass *klass, const void *data)
     mc->no_floppy = true;
     mc->no_cdrom = true;
     mc->no_parallel = true;
+    object_class_property_add_bool(klass, "boot-nor", demo68_get_boot_nor,
+                                   demo68_set_boot_nor);
+    object_class_property_set_description(klass, "boot-nor",
+                                          "Boot from SPI NOR on QSPI0 CS0");
 }
 
 static const TypeInfo demo68_types[] = {

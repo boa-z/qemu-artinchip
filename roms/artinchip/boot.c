@@ -92,6 +92,10 @@
 #define GTC_CONTROL 0x19050000
 #define XSPI_CONTROL 0x10300000
 #define XSPI_XIP_ENABLED 5
+#elif defined(ARTINCHIP_ROM_D12X)
+#define PSRAM_BASE 0x40000000
+#define PSRAM_END 0x40800000
+#define NOR_ROM_NAME "Demo68"
 #elif defined(ARTINCHIP_ROM_D21X)
 #define PSRAM_BASE 0x40000000
 #define D21X_TABLE 0x100000
@@ -105,6 +109,7 @@
 #else
 #define PSRAM_BASE 0x40000000
 #define PSRAM_END 0x40800000
+#define NOR_ROM_NAME "Demo88"
 #define D13X_PSRAM_16M_END 0x41000000
 #define D13X_PBP_BUFFER 0x30055000
 #define D13X_PBP_ENTRY 0x30044000
@@ -334,6 +339,7 @@ static bool spl_valid(const ImageHeader *spl, size_t length, uintptr_t memory_en
 static void start_spl(const ImageHeader *spl, uint32_t boot_source)
 {
     uint8_t *destination = (uint8_t *)(uintptr_t)spl->load_address;
+    const uint8_t *private_base = destination;
     void (*entry)(uint32_t, void *);
 
     for (size_t offset = 0; offset < spl->image_len; offset++) {
@@ -351,6 +357,9 @@ static void start_spl(const ImageHeader *spl, uint32_t boot_source)
     }
 #elif defined(ARTINCHIP_ROM_D12P)
     boot_print("D126 boot ROM: SPI NOR SPL\r\n");
+#elif defined(ARTINCHIP_ROM_D12X)
+    private_base = (const uint8_t *)spl;
+    boot_print(NOR_ROM_NAME " boot ROM: SPI NOR SPL\r\n");
 #elif defined(ARTINCHIP_ROM_D21X)
     boot_print("D21x boot ROM: SPI NAND SPL\r\n");
 #else
@@ -360,8 +369,8 @@ static void start_spl(const ImageHeader *spl, uint32_t boot_source)
 #endif
     asm volatile ("fence.i" : : : "memory");
     entry = (void (*)(uint32_t, void *))(uintptr_t)spl->entry_point;
-    entry(boot_source, spl->private_len ? destination + spl->private_offset
-                                      : NULL);
+    entry(boot_source, spl->private_len ?
+          (void *)(private_base + spl->private_offset) : NULL);
 }
 
 #ifdef ARTINCHIP_ROM_D33X
@@ -819,8 +828,7 @@ static bool d21x_boot(void)
 #endif
     return true;
 }
-#else
-#ifndef ARTINCHIP_ROM_D12P
+#elif defined(ARTINCHIP_ROM_D13X)
 unsigned d13x_pbp_spi_index(void)
 {
     return MMIO32(D13X_ROM_SPI_INDEX);
@@ -1046,8 +1054,6 @@ static void d13x_run_pbp(const ImageHeader *image, uint32_t boot_source)
         boot_print("Demo88 boot ROM: PBP returned\r\n");
     }
 }
-#endif
-
 static void nand_load_spl(const uint8_t *buffer, size_t length,
                           uint32_t last_checksum)
 {
@@ -1085,9 +1091,7 @@ static void nand_load_spl(const uint8_t *buffer, size_t length,
 static void nand_boot(uint8_t *buffer, bool run_pbp)
 {
     ArtInChipNandPageTable *table = (ArtInChipNandPageTable *)PAGE_TABLE_ADDR;
-#ifndef ARTINCHIP_ROM_D12P
     const ImageHeader *pbp = (const ImageHeader *)buffer;
-#endif
     uint32_t last_checksum = 0;
 
     if (!nand_read_table(table) ||
@@ -1120,7 +1124,6 @@ static void nand_boot(uint8_t *buffer, bool run_pbp)
             boot_print("Demo88 boot ROM: invalid NAND image page\r\n");
             return;
         }
-#ifndef ARTINCHIP_ROM_D12P
         if (run_pbp && pbp->image_len <= index * NAND_PAGE_BYTES) {
             if (!image_valid(pbp, index * NAND_PAGE_BYTES) || pbp->firmware_len ||
                 pbp->loader_offset < pbp->image_len ||
@@ -1133,18 +1136,17 @@ static void nand_boot(uint8_t *buffer, bool run_pbp)
             d13x_run_pbp(pbp, BOOT_SPI0_NAND);
             return;
         }
-#endif
     }
-#ifndef ARTINCHIP_ROM_D12P
     if (run_pbp) {
         boot_print("Demo88 boot ROM: invalid PBP header\r\n");
         return;
     }
-#endif
     nand_load_spl(buffer, (table->page_count - 1) * NAND_PAGE_BYTES,
                   last_checksum);
 }
+#endif
 
+#if defined(ARTINCHIP_ROM_D13X) || defined(ARTINCHIP_ROM_D12X)
 static bool nor_read_image(uint32_t offset, uint8_t *buffer)
 {
     const ImageHeader *image = (const ImageHeader *)buffer;
@@ -1165,7 +1167,7 @@ static bool nor_read_image(uint32_t offset, uint8_t *buffer)
                     length - BOOT_HEADER_BYTES);
 }
 
-static void nor_boot(uint8_t *buffer, bool run_pbp)
+static void nor_boot(uint8_t *buffer, bool run_pbp, uintptr_t memory_end)
 {
     const ImageHeader *image = (const ImageHeader *)buffer;
     uint32_t offset;
@@ -1174,11 +1176,11 @@ static void nor_boot(uint8_t *buffer, bool run_pbp)
         image->firmware_len || image->loader_offset < image->image_len ||
         image->loader_offset > NOR_SPL_PART_BYTES - BOOT_HEADER_BYTES ||
         (image->loader_offset & 3)) {
-        boot_print("Demo88 boot ROM: invalid PBP header\r\n");
+        boot_print(NOR_ROM_NAME " boot ROM: invalid PBP header\r\n");
         return;
     }
 
-#ifndef ARTINCHIP_ROM_D12P
+#ifdef ARTINCHIP_ROM_D13X
     if (run_pbp) {
         d13x_run_pbp(image, BOOT_SPI0_NOR);
         return;
@@ -1186,8 +1188,8 @@ static void nor_boot(uint8_t *buffer, bool run_pbp)
 #endif
     offset = image->loader_offset;
     if (!nor_read_image(offset, buffer) ||
-        !spl_valid(image, NOR_SPL_PART_BYTES - offset, d13x_psram_end())) {
-        boot_print("Demo88 boot ROM: invalid SPL image\r\n");
+        !spl_valid(image, NOR_SPL_PART_BYTES - offset, memory_end)) {
+        boot_print(NOR_ROM_NAME " boot ROM: invalid SPL image\r\n");
         return;
     }
     start_spl(image, BOOT_SPI0_NOR);
@@ -1269,6 +1271,12 @@ void artinchip_boot(void)
         return;
     }
     start_spl(spl, BOOT_SPI0_NOR);
+#elif defined(ARTINCHIP_ROM_D12X)
+    uintptr_t buffer = PSRAM_END - NOR_SPL_PART_BYTES;
+
+    MMIO32(CMU_QSPI0) = 0x3100;
+    MMIO32(QSPI_CFG) = 0x83;
+    nor_boot((uint8_t *)buffer, false, buffer);
 #else
     bool run_pbp = MMIO32(D13X_ROM_RUN_PBP) == 1;
     uintptr_t buffer_addr = run_pbp ? D13X_PBP_BUFFER : IMAGE_BUFFER_ADDR;
@@ -1277,7 +1285,7 @@ void artinchip_boot(void)
     MMIO32(CMU_QSPI0) = 0x3100;
     MMIO32(QSPI_CFG) = 0x83;
     if (ARTINCHIP_BOOT_NOR) {
-        nor_boot(buffer, run_pbp);
+        nor_boot(buffer, run_pbp, d13x_psram_end());
     } else {
         nand_boot(buffer, run_pbp);
     }
