@@ -11,6 +11,44 @@ from qemu_test import wait_for_console_pattern
 
 
 class ArtInChipDemo68(QemuSystemTest):
+    def test_sdk_cir_hal(self):
+        sdk = os.getenv('QEMU_TEST_LUBAN_LITE')
+        if not sdk:
+            self.skipTest('Set QEMU_TEST_LUBAN_LITE to the Luban-Lite SDK')
+        sdk = Path(sdk).resolve()
+        compiler = sdk / 'toolchain/bin/riscv64-unknown-elf-gcc'
+        work = Path(self.scratch_file('rtconfig.h')).parent
+        (work / 'rtconfig.h').write_text(
+            '#define KERNEL_BAREMETAL\n#define PLATFORM_LUBANLITE\n'
+            '#define CPU_BASE 0x20000000\n#define CACHE_LINE_SIZE 32\n'
+            '#define AIC_LOG_LEVEL 0\n', encoding='ascii')
+        entry = work / 'start.S'
+        entry.write_text('.text\n.globl _start\n_start:\n'
+                         'li sp, 0x30048000\ncall run_probe\n1: j 1b\n',
+                         encoding='ascii')
+        firmware = work / 'cir.elf'
+        probe = self.data_file('riscv32', 'artinchip_d12x_cir.c')
+        includes = [work, sdk / 'bsp/common/include',
+                    sdk / 'bsp/artinchip/sys/d12x/include',
+                    sdk / 'bsp/artinchip/include/hal',
+                    sdk / 'bsp/artinchip/include/drv_bare',
+                    sdk / 'kernel/common/include/osal']
+        subprocess.run([compiler, '-march=rv32imac', '-mabi=ilp32', '-Os',
+                        '-nostdlib', '-fno-builtin', '-msmall-data-limit=0',
+                        '-ffunction-sections', '-Wl,--gc-sections,--no-relax',
+                        '-Wl,-Ttext=0x30040000', *(f'-I{p}' for p in includes),
+                        entry, probe,
+                        sdk / 'bsp/artinchip/hal/cir/hal_cir.c',
+                        '-o', firmware], check=True)
+        self.set_machine('artinchip-d12x-demo68-nor')
+        self.require_accelerator('tcg')
+        self.vm.set_console()
+        self.vm.add_args('-bios', 'none', '-device',
+                         f'loader,file={firmware},cpu-num=0')
+        self.vm.launch()
+        wait_for_console_pattern(self, 'CIR HAL NEC and RC5 timing passed',
+                                 failure_message='CIR HAL mismatch')
+
     def _setup_nor(self, console, run_pbp=False):
         self.set_machine('artinchip-d12x-demo68-nor')
         self.require_accelerator('tcg')
