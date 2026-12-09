@@ -47,6 +47,58 @@ static void test_memory(void)
     qtest_quit(qts);
 }
 
+static void assert_codec_clock(QTestState *qts, const char *name, uint64_t hz)
+{
+    g_autofree char *path = g_strdup_printf("/machine/soc/cmu/%s", name);
+    QDict *response = qtest_qmp(qts, "{'execute':'qom-get', 'arguments':"
+                               "{'path':%s,'property':'qtest-clock-period'}}",
+                               path);
+    uint64_t period = hz ? (1000000000ULL << 32) / hz : 0;
+
+    g_assert_cmpuint(qdict_get_int(response, "return"), ==, period);
+    qobject_unref(response);
+}
+
+static void test_codec_clock(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const char *module = "codec-module-clock";
+    const char *bus = "codec-bus-clock";
+
+    assert_codec_clock(qts, module, 0);
+    qtest_writel(qts, CMU_BASE + 0x830, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, CMU_BASE + 0x830), ==, CMU_MODULE);
+    assert_codec_clock(qts, bus, 24000000);
+    assert_codec_clock(qts, module, 24000000);
+
+    qtest_writel(qts, CMU_BASE + 0x230, 0xfffffe18);
+    g_assert_cmphex(qtest_readl(qts, CMU_BASE + 0x230), ==, 24);
+    assert_codec_clock(qts, module, 960000);
+    qtest_writel(qts, CMU_BASE + 0x004, 0x88153100);
+    assert_codec_clock(qts, module, 48000000);
+
+    qtest_writel(qts, CMU_BASE + 0x020, 0x88152800);
+    qtest_writel(qts, CMU_BASE + 0x230, BIT(8) | 23);
+    assert_codec_clock(qts, module, 41000000);
+    qtest_writel(qts, CMU_BASE + 0x060, BIT(20) | 0x1ffff);
+    assert_codec_clock(qts, module, 42000000);
+    qtest_writel(qts, CMU_BASE + 0x0a0, 0x80000008);
+    assert_codec_clock(qts, module, 0);
+    qtest_writel(qts, CMU_BASE + 0x0a0, 0x80000009);
+    assert_codec_clock(qts, module, 42000000);
+
+    qtest_writel(qts, CMU_BASE + 0x830, CMU_BUS);
+    assert_codec_clock(qts, module, 0);
+    assert_codec_clock(qts, bus, 24000000);
+    qtest_writel(qts, CMU_BASE + 0x830, CMU_MODULE);
+    assert_codec_clock(qts, module, 42000000);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, CMU_BASE + 0x230), ==, 0);
+    assert_codec_clock(qts, module, 0);
+    assert_codec_clock(qts, bus, 0);
+    qtest_quit(qts);
+}
+
 static void test_dma_mtop(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -718,6 +770,7 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/artinchip-d12x/memory", test_memory);
+    qtest_add_func("/artinchip-d12x/codec-clock", test_codec_clock);
     qtest_add_func("/artinchip-d12x/dma-mtop", test_dma_mtop);
     qtest_add_func("/artinchip-d12x/dce", test_dce);
     qtest_add_func("/artinchip-d12x/axicfg", test_axicfg);

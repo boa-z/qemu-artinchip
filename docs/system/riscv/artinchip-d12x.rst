@@ -109,6 +109,8 @@ address detection and reception filtering are outside the current model.
 XSPI FIFO thresholds drive RX and TX requests on DMA port 24. QTest
 checks both directions through the PSRAM mode-register commands and verifies
 that changing a threshold resumes a paused DMA transfer.
+The codec module clock follows the SDK's AUDIO_SCLK PLL selection and divider.
+QTest checks both parents, fractional PLL changes, clock gating and reset.
 Alternate pad functions, analog behavior, power modes, display dithering,
 and codec/DMIC operation with SDK workloads remain partial or unverified.
 AXICFG v1.1 exposes read and write configuration for the CPU, AHB bridge,
