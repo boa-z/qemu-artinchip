@@ -178,6 +178,7 @@ struct ArtInChipCMUState {
     Clock *uart_clock[4];
     Clock *i2c_clock[2];
     Clock *mtop_clock;
+    Clock *gpio_clock;
     qemu_irq gtc_reset;
     qemu_irq xspi_reset;
     qemu_irq rtc_bus_enable;
@@ -419,6 +420,8 @@ static void artinchip_cmu_update_d12x(ArtInChipCMUState *s)
                         s->i2c[index] == CMU_BUS_MASK ? 24000000 : 0);
     }
     clock_update_hz(s->mtop_clock, mtop_enabled ? mtop_rate : 0);
+    clock_update_hz(s->gpio_clock,
+                    s->gpio == CMU_BUS_MASK ? mtop_rate : 0);
     clock_update_hz(s->dce_clock, s->dce == CMU_BUS_MASK ? 24000000 : 0);
     artinchip_cmu_update_spienc(s);
     clock_update_hz(s->cir_clock, s->cir == CMU_BUS_MASK ? 24000000 : 0);
@@ -931,6 +934,9 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case CMU_GPIO:
         s->gpio = value & CMU_BUS_MASK;
+        if (s->d12x) {
+            artinchip_cmu_update_d12x(s);
+        }
         break;
     case CMU_UART0 ... CMU_UART7: {
         unsigned index = (offset - CMU_UART0) / 4;
@@ -1252,6 +1258,7 @@ static void artinchip_cmu_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), s->i2c_reset, "i2c-reset",
                             ARRAY_SIZE(s->i2c_reset));
     s->mtop_clock = qdev_init_clock_out(DEVICE(s), "mtop-clock");
+    s->gpio_clock = qdev_init_clock_out(DEVICE(s), "gpio-clock");
     qdev_init_gpio_out_named(DEVICE(s), &s->mtop_reset, "mtop-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->mtop_enable, "mtop-enable", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->ddrc_apb_clock_enable,

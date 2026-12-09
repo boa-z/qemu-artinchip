@@ -131,6 +131,11 @@ sampling and overtemperature reset. The watchdog and thermal reset tests
 verify the corresponding latched WRI flags. The DCE QTest checks CRC-32
 and SUM, tail padding, address errors,
 and completion interrupts. DCE operations complete synchronously in QEMU.
+GPIO inputs use the two programmable debounce stages clocked by APB0.
+QTest checks pulse rejection at both stages, input readback, edge and
+level interrupts, and clock gating. The model qualifies transitions by
+elapsed clock periods. A rate change or clock gate restarts pending
+qualification windows while preserving the last filtered level.
 CIR QTest injects an infrared envelope at PC6 and observes carrier output
 on PC7. CIR receiver noise filtering and hardware FIFO behavior have yet
 to be compared with silicon or an SDK infrared workload.
@@ -205,6 +210,7 @@ Hardware references
 * `D12x datasheet <https://aicdoc.artinchip.com/out/downloads/D12x_Datasheet_EN.pdf>`__
 * `DCE register reference <https://aicdoc.artinchip.com/topics/ic/dce/dce-register.html>`__
 * `CIR register reference <https://aicdoc.artinchip.com/topics/ic/cir/cir-register.html>`__
+* `GPIO debounce <https://aicdoc.artinchip.com/topics/ic/gpio/gpio-function.html>`__
 * `SPI ENC register reference <https://aicdoc.artinchip.com/topics/ic/spi-enc/spi-enc-register.html>`__
 * `UART register reference <https://aicdoc.artinchip.com/topics/ic/uart/uart-register.html>`__
 * `XSPI register reference <https://aicdoc.artinchip.com/topics/ic/xspi/xspi-register.html>`__

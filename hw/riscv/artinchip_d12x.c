@@ -217,6 +217,8 @@ static void d12x_realize(DeviceState *dev, Error **errp)
             qdev_prop_set_bit(device, "color-correction", true);
         } else if (!strcmp(desc->name, "adcim")) {
             soc_clock(cmu, "adcim-bus-clock", device, "bus-clock");
+        } else if (!strcmp(desc->name, "gpio")) {
+            soc_clock(cmu, "gpio-clock", device, "debounce-clock");
         } else if (!strcmp(desc->name, "sid")) {
             qdev_prop_set_uint32(device, "mark-word", 0x08);
             soc_clock(cmu, "sid-bus-clock", device, "bus-clock");
