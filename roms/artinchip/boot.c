@@ -96,6 +96,17 @@
 #define PSRAM_BASE 0x40000000
 #define PSRAM_END 0x40800000
 #define NOR_ROM_NAME "Demo68"
+#define D12X_ROM_RUN_PBP 0x30007ffc
+#define D12X_PBP_STAGING 0x30040000
+#define D12X_PBP_PRIVATE 0x30041400
+#define D12X_PBP_ENTRY 0x30043000
+#define D12X_PBP_LIMIT 0x3004b000
+#define D12X_PRIVATE_LIMIT 0x30042000
+#define D12X_PBP_HEADER_SIZE 8
+#define D12X_PBP_MAGIC 0x20504250
+#define D12X_DMA_DESCRIPTOR 0x300401d0
+#define D12X_ROM_NOR_ERROR 0x3004b004
+#define ROM_DMA_CHANNEL 0x3004b000
 #elif defined(ARTINCHIP_ROM_D21X)
 #define PSRAM_BASE 0x40000000
 #define D21X_TABLE 0x100000
@@ -115,14 +126,11 @@
 #define D13X_PBP_ENTRY 0x30044000
 #define D13X_PBP_HEADER_SIZE 8
 #define D13X_PBP_MAGIC 0x20504250
-#define D13X_PRIVATE_END 0x4149ffff
 #define D13X_ROM_RUN_PBP 0x3003fffc
 #define D13X_ROM_PSRAM_END 0x3003fff8
 #define D13X_XSPI_CONTROL 0x10300000
 #define D13X_XSPI_XIP_ENABLED 5
-#define D13X_CMU_DMA 0x18020410
-#define D13X_CMU_DMA_ENABLE 0x3100
-#define D13X_ROM_DMA_CHANNEL 0x3013df00
+#define ROM_DMA_CHANNEL 0x3013df00
 #define D13X_ROM_SPI_INDEX 0x3013df04
 #define D13X_ROM_CAPABILITIES 0x3013df08
 #define D13X_ROM_NOR_ERROR 0x3013df0c
@@ -131,22 +139,25 @@
 #define D13X_ROM_SECURE_BOOT (1U << 2)
 #define D13X_ROM_ENCRYPTED_BOOT (1U << 3)
 #define D13X_ROM_SPI_ENCRYPTION (1U << 4)
-#define D13X_DMA_IRQ_STATUS 0x10000010
-#define D13X_DMA_CHANNEL_BASE 0x10000100
-#define D13X_DMA_CHANNEL_STRIDE 0x40
-#define D13X_DMA_CHANNEL_COUNT 8
-#define D13X_DMA_ENABLE 0x00
-#define D13X_DMA_PAUSE 0x04
-#define D13X_DMA_TASK 0x08
-#define D13X_DMA_MODE 0x28
-#define D13X_DMA_SRC_REQUEST (1U << 2)
-#define D13X_DMA_CHAIN_DONE 4
-#define D13X_DMA_ERROR 8
 #define D13X_NAND_SCRATCH 0x30043000
 #endif
+#define CMU_DMA 0x18020410
+#define CMU_DMA_ENABLE 0x3100
+#define DMA_IRQ_STATUS 0x10000010
+#define DMA_CHANNEL_BASE 0x10000100
+#define DMA_CHANNEL_STRIDE 0x40
+#define DMA_CHANNEL_COUNT 8
+#define DMA_ENABLE 0x00
+#define DMA_PAUSE 0x04
+#define DMA_TASK 0x08
+#define DMA_MODE 0x28
+#define DMA_SRC_REQUEST (1U << 2)
+#define DMA_CHAIN_DONE 4
+#define DMA_ERROR 8
 #define NOR_SPL_PART_BYTES (512 * 1024)
 #define BOOT_SPI0_NOR 0x44
 #define BOOT_SPI0_NAND 0x45
+#define PRIVATE_END 0x4149ffff
 
 #define MMIO32(address) (*(volatile uint32_t *)(address))
 #define MMIO8(address) (*(volatile uint8_t *)(address))
@@ -319,6 +330,27 @@ static bool image_valid(const ImageHeader *image, size_t available)
            image->image_len <= available && !(image->image_len & 3) &&
            checksum(image, image->image_len) == UINT32_MAX;
 }
+
+#if defined(ARTINCHIP_ROM_D12X) || defined(ARTINCHIP_ROM_D13X)
+static bool pbp_private_valid(const uint32_t *data, size_t size)
+{
+    while (size >= 2 * sizeof(*data)) {
+        uint32_t type = data[0];
+        size_t length = data[1];
+
+        size -= 2 * sizeof(*data);
+        if (type == PRIVATE_END) {
+            return length == 0;
+        }
+        if ((type >> 16) != 0x4149 || (length & 3) || length > size) {
+            return false;
+        }
+        data += 2 + length / sizeof(*data);
+        size -= length;
+    }
+    return false;
+}
+#endif
 
 static bool spl_valid(const ImageHeader *spl, size_t length, uintptr_t memory_end)
 {
@@ -864,11 +896,17 @@ static uint32_t d13x_psram_end(void)
     return MMIO32(D13X_ROM_PSRAM_END) == D13X_PSRAM_16M_END ?
            D13X_PSRAM_16M_END : PSRAM_END;
 }
+#endif
 
-int d13x_pbp_check_header(const ImageHeader *image, uint32_t magic)
+#if defined(ARTINCHIP_ROM_D13X) || defined(ARTINCHIP_ROM_D12X)
+int artinchip_pbp_check_header(const ImageHeader *image, uint32_t magic)
 {
     uint32_t load = image->load_address;
+#ifdef ARTINCHIP_ROM_D13X
     uint32_t end = d13x_psram_end();
+#else
+    uint32_t end = PSRAM_END;
+#endif
     size_t image_length = image->image_len;
     size_t firmware_length = image->firmware_len;
     size_t padded_length = (image_length + NAND_PAGE_BYTES - 1) &
@@ -895,69 +933,71 @@ int d13x_pbp_check_header(const ImageHeader *image, uint32_t magic)
            (image->entry_point & 1) || image->private_len > load - PSRAM_BASE;
 }
 
-uint32_t d13x_pbp_checksum(const void *data, size_t length)
+uint32_t artinchip_pbp_checksum(const void *data, size_t length)
 {
     return checksum(data, length);
 }
 
-int d13x_pbp_init_dma(void)
+int artinchip_pbp_init_dma(void)
 {
-    MMIO32(D13X_CMU_DMA) |= D13X_CMU_DMA_ENABLE;
-    return (MMIO32(D13X_CMU_DMA) & D13X_CMU_DMA_ENABLE) != D13X_CMU_DMA_ENABLE;
+    MMIO32(CMU_DMA) |= CMU_DMA_ENABLE;
+    return (MMIO32(CMU_DMA) & CMU_DMA_ENABLE) != CMU_DMA_ENABLE;
 }
 
-static uintptr_t d13x_dma_channel(unsigned index)
+static uintptr_t dma_channel(unsigned index)
 {
-    return D13X_DMA_CHANNEL_BASE + index * D13X_DMA_CHANNEL_STRIDE;
+    return DMA_CHANNEL_BASE + index * DMA_CHANNEL_STRIDE;
 }
 
-int d13x_pbp_alloc_dma(void)
+int artinchip_pbp_alloc_dma(void)
 {
-    for (unsigned index = 0; index < D13X_DMA_CHANNEL_COUNT; index++) {
-        if (!MMIO32(d13x_dma_channel(index) + D13X_DMA_ENABLE)) {
-            MMIO32(D13X_ROM_DMA_CHANNEL) = index;
+    for (unsigned index = 0; index < DMA_CHANNEL_COUNT; index++) {
+        if (!MMIO32(dma_channel(index) + DMA_ENABLE)) {
+            MMIO32(ROM_DMA_CHANNEL) = index;
             return index;
         }
     }
     return -1;
 }
 
-void d13x_pbp_release_dma(void)
+void artinchip_pbp_release_dma(void)
 {
-    unsigned index = MMIO32(D13X_ROM_DMA_CHANNEL);
+    unsigned index = MMIO32(ROM_DMA_CHANNEL);
 
-    if (index < D13X_DMA_CHANNEL_COUNT) {
-        MMIO32(d13x_dma_channel(index) + D13X_DMA_ENABLE) = 0;
-        MMIO32(D13X_DMA_IRQ_STATUS) = 0xfU << (4 * index);
-        MMIO32(D13X_ROM_DMA_CHANNEL) = UINT32_MAX;
+    if (index < DMA_CHANNEL_COUNT) {
+        MMIO32(dma_channel(index) + DMA_ENABLE) = 0;
+        MMIO32(DMA_IRQ_STATUS) = 0xfU << (4 * index);
+        MMIO32(ROM_DMA_CHANNEL) = UINT32_MAX;
     }
 }
 
-int d13x_pbp_submit_dma(unsigned index, const uint32_t *descriptor)
+int artinchip_pbp_submit_dma(unsigned index, const uint32_t *descriptor)
 {
     uintptr_t channel;
 
-    if (index >= D13X_DMA_CHANNEL_COUNT ||
-        index != MMIO32(D13X_ROM_DMA_CHANNEL) || descriptor[1] != QSPI_RXD) {
+    if (index >= DMA_CHANNEL_COUNT || index != MMIO32(ROM_DMA_CHANNEL) ||
+        descriptor[1] != QSPI_RXD) {
         return -1;
     }
-    channel = d13x_dma_channel(index);
-    MMIO32(D13X_DMA_IRQ_STATUS) = 0xfU << (4 * index);
-    MMIO32(channel + D13X_DMA_PAUSE) = 0;
-    MMIO32(channel + D13X_DMA_MODE) = D13X_DMA_SRC_REQUEST;
-    MMIO32(channel + D13X_DMA_TASK) = (uintptr_t)descriptor;
+    channel = dma_channel(index);
+    MMIO32(DMA_IRQ_STATUS) = 0xfU << (4 * index);
+    MMIO32(channel + DMA_PAUSE) = 0;
+    MMIO32(channel + DMA_MODE) = DMA_SRC_REQUEST;
+    MMIO32(channel + DMA_TASK) = (uintptr_t)descriptor;
     asm volatile ("fence w,o" : : : "memory");
-    MMIO32(channel + D13X_DMA_ENABLE) = 1;
+    MMIO32(channel + DMA_ENABLE) = 1;
     return 0;
 }
 
-bool d13x_pbp_poll_dma(unsigned index)
+bool artinchip_pbp_poll_dma(unsigned index)
 {
-    return index < D13X_DMA_CHANNEL_COUNT &&
-           (MMIO32(D13X_DMA_IRQ_STATUS) >> (4 * index) &
-            (D13X_DMA_CHAIN_DONE | D13X_DMA_ERROR)) == D13X_DMA_CHAIN_DONE;
+    return index < DMA_CHANNEL_COUNT &&
+           (MMIO32(DMA_IRQ_STATUS) >> (4 * index) &
+            (DMA_CHAIN_DONE | DMA_ERROR)) == DMA_CHAIN_DONE;
 }
+#endif
 
+#ifdef ARTINCHIP_ROM_D13X
 void d13x_pbp_nor_prepare(uint32_t address, unsigned command, size_t length)
 {
     MMIO32(D13X_ROM_NOR_ERROR) = d13x_pbp_spi_encryption() || command != 5 ||
@@ -988,25 +1028,6 @@ int d13x_pbp_read_nand(uint32_t page, void *buffer, size_t length)
     return !(nand_cache_page(page) && nand_read_cache(0, buffer, length));
 }
 
-static bool d13x_private_valid(const uint32_t *data, size_t size)
-{
-    while (size >= 2 * sizeof(*data)) {
-        uint32_t type = data[0];
-        size_t length = data[1];
-
-        size -= 2 * sizeof(*data);
-        if (type == D13X_PRIVATE_END) {
-            return length == 0;
-        }
-        if ((type >> 16) != 0x4149 || (length & 3) || length > size) {
-            return false;
-        }
-        data += 2 + length / sizeof(*data);
-        size -= length;
-    }
-    return false;
-}
-
 static void d13x_run_pbp(const ImageHeader *image, uint32_t boot_source)
 {
     uint8_t *destination = (uint8_t *)(D13X_PBP_ENTRY - D13X_PBP_HEADER_SIZE);
@@ -1030,7 +1051,7 @@ static void d13x_run_pbp(const ImageHeader *image, uint32_t boot_source)
         return;
     }
     private = (const uint32_t *)(source + private_offset);
-    if (!d13x_private_valid(private, image->private_len)) {
+    if (!pbp_private_valid(private, image->private_len)) {
         boot_print("Demo88 boot ROM: invalid PBP resources\r\n");
         return;
     }
@@ -1038,7 +1059,7 @@ static void d13x_run_pbp(const ImageHeader *image, uint32_t boot_source)
     for (size_t index = 0; index < length; index++) {
         destination[index] = source[offset + index];
     }
-    MMIO32(D13X_ROM_DMA_CHANNEL) = UINT32_MAX;
+    MMIO32(ROM_DMA_CHANNEL) = UINT32_MAX;
     MMIO32(D13X_ROM_SPI_INDEX) = ((boot_source >> 4) & 0xf) - 4;
     MMIO32(D13X_ROM_CAPABILITIES) = D13X_ROM_CHECKSUM;
     MMIO32(D13X_ROM_NOR_ERROR) = 0;
@@ -1147,10 +1168,9 @@ static void nand_boot(uint8_t *buffer, bool run_pbp)
 #endif
 
 #if defined(ARTINCHIP_ROM_D13X) || defined(ARTINCHIP_ROM_D12X)
-static bool nor_read_image(uint32_t offset, uint8_t *buffer)
+static bool nor_read_image(uint32_t offset, uint8_t *buffer, size_t limit)
 {
     const ImageHeader *image = (const ImageHeader *)buffer;
-    size_t limit = NOR_SPL_PART_BYTES - offset;
     size_t length;
 
     if (limit < BOOT_HEADER_BYTES ||
@@ -1167,15 +1187,95 @@ static bool nor_read_image(uint32_t offset, uint8_t *buffer)
                     length - BOOT_HEADER_BYTES);
 }
 
+static bool nor_pbp_header_valid(const ImageHeader *image, size_t limit)
+{
+    return image_valid(image, limit) && !image->firmware_len &&
+           image->loader_offset >= image->image_len &&
+           image->loader_offset <= NOR_SPL_PART_BYTES - BOOT_HEADER_BYTES &&
+           !(image->loader_offset & 3);
+}
+
+#ifdef ARTINCHIP_ROM_D12X
+void d12x_pbp_nor_prepare(uint32_t address, unsigned command, size_t length)
+{
+    MMIO32(D12X_ROM_NOR_ERROR) = command != 5 || address >= NOR_SPL_PART_BYTES ||
+                               length > NOR_SPL_PART_BYTES - address;
+}
+
+void d12x_pbp_nor_finish(void)
+{
+    MMIO32(D12X_ROM_NOR_ERROR) = 0;
+}
+
+bool d12x_pbp_nor_failed(void)
+{
+    return MMIO32(D12X_ROM_NOR_ERROR) || (MMIO32(QSPI_TCFG) & QSPI_START);
+}
+
+static void d12x_run_pbp(void)
+{
+    uint8_t *buffer = (uint8_t *)D12X_PBP_STAGING;
+    uint8_t *destination = (uint8_t *)(D12X_PBP_ENTRY - D12X_PBP_HEADER_SIZE);
+    uint8_t *private = (uint8_t *)D12X_PBP_PRIVATE;
+    const ImageHeader *image = (const ImageHeader *)buffer;
+    const size_t limit = D12X_PBP_LIMIT - D12X_PBP_STAGING;
+    void (*entry)(uint32_t, const void *) = (void *)D12X_PBP_ENTRY;
+    uint32_t offset, length, private_offset, private_len;
+
+    if (!nor_read_image(0, buffer, limit) ||
+        !nor_pbp_header_valid(image, limit)) {
+        boot_print(NOR_ROM_NAME " boot ROM: invalid PBP header\r\n");
+        return;
+    }
+
+    offset = image->pbp_offset;
+    length = image->pbp_len;
+    private_offset = image->private_offset;
+    private_len = image->private_len;
+    if (offset < BOOT_HEADER_BYTES || offset > image->image_len ||
+        offset > D12X_PBP_ENTRY - D12X_PBP_HEADER_SIZE - D12X_PBP_STAGING ||
+        length <= D12X_PBP_HEADER_SIZE || length > image->image_len - offset ||
+        length > D12X_PBP_LIMIT - (uintptr_t)destination ||
+        private_offset < offset + length || private_offset > image->image_len ||
+        private_len > image->image_len - private_offset ||
+        private_len > D12X_PRIVATE_LIMIT - D12X_PBP_PRIVATE -
+                      BOOT_HEADER_BYTES ||
+        ((offset | length | private_offset | private_len) & 3) ||
+        *(const uint32_t *)(buffer + offset) != D12X_PBP_MAGIC ||
+        checksum(buffer + offset, length) != UINT32_MAX ||
+        !pbp_private_valid((const uint32_t *)(buffer + private_offset),
+                          private_len)) {
+        boot_print(NOR_ROM_NAME " boot ROM: invalid PBP resources\r\n");
+        return;
+    }
+
+    for (size_t index = length; index > 0; index--) {
+        destination[index - 1] = buffer[offset + index - 1];
+    }
+    if (!nor_read(private_offset, private, private_len)) {
+        boot_print(NOR_ROM_NAME " boot ROM: cannot read PBP private data\r\n");
+        return;
+    }
+    for (size_t index = 0; index < BOOT_HEADER_BYTES; index++) {
+        private[private_len + index] = buffer[index];
+    }
+    MMIO32(D12X_DMA_DESCRIPTOR) = 0;
+    MMIO32(ROM_DMA_CHANNEL) = UINT32_MAX;
+    MMIO32(D12X_ROM_NOR_ERROR) = 0;
+    boot_print(NOR_ROM_NAME " boot ROM: SPI NOR PBP\r\n");
+    asm volatile ("fence.i" : : : "memory");
+    entry(BOOT_SPI0_NOR, private);
+    boot_print(NOR_ROM_NAME " boot ROM: PBP returned\r\n");
+}
+#endif
+
 static void nor_boot(uint8_t *buffer, bool run_pbp, uintptr_t memory_end)
 {
     const ImageHeader *image = (const ImageHeader *)buffer;
     uint32_t offset;
 
-    if (!nor_read_image(0, buffer) || !image_valid(image, NOR_SPL_PART_BYTES) ||
-        image->firmware_len || image->loader_offset < image->image_len ||
-        image->loader_offset > NOR_SPL_PART_BYTES - BOOT_HEADER_BYTES ||
-        (image->loader_offset & 3)) {
+    if (!nor_read_image(0, buffer, NOR_SPL_PART_BYTES) ||
+        !nor_pbp_header_valid(image, NOR_SPL_PART_BYTES)) {
         boot_print(NOR_ROM_NAME " boot ROM: invalid PBP header\r\n");
         return;
     }
@@ -1187,7 +1287,7 @@ static void nor_boot(uint8_t *buffer, bool run_pbp, uintptr_t memory_end)
     }
 #endif
     offset = image->loader_offset;
-    if (!nor_read_image(offset, buffer) ||
+    if (!nor_read_image(offset, buffer, NOR_SPL_PART_BYTES - offset) ||
         !spl_valid(image, NOR_SPL_PART_BYTES - offset, memory_end)) {
         boot_print(NOR_ROM_NAME " boot ROM: invalid SPL image\r\n");
         return;
@@ -1276,7 +1376,11 @@ void artinchip_boot(void)
 
     MMIO32(CMU_QSPI0) = 0x3100;
     MMIO32(QSPI_CFG) = 0x83;
-    nor_boot((uint8_t *)buffer, false, buffer);
+    if (MMIO32(D12X_ROM_RUN_PBP) == 1) {
+        d12x_run_pbp();
+    } else {
+        nor_boot((uint8_t *)buffer, false, buffer);
+    }
 #else
     bool run_pbp = MMIO32(D13X_ROM_RUN_PBP) == 1;
     uintptr_t buffer_addr = run_pbp ? D13X_PBP_BUFFER : IMAGE_BUFFER_ADDR;

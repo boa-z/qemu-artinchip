@@ -17,6 +17,7 @@
 #define DEMO68_TOUCH_RESET 10
 #define DEMO68_TOUCH_IRQ 11
 #define DEMO68_ROM "artinchip-d12x-nor-rom.bin"
+#define DEMO68_ROM_RUN_PBP 0x30007ffc
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipDemo68State, ARTINCHIP_DEMO68)
 
@@ -24,6 +25,7 @@ struct ArtInChipDemo68State {
     MachineState parent_obj;
     ArtInChipD12xState soc;
     bool boot_nor;
+    bool run_pbp;
     char *spienc_key_secret;
     Object *canbus[ARTINCHIP_D12X_CAN_COUNT];
 };
@@ -44,6 +46,10 @@ static void demo68_init(MachineState *machine)
                      "for direct boot");
         exit(EXIT_FAILURE);
     }
+    if (board->run_pbp && !board->boot_nor) {
+        error_report("run-pbp=on requires boot-nor=on");
+        exit(EXIT_FAILURE);
+    }
     if (board->boot_nor) {
         if (firmware) {
             error_report("boot-nor=on cannot be combined with -bios");
@@ -54,6 +60,7 @@ static void demo68_init(MachineState *machine)
     object_initialize_child(OBJECT(board), "soc", &board->soc,
                             TYPE_ARTINCHIP_D12X_SOC);
     board->soc.psram = machine->ram;
+    board->soc.psram_always_mapped = !board->run_pbp;
     board->soc.spienc_key_secret = board->spienc_key_secret;
     memcpy(board->soc.canbus, board->canbus, sizeof(board->canbus));
     sysbus_realize(SYS_BUS_DEVICE(&board->soc), &error_fatal);
@@ -85,6 +92,12 @@ static void demo68_init(MachineState *machine)
             exit(EXIT_FAILURE);
         }
     }
+    if (board->run_pbp) {
+        const uint32_t run_pbp = cpu_to_le32(1);
+
+        rom_add_blob_fixed("demo68-rom-run-pbp", &run_pbp, sizeof(run_pbp),
+                           DEMO68_ROM_RUN_PBP);
+    }
 }
 
 static bool demo68_get_boot_nor(Object *obj, Error **errp)
@@ -107,6 +120,16 @@ static void demo68_instance_init(Object *obj)
 static void demo68_set_boot_nor(Object *obj, bool value, Error **errp)
 {
     ARTINCHIP_DEMO68(obj)->boot_nor = value;
+}
+
+static bool demo68_get_run_pbp(Object *obj, Error **errp)
+{
+    return ARTINCHIP_DEMO68(obj)->run_pbp;
+}
+
+static void demo68_set_run_pbp(Object *obj, bool value, Error **errp)
+{
+    ARTINCHIP_DEMO68(obj)->run_pbp = value;
 }
 
 static char *demo68_get_spienc_key_secret(Object *obj, Error **errp)
@@ -147,6 +170,10 @@ static void demo68_class_init(ObjectClass *klass, const void *data)
                                    demo68_set_boot_nor);
     object_class_property_set_description(klass, "boot-nor",
                                           "Boot from SPI NOR on QSPI0 CS0");
+    object_class_property_add_bool(klass, "run-pbp", demo68_get_run_pbp,
+                                  demo68_set_run_pbp);
+    object_class_property_set_description(klass, "run-pbp",
+                                          "Run the original NOR PBP");
     object_class_property_add_str(klass, "spienc-key-secret",
                                   demo68_get_spienc_key_secret,
                                   demo68_set_spienc_key_secret);

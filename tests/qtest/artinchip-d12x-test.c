@@ -53,6 +53,15 @@ static void test_memory(void)
     qtest_quit(qts);
 }
 
+static void test_cold_psram_window(void)
+{
+    QTestState *qts = qtest_init(MACHINE ",boot-nor=on,run-pbp=on");
+
+    qtest_writel(qts, SRC, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, SRC), ==, 0);
+    qtest_quit(qts);
+}
+
 static void assert_cmu_clock(QTestState *qts, const char *name, uint64_t hz)
 {
     g_autofree char *path = g_strdup_printf("/machine/soc/cmu/%s", name);
@@ -998,5 +1007,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/qspi1-idma", test_qspi1_idma);
     qtest_add_func("/artinchip-d12x/xspi-dma", test_xspi_dma);
     qtest_add_func("/artinchip-d12x/xspi-psram", test_xspi_psram);
+    qtest_add_func("/artinchip-d12x/cold-psram-window", test_cold_psram_window);
     return g_test_run();
 }

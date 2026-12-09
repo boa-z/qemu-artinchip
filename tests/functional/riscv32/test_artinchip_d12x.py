@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import time
 
@@ -10,14 +11,22 @@ from qemu_test import wait_for_console_pattern
 
 
 class ArtInChipDemo68(QemuSystemTest):
-    def _setup_nor(self, console):
+    def _setup_nor(self, console, run_pbp=False):
         self.set_machine('artinchip-d12x-demo68-nor')
         self.require_accelerator('tcg')
         self.vm.add_args('-machine', 'boot-nor=on')
+        if run_pbp:
+            self.vm.add_args('-machine', 'run-pbp=on')
         self.vm.set_console(console_index=console)
 
     def test_erased_nor(self):
         self._setup_nor(0)
+        self.vm.add_args('-device', 'w25q128,bus=qspi0')
+        self.vm.launch()
+        wait_for_console_pattern(self, 'Demo68 boot ROM: invalid PBP header')
+
+    def test_erased_nor_pbp(self):
+        self._setup_nor(0, run_pbp=True)
         self.vm.add_args('-device', 'w25q128,bus=qspi0')
         self.vm.launch()
         wait_for_console_pattern(self, 'Demo68 boot ROM: invalid PBP header')
@@ -43,15 +52,42 @@ class ArtInChipDemo68(QemuSystemTest):
             time.sleep(0.1)
         self.fail('Demo68 did not render a non-uniform 480x272 framebuffer')
 
-    def _add_sdk_nor(self):
+    def _add_sdk_nor(self, console=1, run_pbp=False):
         image = os.getenv('QEMU_TEST_D12X_NOR')
         if not image:
             self.skipTest('Set QEMU_TEST_D12X_NOR to the SDK NOR burner image')
         nor = self.scratch_file('demo68-nor.raw')
         shutil.copyfile(image, nor)
-        self._setup_nor(1)
+        self._setup_nor(console, run_pbp=run_pbp)
         self.vm.add_args('-drive', f'if=none,format=raw,id=nor,file={nor}',
                          '-device', 'w25q128,bus=qspi0,drive=nor')
+        return Path(nor)
+
+    def test_sdk_original_pbp(self):
+        self._add_sdk_nor(run_pbp=True)
+        for _ in range(2):
+            self.vm.launch()
+            for marker in ('Pre-Boot Program ... (', 'Psram_init done.',
+                           'goto run SPL'):
+                wait_for_console_pattern(self, marker, 'PBP return')
+            self._wait_for_shell()
+            self.vm.shutdown()
+
+    def test_sdk_corrupt_pbp(self):
+        nor = self._add_sdk_nor(console=0, run_pbp=True)
+        with nor.open('r+b') as flash:
+            size, = struct.unpack_from('<I', flash.read(16), 12)
+            flash.seek(0)
+            container = bytearray(flash.read(size))
+            pbp_offset, = struct.unpack_from('<I', container, 72)
+            checksum, = struct.unpack_from('<I', container, 4)
+            container[pbp_offset + 8] ^= 1
+            change = 1 if container[pbp_offset + 8] & 1 else -1
+            struct.pack_into('<I', container, 4, (checksum - change) & 0xffffffff)
+            flash.seek(0)
+            flash.write(container)
+        self.vm.launch()
+        wait_for_console_pattern(self, 'Demo68 boot ROM: invalid PBP resources')
 
     def test_sdk_display(self):
         build = os.getenv('MESON_BUILD_ROOT')
