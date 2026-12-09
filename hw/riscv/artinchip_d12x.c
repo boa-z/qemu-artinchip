@@ -323,12 +323,15 @@ static void d12x_realize(DeviceState *dev, Error **errp)
         hwaddr qspi_base = D12X_QSPI0_BASE + index * 0x10000;
 
         qdev_prop_set_string(qspi, "bus-name", qspi_name);
+        qdev_prop_set_bit(qspi, "bit-mode", true);
         qdev_prop_set_uint8(qspi, "spienc-bus", index);
         object_property_set_link(OBJECT(qspi), "spienc",
                                  OBJECT(soc_child(soc, "spienc")),
                                  &error_abort);
         if (index == 0) {
             qdev_prop_set_uint64(qspi, "xip-size", 512 * MiB);
+        } else {
+            qdev_prop_set_bit(qspi, "internal-dma", true);
         }
         soc_clock(cmu, qspi_clock, qspi, "clock");
         soc_reset(cmu, "qspi-reset", index, qspi);
