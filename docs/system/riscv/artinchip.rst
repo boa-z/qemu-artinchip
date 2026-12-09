@@ -223,7 +223,7 @@ and test output with the release. The manifest uses this layout::
 
     {
       "QEMU_TEST_D12X_NOR": {
-        "path": "demo68-nor.bin",
+        "path": "riscv32-demo68-nor.raw",
         "sha256": "e134cd85c2d3b4f76789172d8dc2779a6ab1f45bfe0ae9263d3c1b7bd0a8907c",
         "sdk_revision": "90a740fe9c1b663ea52ec3f7e1af35acde200aea",
         "defconfig": "d12x_demo68-nor_rt-thread_helloworld_defconfig",
@@ -232,7 +232,26 @@ and test output with the release. The manifest uses this layout::
     }
 
 Use the asset keys in ``scripts/artinchip-sdk-regression.py`` for the
-other boards. Review changes to shared IP against every attached SoC,
+other boards. For hosted runs, put the same manifest and Zstandard
+archives in a tagged release in a firmware asset repository. Name the
+raw images ``riscv32-<board>.raw`` or ``riscv64-<board>.raw`` and store
+their relative paths in the manifest. Compress each with
+``zstd <raw-image>`` and upload the resulting ``.raw.zst`` files. The
+workflow downloads only the relevant architecture and unpacks sparse
+disk images before verifying the raw SHA-256 hashes.
+
+Set the QEMU repository variables ``ARTINCHIP_FIRMWARE_REPO`` to the
+asset repository's ``owner/name``, ``ARTINCHIP_FIRMWARE_TAG`` to the
+fixture release's tag, and ``ARTINCHIP_FIRMWARE_MANIFEST_SHA256`` to the
+SHA-256 of the manifest file. If the asset repository is private, set
+``ARTINCHIP_FIRMWARE_TOKEN`` to a credential with read-only contents
+access to that repository. The SDK step runs for the development branch
+on pushes or manual dispatch once the asset repository is configured.
+The workflow uploads test logs with a 14-day retention period. Keep SDK
+backends in the asset repository and advance the tag and pinned manifest
+hash together when updating fixtures.
+
+Review changes to shared IP against every attached SoC,
 including clock, reset, IRQ and DMA routing. Record guest-visible changes
 to machine names, options and defaults in the board chapter. Cross-version
 migration and saved-state compatibility require explicit source and
