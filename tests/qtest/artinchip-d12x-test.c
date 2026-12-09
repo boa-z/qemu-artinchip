@@ -40,10 +40,14 @@ static void test_memory(void)
     qtest_writel(qts, 0x30047ffc, 0x12345678);
     qtest_writel(qts, 0x407ffffc, 0x89abcdef);
     qtest_writel(qts, 0x30048000, 0xfedcba98);
+    qtest_writel(qts, 0x3004bffc, 0x76543210);
+    qtest_writel(qts, 0x3004c000, 0xfedcba98);
     qtest_writel(qts, 0x40800000, 0xfedcba98);
     g_assert_cmphex(qtest_readl(qts, 0x30047ffc), ==, 0x12345678);
     g_assert_cmphex(qtest_readl(qts, 0x407ffffc), ==, 0x89abcdef);
-    g_assert_cmphex(qtest_readl(qts, 0x30048000), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, 0x30048000), ==, 0xfedcba98);
+    g_assert_cmphex(qtest_readl(qts, 0x3004bffc), ==, 0x76543210);
+    g_assert_cmphex(qtest_readl(qts, 0x3004c000), ==, 0);
     g_assert_cmphex(qtest_readl(qts, 0x40800000), ==, 0);
     g_assert_cmpuint(qtest_readl(qts, 0x20800004) & 0x1fff, ==, 96);
     qtest_quit(qts);

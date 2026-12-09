@@ -41,6 +41,7 @@
 
 #define D12X_BROM_BASE 0x30000000
 #define D12X_SRAM_BASE 0x30040000
+#define D12X_SRAM_VE_BASE 0x30048000
 #define D12X_CORET_BASE 0x20004000
 #define D12X_CLIC_BASE 0x20800000
 #define D12X_CMU_BASE 0x18020000
@@ -180,11 +181,14 @@ static void d12x_realize(DeviceState *dev, Error **errp)
     if (!memory_region_init_rom(&soc->brom, OBJECT(soc), "artinchip-d12x.brom",
                                 32 * KiB, errp) ||
         !memory_region_init_ram(&soc->sram, OBJECT(soc), "artinchip-d12x.sram",
-                                32 * KiB, errp)) {
+                                32 * KiB, errp) ||
+        !memory_region_init_ram(&soc->sram_ve, OBJECT(soc),
+                                "artinchip-d12x.sram-ve", 16 * KiB, errp)) {
         return;
     }
     memory_region_add_subregion(sysmem, D12X_BROM_BASE, &soc->brom);
     memory_region_add_subregion(sysmem, D12X_SRAM_BASE, &soc->sram);
+    memory_region_add_subregion(sysmem, D12X_SRAM_VE_BASE, &soc->sram_ve);
     coret = riscv_aclint_mtimer_create(sysmem, D12X_CORET_BASE, 32 * KiB,
                                       0, 1, 0, 0x7ff8, 4000000, true);
     qdev_connect_gpio_out(coret, 0, qdev_get_gpio_in(clic, IRQ_M_TIMER));
