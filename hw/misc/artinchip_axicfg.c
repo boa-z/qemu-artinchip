@@ -1,5 +1,6 @@
 #include "qemu/osdep.h"
 #include "qemu/log.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/misc/artinchip_axicfg.h"
 #include "migration/vmstate.h"
@@ -9,6 +10,8 @@
 #define AXICFG_READ_CFG0 0x10
 #define AXICFG_VERSION 0xffc
 #define AXICFG_QOS_MASK 0x0f010000
+#define AXICFG_V11_PORTS 5
+#define AXICFG_V11_READY_MASK 0x3
 
 static const unsigned axicfg_ports[] = { 6, 1, 1, 5, 2 };
 
@@ -18,6 +21,7 @@ struct ArtInChipAXICFG {
     SysBusDevice parent_obj;
     MemoryRegion mmio;
     uint32_t qos[ARRAY_SIZE(axicfg_ports) * 8 * 2];
+    bool v11;
 };
 
 static uint32_t *axicfg_qos(ArtInChipAXICFG *s, hwaddr offset)
@@ -26,7 +30,8 @@ static uint32_t *axicfg_qos(ArtInChipAXICFG *s, hwaddr offset)
     unsigned port = (offset % AXICFG_GROUP_STRIDE) / AXICFG_PORT_STRIDE;
     unsigned reg = offset % AXICFG_PORT_STRIDE;
 
-    if (group >= ARRAY_SIZE(axicfg_ports) || port >= axicfg_ports[group] ||
+    if ((s->v11 ? (group != 0 || port >= AXICFG_V11_PORTS) :
+         (group >= ARRAY_SIZE(axicfg_ports) || port >= axicfg_ports[group])) ||
         (reg != 0 && reg != AXICFG_READ_CFG0)) {
         return NULL;
     }
@@ -35,10 +40,11 @@ static uint32_t *axicfg_qos(ArtInChipAXICFG *s, hwaddr offset)
 
 static uint64_t axicfg_read(void *opaque, hwaddr offset, unsigned size)
 {
-    uint32_t *qos = axicfg_qos(opaque, offset);
+    ArtInChipAXICFG *s = opaque;
+    uint32_t *qos = axicfg_qos(s, offset);
 
     if (offset == AXICFG_VERSION) {
-        return 0x201;
+        return s->v11 ? 0x101 : 0x201;
     }
     if (qos) {
         return *qos;
@@ -51,10 +57,11 @@ static uint64_t axicfg_read(void *opaque, hwaddr offset, unsigned size)
 static void axicfg_write(void *opaque, hwaddr offset, uint64_t value,
                          unsigned size)
 {
-    uint32_t *qos = axicfg_qos(opaque, offset);
+    ArtInChipAXICFG *s = opaque;
+    uint32_t *qos = axicfg_qos(s, offset);
 
     if (qos) {
-        *qos = value & AXICFG_QOS_MASK;
+        *qos = value & (AXICFG_QOS_MASK | (s->v11 ? AXICFG_V11_READY_MASK : 0));
     } else if (offset != AXICFG_VERSION) {
         qemu_log_mask(LOG_UNIMP, "artinchip-axicfg: write at 0x%" HWADDR_PRIx
                       "\n", offset);
@@ -66,6 +73,10 @@ static const MemoryRegionOps axicfg_ops = {
     .write = axicfg_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid = { .min_access_size = 4, .max_access_size = 4 },
+};
+
+static const Property axicfg_properties[] = {
+    DEFINE_PROP_BOOL("v11", ArtInChipAXICFG, v11, false),
 };
 
 static void axicfg_reset(Object *obj, ResetType type)
@@ -101,6 +112,7 @@ static void axicfg_class_init(ObjectClass *klass, const void *data)
 
     dc->user_creatable = false;
     dc->vmsd = &axicfg_vmstate;
+    device_class_set_props(dc, axicfg_properties);
     RESETTABLE_CLASS(klass)->phases.hold = axicfg_reset;
 }
 

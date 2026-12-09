@@ -18,6 +18,7 @@
 #define VE_BASE 0x18c00000
 #define WRI_BASE 0x1900f000
 #define MTOP_BASE 0x184ff000
+#define AXICFG_BASE 0x184fe000
 #define TSEN_BASE 0x19253000
 #define CIR_BASE 0x19260000
 #define SRC 0x40001000
@@ -154,6 +155,28 @@ static void test_dce(void)
     g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x00c), ==, 0);
     g_assert_cmphex(qtest_readl(qts, DCE_BASE + 0x0c0), ==, 0);
     g_assert_cmphex(qtest_readb(qts, CLIC_IP(31)), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_axicfg(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    g_assert_cmphex(qtest_readl(qts, AXICFG_BASE + 0xffc), ==, 0x101);
+    for (unsigned port = 0; port < 5; port++) {
+        uint32_t base = AXICFG_BASE + port * 0x20;
+        uint32_t read_priority = (port << 24) | BIT(16);
+
+        qtest_writel(qts, base, UINT32_MAX);
+        qtest_writel(qts, base + 0x10, read_priority);
+        g_assert_cmphex(qtest_readl(qts, base), ==, 0x0f010003);
+        g_assert_cmphex(qtest_readl(qts, base + 0x10), ==, read_priority);
+    }
+    qtest_writel(qts, AXICFG_BASE + 0xa0, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, AXICFG_BASE + 0xa0), ==, 0);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, AXICFG_BASE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AXICFG_BASE + 0x90), ==, 0);
     qtest_quit(qts);
 }
 
@@ -395,6 +418,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/memory", test_memory);
     qtest_add_func("/artinchip-d12x/dma-mtop", test_dma_mtop);
     qtest_add_func("/artinchip-d12x/dce", test_dce);
+    qtest_add_func("/artinchip-d12x/axicfg", test_axicfg);
     qtest_add_func("/artinchip-d12x/touch", test_touch);
     qtest_add_func("/artinchip-d12x/ve-clock-reset", test_ve_clock_reset);
     qtest_add_func("/artinchip-d12x/de-color-correction",
