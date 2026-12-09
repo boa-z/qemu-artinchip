@@ -4,7 +4,7 @@ ArtInChip peripheral coverage
 The inventory below covers D12x, D12P, D13x, D21x and D33x.
 The D21x and D33x reference inventories are
 the Luban ``target/d211/common/module.csv`` and ``target/d33x/common/module.csv`` tables
-and their DTSI files. The D13x and D12P references are the Luban-Lite
+and their DTSI files. The D12x, D13x and D12P references are the Luban-Lite
 ``bsp/artinchip/sys/<soc>/include/aic_*.h`` headers, clock and reset tables,
 and board pinmux sources. SoC instances and signals are checked independently
 of SDK board defaults and package pin availability.
@@ -33,7 +33,8 @@ supported operations and open hardware comparisons. The Demo68
      - NOR and SD storage through SDK drivers. QTest covers Zbit JEDEC
        ID and SFDP, indirect OPI PSRAM lanes, QSPI1 internal DMA and SDMC
        module clock gating.
-     - XSPI per-chip modes and odd-length parallel transfers on silicon.
+     - XSPI power-on mode registers, dual-chip mode commands and odd-length
+       parallel transfers on silicon.
    * - Clock, reset and GPIO
      - QTest covers selected CMU clock and reset paths, GPIO debounce,
        IRQ and module reset.
@@ -43,8 +44,18 @@ supported operations and open hardware comparisons. The Demo68
        build with libjpeg.
      - Frame CRC, single-frame behavior and dithering.
    * - Codec and DMIC
-     - QTest checks the codec clock and mono/stereo DMA with a silent input.
+     - QTest checks codec clocks, playback IRQ and mono/stereo DMA. A WAV
+       test checks 64 distinct stereo frames at 48 kHz. DMIC uses silence.
      - SDK workload with known input to compare sample rate and channel order.
+   * - SPI ENC
+     - QTest checks SDK ciphertext against unaligned writes, reads and QSPI0
+       XIP, plus protection interrupt, clock and reset behavior.
+     - Encrypted boot media and physical protection and key provisioning.
+   * - CIR
+     - QTest drives PC6, samples PC7 and observes FIFO, carrier, packet
+       completion, repeat, interrupt and reset behavior. SDK HAL configures
+       NEC and RC5 timing and transmits test pulses.
+     - SDK NEC and RC5 receive/decode with a real remote and board-level timing.
    * - UART, CAN and TSEN
      - SDK console, CAN loopback and TSEN reads.
      - Ninth-bit-aware RS485 transport and physical timing.
@@ -108,19 +119,23 @@ was used. Real-board comparison for these paths remains unverified.
 
 .. list-table::
    :header-rows: 1
-   :widths: 15 21 24 20 20
+   :widths: 12 16 18 22 16 16
 
    * - Subsystem
+     - D12x
      - D21x
      - D33x
      - D13x
      - D12P
    * - Serial
+     - UART0–3. QTest UART0 DMA and RS485 registers. SDK UART1 console.
      - QTest UART0–7 DMA. SDK UART0 console and UART4 transfers.
      - QTest AP UART0–7 and RT UART0–1 DMA, clock and reset.
      - QTest UART0–7. SDK UART0 console.
      - QTest UART0–4 DMA and reset. SDK UART0 console.
    * - Flash and SD
+     - QSPI0/1 and SDMC0/1. QSPI0 XIP, QSPI1 internal DMA. SDK NOR, Zbit
+       SFDP probe and SDMC1 file I/O.
      - QSPI0–3 and SDMC0–2. SDK QSPI0 NAND and SDMC1 FS I/O. The
        executable D21x NAND ROM loads the stock SPL using ready DDR.
      - QSPI0–3, RT SPI and SDMC0–2. QTest flash FIFO DMA on both
@@ -140,6 +155,8 @@ was used. Real-board comparison for these paths remains unverified.
      - SDK QSPI0 NOR and SDMC1 file I/O. QTest QSPI0–5 FIFO DMA,
        interrupts and SDK reset groups.
    * - External RAM
+     - XSPI OPI two-chip PSRAM. Original PBP cold boot, indirect lane I/O,
+       mode-register migration and LUT-controlled XIP.
      - DDRC and PHY register state and configuration handshakes. Vendor
        PBP DDR initialization remains incomplete.
      - DDRC DFI handshake. Diagnostic DDR PHY training replay for stock
@@ -151,6 +168,8 @@ was used. Real-board comparison for these paths remains unverified.
      - SDK PBP2, XSPI and PSRAM on D126FxR NOR boot. QTest LUT
        and mapped data path.
    * - PWM and timers
+     - Four ordinary PWM channels with selected GPIO pad routes and a
+       watchdog. QTest PWM pinmux, resets and watchdog boot reason.
      - Partial support. Six EPWM v1.0, three CAP and two QEP channels,
        ordinary PWM and six EPWM fault inputs. EPWM can trigger PSADC.
      - Partial support. Six EPWM, three CAP, ten QEP, AP XPWM0–7,
@@ -165,6 +184,8 @@ was used. Real-board comparison for these paths remains unverified.
        XPWM v1.1 channels. XPWM has FIFO DMA. EPWM and QEP pad routing
        requires confirmation.
    * - ADC and sensors
+     - ADCIM, GPAI, RTP v1.0 and THS v2.0. SDK temperature reads. QTest THS
+       conversion, overtemperature reset and WRI boot reason.
      - ADCIM, TSEN, PSADC and GPAI. SDK PSADC and GPAI samples. GPAI
        uses a diagnostic DTB. QTest GPAI conversion and IRQ. RTP v1.0
        sampling, FIFO, IRQ and migration.
@@ -176,6 +197,8 @@ was used. Real-board comparison for these paths remains unverified.
      - ADCIM, GPAI and TSEN. RTP v2.1 sampling, FIFO, IRQ, DMA and
        migration. Additional hardware triggers are missing.
    * - Audio
+     - Shared codec with D12x playback FIFO IRQ and bidirectional DMA port
+       14. QTest mono/stereo DMA and stereo host PCM capture.
      - I2S0/1 partial. Codec data path and DMA.
      - SDK codec playback. QTest ADC and DMIC DMA and I2S0–2 PCM
        loopback over DMA. SAI missing.
@@ -186,6 +209,8 @@ was used. Real-board comparison for these paths remains unverified.
        On-chip codec playback over DMA, verified against a host WAV
        capture. Board JY6311 and SDK playback remain unverified.
    * - Display and input
+     - DE, GE and parallel RGB with GT911 on Demo68. SDK scanout on the
+       480×272 panel. QTest line IRQ, color correction and gamma.
      - QTest DE/LVDS, GE and DVP. SDK LVDS framebuffer. LCD RGB/DBI
        and MIPI DSI/CSI missing.
      - SDK ARTVG, DE Port 0, DSI0/D-PHY0 and EK79007AD. Demo LCD0
@@ -205,6 +230,8 @@ was used. Real-board comparison for these paths remains unverified.
        mid-frame migration. The D12P SDK HAL captures two consecutive NV16
        frames into separate buffers. LCD RGB/DBI is missing.
    * - Video engine
+     - VE JPEG with the v3.0 register layout and version register ``0x400``.
+       QTest PNG byte counter. SDK framebuffer with JPEG support enabled.
      - Partial VE JPEG and AVC. General H.264 coverage is incomplete.
      - VE v5.1 SDK PNG, JPEG and selected AVC streams through MPP, with
        QTests for the strided PNG output limit, truncated input, invalid
@@ -213,6 +240,8 @@ was used. Real-board comparison for these paths remains unverified.
      - QTest VE JPEG. General AVC coverage is incomplete.
      - VE v3.0 model. General AVC coverage is incomplete.
    * - Communication
+     - Two classic CAN controllers and CIR. SDK CAN loopback. QTest CIR
+       RX/TX and pulse timing through pinmux.
      - GMAC0/1, two classic CAN controllers, USB host and UDC. SDK GMAC0
        networking. CIR and PBUS missing.
      - Three GMACs, four M_CAN instances, USB host and UDC. QTest CAN FD.
@@ -230,6 +259,9 @@ was used. Real-board comparison for these paths remains unverified.
        its own externally transmitted FD frame in LBME/SACK mode.
        DMA and CIR remain open.
    * - System and security
+     - DMA v1.2, DCE, SPI ENC, SID, CMU, SYSCFG v1.2, MTOP and AXICFG v1.1.
+       QTest checksum, encrypted QSPI data path and bus accounting.
+       AHBCFG is missing.
      - DMA and CE data paths, SID, CMU. MTOP and SPI ENC missing.
      - DMA0/1 and RT DMA, AXICFG register state, MTOP DMA accounting,
        CE and SID. RT AXICFG, RT WDT and SPI ENC missing.
@@ -238,12 +270,39 @@ was used. Real-board comparison for these paths remains unverified.
      - DMA, SID and CMU. AXICFG register state. DCE, MTOP, AHBCFG
        and SPI ENC missing.
    * - Processor domains
+     - E907F, 96-source CLIC and 4 MHz CORET.
      - C906, PLIC and CLINT.
      - Dual C907 and experimental E907. SDK Linux and a diagnostic E907
        peer exchange 44 RPMsg echoes across three attachments. Original
        E907 interrupt-stack initialization and stock RPMsg recovery remain open.
      - E907FD, CLIC and CORET.
      - E907F, CLIC and CORET.
+
+Shared implementations and SoC wiring
+-------------------------------------
+
+The five SoCs reuse the ArtInChip QSPI, DMA, GPIO, codec, GE and VE models.
+QSPI instances select bit mode, XIP, dedicated DMA or SPI ENC through
+properties and links. The D12x DMA uses the v1.2 register layout, while
+D12P and D33x use v3 descriptor formats. Review descriptor and handshake
+semantics before sharing DMA wiring. GE has optional RGB bilinear
+filtering. VE register layout and the guest-visible version register are
+separate choices that both need review when reusing a VE configuration.
+
+D12x, D12P and D13x share the XSPI implementation. D12x supplies an
+interleaved PSRAM window and models two independent single-channel mode
+register banks. Its QTest also verifies the four-byte ID required by the
+vendor PBP. The other SoCs provide their own window geometry, chip ID,
+clock and reset wiring. D13x and D12P select the codec v1.1 register map.
+D12x enables the playback FIFO IRQ separately and connects CLIC 54.
+
+The D12x and D12P SoC files repeat child creation, clock links and GPIO
+links around QOM and qdev helpers. The address and IRQ descriptors differ.
+D12P also carries DMA and reset metadata and device-specific setup. The
+board files own the flash selection, display panel, touch wiring and boot
+defaults. Keep existing QOM child names, MMIO windows, IRQ routes, machine
+names, boot defaults and migration fields when refactoring this wiring.
+Use the five board QTests and pinned cold boots as the regression baseline.
 
 Instance differences to resolve
 -------------------------------
