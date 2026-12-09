@@ -28,10 +28,11 @@ supported operations and open hardware comparisons. The Demo68
    * - NOR cold boot
      - Replacement ROM to original PBP, SPL and RT-Thread, with primary,
        backup and rejected-image cases.
-     - Physical BROM handoff, board flash part and SFDP, secure boot.
+     - Physical BROM handoff, populated board flash and SFDP dump, secure boot.
    * - QSPI, XSPI and SDMC
-     - NOR and SD storage through SDK drivers. QTest covers indirect OPI
-       PSRAM lanes, QSPI1 internal DMA and SDMC module clock gating.
+     - NOR and SD storage through SDK drivers. QTest covers Zbit JEDEC
+       ID and SFDP, indirect OPI PSRAM lanes, QSPI1 internal DMA and SDMC
+       module clock gating.
      - XSPI per-chip modes and odd-length parallel transfers on silicon.
    * - Clock, reset and GPIO
      - QTest covers selected CMU clock and reset paths, GPIO debounce,

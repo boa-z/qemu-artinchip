@@ -762,9 +762,9 @@ static void test_cir(void)
     qtest_quit(qts);
 }
 
-static void spienc_qspi_transfer(QTestState *qts, uint32_t base,
-                                const uint8_t *tx, unsigned tx_len,
-                                uint8_t *rx, unsigned rx_len)
+static void qspi_pio_transfer(QTestState *qts, uint32_t base,
+                              const uint8_t *tx, unsigned tx_len,
+                              uint8_t *rx, unsigned rx_len)
 {
     qtest_writel(qts, base + 0x14, BIT(12));
     qtest_writel(qts, base + 0x30, tx_len + rx_len);
@@ -777,6 +777,60 @@ static void spienc_qspi_transfer(QTestState *qts, uint32_t base,
     for (unsigned index = 0; index < rx_len; index++) {
         rx[index] = qtest_readb(qts, base + 0x300);
     }
+}
+
+static void test_qspi_nor_sfdp(void)
+{
+    static const uint8_t read_id[] = { 0x9f };
+    static const uint8_t expected_id[] = { 0x5e, 0x40, 0x18 };
+    static const uint8_t read_header[] = { 0x5a, 0, 0, 0, 0 };
+    static const uint8_t expected_header[] = {
+        'S', 'F', 'D', 'P', 6, 1, 0, 0xff,
+        0, 6, 1, 16, 0x30, 0, 0, 0xff,
+    };
+    static const uint8_t read_bfpt[] = { 0x5a, 0, 0, 0x30, 0 };
+    static const uint8_t density[] = { 0xff, 0xff, 0xff, 0x07 };
+    static const uint8_t erase_types[] = {
+        12, 0x20, 15, 0x52, 16, 0xd8, 0, 0xff,
+    };
+    static const uint8_t write_enable[] = { 0x06 };
+    static const uint8_t set_qe[] = { 0x31, 0x02 };
+    static const uint8_t read_sr2[] = { 0x35 };
+    static const uint8_t reset_enable[] = { 0x66 };
+    static const uint8_t reset_memory[] = { 0x99 };
+    uint8_t result[36];
+    QTestState *qts = qtest_init(MACHINE " -device zb25vq128a,bus=qspi0");
+
+    qtest_writel(qts, CMU_BASE + 0x460, CMU_MODULE);
+    qtest_writel(qts, QSPI0_BASE + 0x04, 0x83);
+    qspi_pio_transfer(qts, QSPI0_BASE, read_id, sizeof(read_id),
+                      result, sizeof(expected_id));
+    g_assert_cmpmem(result, sizeof(expected_id), expected_id,
+                    sizeof(expected_id));
+    qspi_pio_transfer(qts, QSPI0_BASE, read_header, sizeof(read_header),
+                      result, sizeof(expected_header));
+    g_assert_cmpmem(result, sizeof(expected_header), expected_header,
+                    sizeof(expected_header));
+    qspi_pio_transfer(qts, QSPI0_BASE, read_bfpt, sizeof(read_bfpt),
+                      result, sizeof(result));
+    g_assert_cmpmem(result + 4, sizeof(density), density, sizeof(density));
+    g_assert_cmpmem(result + 28, sizeof(erase_types), erase_types,
+                    sizeof(erase_types));
+
+    qspi_pio_transfer(qts, QSPI0_BASE, read_sr2, sizeof(read_sr2), result, 1);
+    g_assert_cmphex(result[0], ==, 0);
+    qspi_pio_transfer(qts, QSPI0_BASE, write_enable, sizeof(write_enable),
+                      NULL, 0);
+    qspi_pio_transfer(qts, QSPI0_BASE, set_qe, sizeof(set_qe), NULL, 0);
+    qspi_pio_transfer(qts, QSPI0_BASE, read_sr2, sizeof(read_sr2), result, 1);
+    g_assert_cmphex(result[0], ==, 2);
+    qspi_pio_transfer(qts, QSPI0_BASE, reset_enable, sizeof(reset_enable),
+                      NULL, 0);
+    qspi_pio_transfer(qts, QSPI0_BASE, reset_memory, sizeof(reset_memory),
+                      NULL, 0);
+    qspi_pio_transfer(qts, QSPI0_BASE, read_sr2, sizeof(read_sr2), result, 1);
+    g_assert_cmphex(result[0], ==, 2);
+    qtest_quit(qts);
 }
 
 static void test_spienc(void)
@@ -814,8 +868,8 @@ static void test_spienc(void)
     qtest_writel(qts, SPIENC_BASE + 0x18, 0x12345678);
     qtest_writel(qts, SPIENC_BASE + 0x1c, sizeof(read));
     qtest_writel(qts, SPIENC_BASE + 0x20, sizeof(plaintext));
-    spienc_qspi_transfer(qts, QSPI0_BASE, write_enable,
-                         sizeof(write_enable), NULL, 0);
+    qspi_pio_transfer(qts, QSPI0_BASE, write_enable,
+                      sizeof(write_enable), NULL, 0);
     qtest_writel(qts, SPIENC_BASE, BIT(12) | 1);
     g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0x08), ==, 0);
     qtest_writel(qts, CMU_BASE + 0x810, CMU_MODULE);
@@ -823,11 +877,11 @@ static void test_spienc(void)
     g_assert_cmphex(qtest_readb(qts, CLIC_IP(41)), ==, 1);
     qtest_writel(qts, SPIENC_BASE + 0x08, 1);
     g_assert_cmphex(qtest_readb(qts, CLIC_IP(41)), ==, 0);
-    spienc_qspi_transfer(qts, QSPI1_BASE, read, sizeof(read), result,
-                         sizeof(result));
+    qspi_pio_transfer(qts, QSPI1_BASE, read, sizeof(read), result,
+                      sizeof(result));
     g_assert_cmphex(result[0], ==, 0xff);
     g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0x10), ==, 0);
-    spienc_qspi_transfer(qts, QSPI0_BASE, program, sizeof(program), NULL, 0);
+    qspi_pio_transfer(qts, QSPI0_BASE, program, sizeof(program), NULL, 0);
     g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0x08), ==, BIT(1));
     g_assert_cmpuint(qtest_readl(qts, SPIENC_BASE + 0x0c), ==, sizeof(result));
     g_assert_cmpuint(qtest_readl(qts, SPIENC_BASE + 0x10), ==, sizeof(program));
@@ -840,8 +894,8 @@ static void test_spienc(void)
                     sizeof(sdk_ciphertext));
 
     qtest_writel(qts, SPIENC_BASE, BIT(12) | 1);
-    spienc_qspi_transfer(qts, QSPI0_BASE, read, sizeof(read), result,
-                         sizeof(result));
+    qspi_pio_transfer(qts, QSPI0_BASE, read, sizeof(read), result,
+                      sizeof(result));
     g_assert_cmpmem(result, sizeof(result), plaintext, sizeof(plaintext));
 
     qtest_writel(qts, SPIENC_BASE, BIT(16));
@@ -851,15 +905,15 @@ static void test_spienc(void)
     g_assert_cmphex(qtest_readq(qts, NOR_XIP_BASE + 0x1210), ==, 0);
 
     qtest_writel(qts, SPIENC_BASE, 0);
-    spienc_qspi_transfer(qts, QSPI1_BASE, write_enable,
-                         sizeof(write_enable), NULL, 0);
+    qspi_pio_transfer(qts, QSPI1_BASE, write_enable,
+                      sizeof(write_enable), NULL, 0);
     qtest_writel(qts, SPIENC_BASE + 0x14, 0x1203);
     qtest_writel(qts, SPIENC_BASE + 0x20, sizeof(result));
     qtest_writel(qts, SPIENC_BASE, BIT(13) | 1);
-    spienc_qspi_transfer(qts, QSPI1_BASE, program, sizeof(program), NULL, 0);
+    qspi_pio_transfer(qts, QSPI1_BASE, program, sizeof(program), NULL, 0);
     qtest_writel(qts, SPIENC_BASE, 0);
-    spienc_qspi_transfer(qts, QSPI1_BASE, read, sizeof(read), result,
-                         sizeof(result));
+    qspi_pio_transfer(qts, QSPI1_BASE, read, sizeof(read), result,
+                      sizeof(result));
     g_assert_cmpmem(result, sizeof(result), sdk_ciphertext,
                     sizeof(sdk_ciphertext));
 
@@ -868,8 +922,8 @@ static void test_spienc(void)
     qtest_writel(qts, SPIENC_BASE + 0x14, 0x1303);
     qtest_writel(qts, SPIENC_BASE + 0x20, sizeof(result));
     qtest_writel(qts, SPIENC_BASE, BIT(12) | 1);
-    spienc_qspi_transfer(qts, QSPI0_BASE, erased, sizeof(erased), result,
-                         sizeof(result));
+    qspi_pio_transfer(qts, QSPI0_BASE, erased, sizeof(erased), result,
+                      sizeof(result));
     g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0x08), ==, 0xf);
 
     qtest_writel(qts, CMU_BASE + 0x810, BIT(12));
@@ -1114,6 +1168,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/spienc", test_spienc);
     qtest_add_func("/artinchip-d12x/uart-rs485", test_uart_rs485);
     qtest_add_func("/artinchip-d12x/qspi-bit-mode", test_qspi_bit_mode);
+    qtest_add_func("/artinchip-d12x/qspi-nor-sfdp", test_qspi_nor_sfdp);
     qtest_add_func("/artinchip-d12x/qspi1-idma", test_qspi1_idma);
     qtest_add_func("/artinchip-d12x/xspi-dma", test_xspi_dma);
     qtest_add_func("/artinchip-d12x/xspi-psram", test_xspi_psram);
