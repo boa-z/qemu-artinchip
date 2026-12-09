@@ -15,6 +15,7 @@ struct ArtInChipD12xState {
     RISCVHartArrayState cpus;
     MemoryRegion brom;
     MemoryRegion sram;
+    MemoryRegion sram_ve;
     MemoryRegion *psram;
     DeviceState *gpio;
     DeviceState *rgb;

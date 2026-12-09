@@ -4,7 +4,8 @@ ArtInChip D12x Demo68 NOR (``artinchip-d12x-demo68-nor``)
 This downstream RV32 machine models the Demo68 configuration used by
 ``D12x_demo68-nor_rt-thread_helloworld_defconfig`` in Luban-Lite.
 It has one T-Head E907F hart, a 96-source CLIC, a 4 MHz core timer,
-32 KiB of boot ROM, 32 KiB of SRAM and 8 MiB of PSRAM at ``0x40000000``.
+32 KiB of boot ROM, 32 KiB of system SRAM at ``0x30040000``, 16 KiB of
+video engine SRAM at ``0x30048000`` and 8 MiB of PSRAM at ``0x40000000``.
 The board wires a 480×272 parallel RGB panel with a PE13 backlight and a
 GT911 at I2C0 address ``0x5d`` with reset on PA10 and interrupt on PA11.
 The SDK programs its own 1024×600 touch report range.
