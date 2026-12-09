@@ -64,17 +64,20 @@ The SD card check requires mtools. From the QEMU build directory run::
         func-riscv32-artinchip_d12x qtest-riscv32/artinchip-d12x-test
 
 The SoC also maps UART0–3, QSPI0/1, SDMC0/1, XSPI, GPIO, I2C0/1,
-CAN0/1, PWM, ADCIM, GPAI, RTP, TSEN, codec/DMIC, GE, VE, MTOP, GTC,
+CAN0/1, PWM, ADCIM, GPAI, RTP, TSEN, codec/DMIC, GE, VE, DCE, MTOP, GTC,
 SID, WDT and WRI. Device-level coverage includes DMA and MTOP accounting,
 VE clock/reset, GT911 I2C and GPIO interrupts, watchdog reset and THS v2.0
-sampling. Alternate pad functions, analog behavior, power modes, display
+sampling. The DCE QTest checks CRC-32 and SUM, tail padding, address errors,
+and completion interrupts. DCE operations complete synchronously in QEMU.
+Alternate pad functions, analog behavior, power modes, display
 color tables, and codec/DMIC operation with SDK workloads remain partial
-or unverified. DCE, CIR and SPI encryption are currently missing.
+or unverified. CIR and SPI encryption are currently missing.
 
 Hardware references
 -------------------
 
 * `D12x user manual <https://aicdoc.artinchip.com/topics/product/d12xUserManual.html>`__
 * `D12x datasheet <https://aicdoc.artinchip.com/out/downloads/D12x_Datasheet_EN.pdf>`__
+* `DCE register reference <https://aicdoc.artinchip.com/topics/ic/dce/dce-register.html>`__
 * `Demo68 reference board <https://aicdoc.artinchip.com/topics/product/d12x-demo-v1.html>`__
 * `Demo68 schematic <https://aicdoc.artinchip.com/out/downloads/D12x-DEMO-V1-0.pdf>`__

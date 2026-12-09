@@ -28,6 +28,7 @@
 #define CMU_PWMCS_SDFM  0x240
 #define CMU_DISP        0x220
 #define CMU_DMA         0x410
+#define CMU_DCE         0x414
 #define CMU_CE          0x418
 #define CMU_USBD        0x41c
 #define CMU_USBH0       0x420
@@ -130,6 +131,7 @@ struct ArtInChipCMUState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
     Clock *dma_clock;
+    Clock *dce_clock;
     Clock *ce_clock;
     Clock *usbd_clock;
     Clock *dvp_clock;
@@ -179,6 +181,7 @@ struct ArtInChipCMUState {
     qemu_irq ddr_phy_apb_reset;
     qemu_irq syscfg_reset;
     qemu_irq dma_reset;
+    qemu_irq dce_reset;
     qemu_irq ce_reset;
     qemu_irq usbd_reset;
     qemu_irq dvp_reset;
@@ -213,6 +216,7 @@ struct ArtInChipCMUState {
     uint32_t rtc;
     uint32_t syscfg;
     uint32_t dma;
+    uint32_t dce;
     uint32_t ce;
     uint32_t usbd;
     uint32_t dvp;
@@ -368,6 +372,7 @@ static void artinchip_cmu_update_d12x(ArtInChipCMUState *s)
                         s->i2c[index] == CMU_BUS_MASK ? 24000000 : 0);
     }
     clock_update_hz(s->mtop_clock, mtop_enabled ? mtop_rate : 0);
+    clock_update_hz(s->dce_clock, s->dce == CMU_BUS_MASK ? 24000000 : 0);
     qemu_set_irq(s->mtop_enable, mtop_enabled);
 }
 
@@ -511,6 +516,8 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
         return s->ve;
     case CMU_DMA:
         return s->dma;
+    case CMU_DCE:
+        return s->dce;
     case CMU_CE:
         return s->ce;
     case CMU_USBH0 ... CMU_USBH1:
@@ -701,6 +708,17 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
         clock_update_hz(s->dma_clock, s->dma == CMU_BUS_MASK ? 24000000 : 0);
         if ((old & CMU_RESET_N) && !(s->dma & CMU_RESET_N)) {
             qemu_irq_pulse(s->dma_reset);
+        }
+        break;
+    case CMU_DCE:
+        if (s->d12x) {
+            old = s->dce;
+            s->dce = value & CMU_BUS_MASK;
+            clock_update_hz(s->dce_clock,
+                            s->dce == CMU_BUS_MASK ? 24000000 : 0);
+            if ((old & CMU_RESET_N) && !(s->dce & CMU_RESET_N)) {
+                qemu_irq_pulse(s->dce_reset);
+            }
         }
         break;
     case CMU_CE:
@@ -1107,6 +1125,8 @@ static void artinchip_cmu_init(Object *obj)
                             "rtc-bus-enable", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->syscfg_reset, "syscfg-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->dma_reset, "dma-reset", 1);
+    s->dce_clock = qdev_init_clock_out(DEVICE(s), "dce-clock");
+    qdev_init_gpio_out_named(DEVICE(s), &s->dce_reset, "dce-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->adcim_reset, "adcim-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->gpai_reset, "gpai-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->rtp_reset, "rtp-reset", 1);
@@ -1236,6 +1256,7 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     if (s->d12x) {
         memset(s->i2c, 0, sizeof(s->i2c));
         s->mtop = 0;
+        s->dce = 0;
         s->pll_in = 0;
         s->wdt = 0;
         artinchip_cmu_update_d12x(s);
@@ -1398,7 +1419,7 @@ static bool artinchip_cmu_d12x_needed(void *opaque)
 
 static const VMStateDescription vmstate_artinchip_cmu_d12x = {
     .name = TYPE_ARTINCHIP_CMU "/d12x",
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .needed = artinchip_cmu_d12x_needed,
     .fields = (const VMStateField[]) {
@@ -1406,6 +1427,7 @@ static const VMStateDescription vmstate_artinchip_cmu_d12x = {
         VMSTATE_UINT32(mtop, ArtInChipCMUState),
         VMSTATE_UINT32(pll_in, ArtInChipCMUState),
         VMSTATE_UINT32(wdt, ArtInChipCMUState),
+        VMSTATE_UINT32_V(dce, ArtInChipCMUState, 2),
         VMSTATE_END_OF_LIST()
     },
 };

@@ -18,6 +18,7 @@
 #include "hw/intc/riscv_clic.h"
 #include "hw/misc/artinchip_adcim.h"
 #include "hw/misc/artinchip_cmu.h"
+#include "hw/misc/artinchip_dce.h"
 #include "hw/misc/artinchip_gpai.h"
 #include "hw/misc/artinchip_mtop.h"
 #include "hw/misc/artinchip_syscfg.h"
@@ -61,6 +62,7 @@ typedef struct D12xPeripheral {
 
 static const D12xPeripheral peripherals[] = {
     { "dma", TYPE_ARTINCHIP_DMA, 0x10000000, 32, "clock" },
+    { "dce", TYPE_ARTINCHIP_DCE, 0x10010000, 31, "clock" },
     { "syscfg", TYPE_ARTINCHIP_SYSCFG, 0x18000000, 0, "clock" },
     { "adcim", TYPE_ARTINCHIP_ADCIM, 0x19250000, 0, "adc-clock" },
     { "gpai", TYPE_ARTINCHIP_GPAI, 0x19251000, 92, "clock" },

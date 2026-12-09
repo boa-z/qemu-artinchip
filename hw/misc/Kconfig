@@ -6,6 +6,9 @@ config ARTINCHIP_CE
     bool
     select PTIMER
 
+config ARTINCHIP_DCE
+    bool
+
 config ARTINCHIP_CMU
     bool
 
