@@ -181,6 +181,11 @@ An indirect single-channel command accesses only the selected byte lane.
 QTest checks both modes, transfer completion and FIFO underflow.
 The codec module clock follows the SDK's AUDIO_SCLK PLL selection and divider.
 QTest checks both parents, fractional PLL changes, clock gating and reset.
+The playback FIFO exposes its free word count and latches threshold crossing,
+overflow and underrun on CLIC source 54. QTest checks the threshold boundary,
+interrupt masks, write-one-to-clear status, flush and reset. The model follows
+the register descriptions in the D12x user manual and uses the strictly greater
+comparison described in the interrupt section for the free-space threshold.
 The DMIC QTest uses the silent audio backend to check the SDK's mono
 halfword and packed stereo word transfers on DMA port 14. The test also
 checks that DMA waits while the codec module clock is gated.

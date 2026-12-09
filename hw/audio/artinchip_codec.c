@@ -19,6 +19,12 @@
 #define CODEC_TX_FIFO       0x34
 #define CODEC_FIFO_ENABLE   0x38
 #define CODEC_FIFO_STATUS   0x3c
+#define CODEC_TX_IRQ_SHIFT  20
+#define CODEC_TX_EMPTY      BIT(24)
+#define CODEC_TX_OVERFLOW   BIT(25)
+#define CODEC_TX_UNDERFLOW  BIT(26)
+#define CODEC_TX_IRQ_MASK   (CODEC_TX_EMPTY | CODEC_TX_OVERFLOW | \
+                             CODEC_TX_UNDERFLOW)
 #define CODEC_DMIC_COUNT    0x44
 #define CODEC_TX_COUNT      0x4c
 #define CODEC_GLOBAL        0x60
@@ -71,10 +77,12 @@ struct ArtInChipCodecState {
     unsigned rate;
     unsigned channels;
     CodecInput input[2];
+    qemu_irq irq;
     qemu_irq request[CODEC_CHANNELS];
     uint32_t regs[CODEC_REG_COUNT];
     CodecFifo fifo[CODEC_CHANNELS];
     bool v11;
+    bool tx_fifo_irq;
     bool realized;
 };
 
@@ -106,11 +114,31 @@ static bool codec_dmic_packed(const ArtInChipCodecState *s)
            (s->regs[CODEC_DMIC_FIFO / 4] & 3) == 3;
 }
 
+static bool codec_tx_has_space(const ArtInChipCodecState *s)
+{
+    unsigned threshold = extract32(s->regs[CODEC_TX_FIFO / 4], 8, 8);
+
+    return CODEC_FIFO_DEPTH - s->fifo[CODEC_TX].used > threshold;
+}
+
+static void codec_update_tx_status(ArtInChipCodecState *s, bool had_space)
+{
+    if (s->tx_fifo_irq && !had_space && codec_tx_has_space(s)) {
+        s->regs[CODEC_FIFO_STATUS / 4] |= CODEC_TX_EMPTY;
+    }
+}
+
 static void codec_update_requests(ArtInChipCodecState *s)
 {
+    uint32_t enable = s->regs[CODEC_FIFO_ENABLE / 4];
+    uint32_t status = s->regs[CODEC_FIFO_STATUS / 4];
+
+    qemu_set_irq(s->irq, s->tx_fifo_irq && clock_is_enabled(s->bus_clock) &&
+                 (status & CODEC_TX_IRQ_MASK & (enable << CODEC_TX_IRQ_SHIFT)));
     qemu_set_irq(s->request[CODEC_TX], codec_enabled(s, CODEC_TX) &&
-                 (s->regs[CODEC_FIFO_ENABLE / 4] & BIT(7)) &&
-                 s->fifo[CODEC_TX].used < CODEC_FIFO_DEPTH);
+                 (enable & BIT(7)) &&
+                 (s->tx_fifo_irq ? codec_tx_has_space(s) :
+                                  s->fifo[CODEC_TX].used < CODEC_FIFO_DEPTH));
     qemu_set_irq(s->request[CODEC_DMIC], codec_enabled(s, CODEC_DMIC) &&
                  (s->regs[CODEC_FIFO_ENABLE / 4] & BIT(3)) &&
                  s->fifo[CODEC_DMIC].used >= (codec_dmic_packed(s) ? 2 : 1));
@@ -140,9 +168,14 @@ static void codec_playback(void *opaque, int available)
     CodecFifo *fifo = &s->fifo[CODEC_TX];
     uint16_t samples[CODEC_FIFO_DEPTH * 2];
     unsigned frame_bytes = s->channels * sizeof(samples[0]);
-    unsigned count = MIN(fifo->used, available / frame_bytes);
+    unsigned frames = available / frame_bytes;
+    unsigned count = MIN(fifo->used, frames);
+    bool had_space = codec_tx_has_space(s);
     size_t written;
 
+    if (s->tx_fifo_irq && count < frames) {
+        s->regs[CODEC_FIFO_STATUS / 4] |= CODEC_TX_UNDERFLOW;
+    }
     for (unsigned index = 0; index < count; index++) {
         uint32_t frame = fifo->sample[(fifo->start + index) % CODEC_FIFO_DEPTH];
 
@@ -154,6 +187,7 @@ static void codec_playback(void *opaque, int available)
     written = audio_be_write(s->audio_be, s->output, samples,
                              count * frame_bytes);
     codec_pop(fifo, written / frame_bytes);
+    codec_update_tx_status(s, had_space);
     codec_update_requests(s);
 }
 
@@ -265,7 +299,8 @@ static uint64_t codec_read(void *opaque, hwaddr offset, unsigned size)
     }
     switch (offset) {
     case CODEC_FIFO_STATUS:
-        return ((CODEC_FIFO_DEPTH - s->fifo[CODEC_TX].used) << 16) |
+        return s->regs[CODEC_FIFO_STATUS / 4] |
+               ((CODEC_FIFO_DEPTH - s->fifo[CODEC_TX].used) << 16) |
                s->fifo[CODEC_DMIC].used;
     case CODEC_ADC_STATUS:
         return s->fifo[CODEC_ADC].used;
@@ -312,6 +347,7 @@ static void codec_write(void *opaque, hwaddr offset, uint64_t value,
                         unsigned size)
 {
     ArtInChipCodecState *s = opaque;
+    bool had_space = codec_tx_has_space(s);
 
     if (!clock_is_enabled(s->bus_clock) ||
         (s->v11 && offset >= CODEC_ADC_IF && offset <= CODEC_ANALOG_GAIN)) {
@@ -320,7 +356,17 @@ static void codec_write(void *opaque, hwaddr offset, uint64_t value,
     switch (offset) {
     case ARTINCHIP_CODEC_TX_DATA:
         if (s->regs[CODEC_TX_FIFO / 4] & 3) {
-            codec_push(&s->fifo[CODEC_TX], value);
+            if (s->tx_fifo_irq && s->fifo[CODEC_TX].used == CODEC_FIFO_DEPTH) {
+                s->regs[CODEC_FIFO_STATUS / 4] |= CODEC_TX_OVERFLOW;
+            } else {
+                codec_push(&s->fifo[CODEC_TX], value);
+            }
+            codec_update_requests(s);
+        }
+        return;
+    case CODEC_FIFO_STATUS:
+        if (s->tx_fifo_irq) {
+            s->regs[CODEC_FIFO_STATUS / 4] &= ~(value & CODEC_TX_IRQ_MASK);
             codec_update_requests(s);
         }
         return;
@@ -356,6 +402,7 @@ static void codec_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     }
     s->regs[offset / 4] = value;
+    codec_update_tx_status(s, had_space);
     codec_update_audio(s, ClockUpdate);
 }
 
@@ -390,6 +437,7 @@ static void codec_init(Object *obj)
     s->module_clock = qdev_init_clock_in(DEVICE(s), "module-clock",
                                          codec_update_audio, s, ClockUpdate);
     qdev_init_gpio_in_named(DEVICE(s), codec_reset_in, "reset", 1);
+    sysbus_init_irq(SYS_BUS_DEVICE(s), &s->irq);
     qdev_init_gpio_out_named(DEVICE(s), s->request, "dma-request",
                             CODEC_CHANNELS);
     memory_region_init_io(&s->mmio, obj, &codec_ops, s, TYPE_ARTINCHIP_CODEC,
@@ -444,6 +492,9 @@ static void codec_reset(Object *obj, ResetType type)
     s->regs[0x28 / 4] = 0x01101100;
     s->regs[0x2c / 4] = 0x00130700;
     s->regs[CODEC_DMIC_FIFO / 4] = s->regs[CODEC_TX_FIFO / 4] = 0x4000;
+    if (s->tx_fifo_irq) {
+        s->regs[CODEC_FIFO_STATUS / 4] = CODEC_TX_EMPTY;
+    }
     s->regs[0x58 / 4] = 0x804000;
     s->regs[0x5c / 4] = 0x7fff7fff;
     if (!s->v11) {
@@ -504,6 +555,7 @@ static const VMStateDescription codec_vmstate = {
 
 static const Property codec_properties[] = {
     DEFINE_PROP_BOOL("v11", ArtInChipCodecState, v11, false),
+    DEFINE_PROP_BOOL("tx-fifo-irq", ArtInChipCodecState, tx_fifo_irq, false),
     DEFINE_AUDIO_PROPERTIES(ArtInChipCodecState, audio_be),
 };
 
