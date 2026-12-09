@@ -109,6 +109,9 @@ address detection and reception filtering are outside the current model.
 XSPI FIFO thresholds drive RX and TX requests on DMA port 24. QTest
 checks both directions through the PSRAM mode-register commands and verifies
 that changing a threshold resumes a paused DMA transfer.
+QSPI0 and QSPI1 support byte-aligned transfers through their bit-mode
+registers. QSPI1 also supports the controller's internal DMA. QTest reads
+the flash JEDEC ID through both bit-mode interfaces and through QSPI1 DMA.
 Indirect OPI data commands access the same PSRAM as the CPU window.
 In parallel mode CS0 holds the even bytes and CS1 holds the odd bytes.
 An indirect single-channel command accesses only the selected byte lane.
@@ -156,6 +159,7 @@ Hardware references
 * `UART register reference <https://aicdoc.artinchip.com/topics/ic/uart/uart-register.html>`__
 * `XSPI register reference <https://aicdoc.artinchip.com/topics/ic/xspi/xspi-register.html>`__
 * `XSPI channel and byte-lane mapping <https://aicdoc.artinchip.com/topics/ic/xspi/xspi-single-dual-channel-mode.html>`__
+* `QSPI controller features <https://aicdoc.artinchip.com/topics/ic/qspi/qspi-module.html>`__
 * `WRI register reference <https://aicdoc.artinchip.com/topics/ic/wri/wri-register.html>`__
 * `Display engine register reference <https://aicdoc.artinchip.com/topics/ic/de/de-register_2-1.html>`__
 * `Demo68 reference board <https://aicdoc.artinchip.com/topics/product/d12x-demo-v1.html>`__
