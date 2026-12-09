@@ -1,5 +1,5 @@
 ArtInChip D12x Demo68 NOR (``artinchip-d12x-demo68-nor``)
-=======================================================
+=========================================================
 
 This downstream RV32 machine models the Demo68 configuration used by
 ``D12x_demo68-nor_rt-thread_helloworld_defconfig`` in Luban-Lite.

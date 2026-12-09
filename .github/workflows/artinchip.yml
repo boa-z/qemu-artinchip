@@ -10,6 +10,14 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: artinchip-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   platform:
     runs-on: ubuntu-24.04
@@ -29,7 +37,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libavcodec-dev libavutil-dev libfdt-dev \
             gcc-riscv64-unknown-elf libglib2.0-dev libjpeg-dev libpixman-1-dev \
-            ninja-build
+            ninja-build zstd
       - name: Configure and build
         run: |
           mkdir build-ci
@@ -45,8 +53,37 @@ jobs:
         run: |
           build-ci/pyvenv/bin/meson test -C build-ci --print-errorlogs \
             --logbase artinchip-functional "func-${QEMU_ARCH}*artinchip*"
+      - name: Run pinned SDK cold-boot tests
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feat/artinchip' && vars.ARTINCHIP_FIRMWARE_REPO != ''
+        env:
+          GH_TOKEN: ${{ secrets.ARTINCHIP_FIRMWARE_TOKEN || github.token }}
+          FIRMWARE_REPO: ${{ vars.ARTINCHIP_FIRMWARE_REPO }}
+          FIRMWARE_TAG: ${{ vars.ARTINCHIP_FIRMWARE_TAG }}
+          MANIFEST_SHA256: ${{ vars.ARTINCHIP_FIRMWARE_MANIFEST_SHA256 }}
+        run: |
+          [[ -n "$FIRMWARE_TAG" && "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          firmware_dir=$(mktemp -d)
+          trap 'rm -rf -- "$firmware_dir"' EXIT
+          gh release download --repo "$FIRMWARE_REPO" --dir "$firmware_dir" \
+            --pattern firmware-manifest.json \
+            --pattern "${QEMU_ARCH}-*.raw.zst" -- "$FIRMWARE_TAG"
+          unset GH_TOKEN
+          (
+            cd "$firmware_dir"
+            printf '%s  firmware-manifest.json\n' "$MANIFEST_SHA256" | sha256sum --check --strict
+            shopt -s failglob
+            zstd --decompress --sparse --rm -- "${QEMU_ARCH}-"*.raw.zst
+          )
+          case "$QEMU_ARCH" in
+            riscv32) families=(--family d12p --family d12x --family d13x) ;;
+            riscv64) families=(--family d21x --family d33x) ;;
+          esac
+          python3 scripts/artinchip-sdk-regression.py build-ci \
+            "$firmware_dir/firmware-manifest.json" "${families[@]}" 2>&1 \
+            | tee build-ci/meson-logs/artinchip-sdk.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: artinchip-${{ matrix.arch }}-test-logs
           path: build-ci/meson-logs/
+          retention-days: 14

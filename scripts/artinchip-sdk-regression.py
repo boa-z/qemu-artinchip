@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 
@@ -39,6 +40,8 @@ PROFILES = {
 
 
 def check_asset(manifest_path, manifest, variable):
+    if variable not in manifest:
+        raise ValueError('missing asset in firmware manifest')
     asset = manifest[variable]
     image = (manifest_path.parent / asset['path']).resolve(strict=True)
     for field in ('sdk_revision', 'defconfig', 'conversion'):
@@ -62,13 +65,23 @@ def run_tests(source, build, arch, family, cases, env):
                MESON_BUILD_ROOT=str(build),
                PYTHONPATH=os.pathsep.join(map(str, (source / 'python', test_dir))))
     env.pop('QEMU_TEST_PRECACHE', None)
-    result = subprocess.run(
-        [build / 'pyvenv' / 'bin' / 'python3',
-         test_dir / arch / f'test_artinchip_{family}.py', *cases],
-        env=env, stdout=subprocess.PIPE, text=True, timeout=600, check=False)
-    print(result.stdout, end='', flush=True)
-    passed = re.findall(r'^ok \d+\b.*$', result.stdout, re.MULTILINE)
-    return (result.returncode == 0 and len(passed) == len(cases)
+    command = [build / 'pyvenv' / 'bin' / 'python3',
+               test_dir / arch / f'test_artinchip_{family}.py', *cases]
+    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                          text=True, start_new_session=True) as process:
+        try:
+            output, _ = process.communicate(timeout=600)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            output, _ = process.communicate()
+            print(output, end='', flush=True)
+            raise
+    print(output, end='', flush=True)
+    passed = re.findall(r'^ok \d+\b.*$', output, re.MULTILINE)
+    return (process.returncode == 0 and len(passed) == len(cases)
             and all('# SKIP' not in line.upper() for line in passed))
 
 
