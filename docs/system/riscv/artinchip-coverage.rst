@@ -61,6 +61,34 @@ supported operations and open hardware comparisons. The Demo68
      - SDK console, CAN loopback and TSEN reads.
      - Ninth-bit-aware RS485 transport and physical timing.
 
+SDK and release validation, 9 December 2026
+------------------------------------------
+
+The RV32 and RV64 builds used for this run enabled the ArtInChip VE JPEG
+backend. The local run did not enable AVC. The platform selection passed
+304 QTest cases across five SoC families. The Demo68 suite passed all ten
+functional cases with the stock NOR image, the SDK cross toolchain and
+mtools. The separate D12x and D126 WAV checks passed. D12x capture coverage
+uses the silent backend and checks DMA flow. Real DMIC sample content and
+the other board comparisons remain listed in :doc:`artinchip-d12x`.
+
+The firmware candidate was packaged from 11 existing SDK build outputs
+with the three SDK revisions listed above. The candidate manifest SHA-256
+is ``d4f09ccf7df8a61ec97007c5d69b2adc81408fa0feda119f6a1119ea4481dd23``.
+Each archive was decoded and checked against the pinned raw image hash.
+The local release selection covered D12P (1 case), D12x (6), D13x (2),
+D21x (4) and D33x (5). The first D21x Linux run collided with a second
+invocation using the same scratch directory. A rerun with a separate
+build root passed both Linux cases. These results cover the emulator boot
+paths and fixtures, including the replacement ROM and the DDR replay
+paths where documented.
+
+The hosted workflow reached the SDK release gate on both architectures
+and failed because the release repository, tag and manifest digest were
+unset. Distribution approval for the vendor PBP and other linked or
+packed binary inputs is still open. The candidate is retained locally.
+The release procedure is in :doc:`artinchip`.
+
 .. _artinchip-governance-regression:
 
 Data-path and governance regression, 2 December 2026
@@ -294,8 +322,15 @@ D12x, D12P and D13x share the XSPI implementation. D12x supplies an
 interleaved PSRAM window and models two independent single-channel mode
 register banks. Its QTest also verifies the four-byte ID required by the
 vendor PBP. The other SoCs provide their own window geometry, chip ID,
-clock and reset wiring. D13x and D12P select the codec v1.1 register map.
-D12x enables the playback FIFO IRQ separately and connects CLIC 54.
+clock and reset wiring. The SDK selects XSPI v1.1 on D12x and D12P and v1.0
+on D13x.
+
+The SDK selects audio v1.1 on D13x, v1.2 on D12x and v1.3 on D12P.
+The D13x and D12P machines currently select the shared QEMU codec's
+``v11`` property, which selects a register subset and exposes version
+``0x101``. Keep that guest-visible D12P behavior until the SDK v1.3
+register differences can be verified. D12x enables the playback FIFO IRQ
+separately and connects CLIC 54.
 
 The D12x and D12P SoC files repeat child creation, clock links and GPIO
 links around QOM and qdev helpers. The address and IRQ descriptors differ.
