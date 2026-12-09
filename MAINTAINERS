@@ -1949,8 +1949,10 @@ S: Odd Fixes
 F: docs/system/riscv/artinchip-coverage.rst
 F: hw/display/artinchip_dvp.c
 F: hw/input/artinchip_rtp.c
+F: hw/misc/artinchip_cir.c
 F: hw/misc/artinchip_dce.c
 F: include/hw/input/artinchip_rtp.h
+F: include/hw/misc/artinchip_cir.h
 F: include/hw/misc/artinchip_dce.h
 F: tests/qtest/artinchip-can-test.c
 F: tests/qtest/artinchip-capture-test.c

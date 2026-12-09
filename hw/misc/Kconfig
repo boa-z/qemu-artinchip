@@ -9,6 +9,9 @@ config ARTINCHIP_CE
 config ARTINCHIP_DCE
     bool
 
+config ARTINCHIP_CIR
+    bool
+
 config ARTINCHIP_CMU
     bool
 

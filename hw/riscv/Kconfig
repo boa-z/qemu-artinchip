@@ -115,6 +115,7 @@ config ARTINCHIP_D12X
     depends on RISCV32 && TCG
     select ARTINCHIP_ADCIM
     select ARTINCHIP_CAN
+    select ARTINCHIP_CIR
     select ARTINCHIP_CMU
     select ARTINCHIP_CODEC
     select ARTINCHIP_DCE
