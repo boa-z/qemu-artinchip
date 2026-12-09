@@ -95,6 +95,8 @@ to be compared with silicon or an SDK infrared workload.
 The display engine applies the SDK-programmed color correction matrix
 and Gamma lookup tables to composed RGB pixels. The RGB output QTest
 checks the signed matrix offsets, clamping, and Gamma interpolation.
+The VE counts PNG decoder cycles using its virtual job duration and exposes
+the counter through the legacy address read by the SDK.
 The UART exposes the RS485 configuration registers used by the SDK. The
 bus busy bit follows local UART transmit activity. RS485 direction timing,
 address detection and reception filtering are outside the current model.

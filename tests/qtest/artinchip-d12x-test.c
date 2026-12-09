@@ -206,6 +206,37 @@ static void test_ve_clock_reset(void)
     qtest_quit(qts);
 }
 
+static void test_ve_png_counter(void)
+{
+    static const uint8_t deflate[] = {
+        0x01, 0x04, 0x00, 0xfb, 0xff, 0x11, 0x22, 0x33, 0x44,
+    };
+    const uint32_t png = VE_BASE + 0x100;
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU_BASE + 0x8c8, CMU_MODULE);
+    qtest_memwrite(qts, SRC, deflate, sizeof(deflate));
+    qtest_writel(qts, VE_BASE, 1);
+    qtest_writel(qts, VE_BASE + 0x08, 1);
+    qtest_writel(qts, VE_BASE + 0x18, 1);
+    qtest_writel(qts, png + 0x20, SRC);
+    qtest_writel(qts, png + 0x24, SRC + sizeof(deflate) - 1);
+    qtest_writel(qts, png + 0x2c, sizeof(deflate) * 8);
+    qtest_writel(qts, png + 0x30, DST);
+    qtest_writel(qts, png + 0x34, DST + 3);
+    qtest_writel(qts, png + 0x08, 1);
+    qtest_writel(qts, png + 0x48, BIT(31) | 3);
+    g_assert_cmpuint(qtest_readl(qts, VE_BASE + 0xcc0), ==, 0);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, png + 0x04), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, DST), ==, 0x44332211);
+    g_assert_cmpuint(qtest_readl(qts, png + 0xc0), ==, 240);
+    g_assert_cmpuint(qtest_readl(qts, VE_BASE + 0xcc0), ==, 240);
+    qtest_writel(qts, png + 0x08, 1);
+    g_assert_cmpuint(qtest_readl(qts, VE_BASE + 0xcc0), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_pwm_pinmux(void)
 {
     const unsigned pe13 = 4 * 32 + 13;
@@ -639,6 +670,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/axicfg", test_axicfg);
     qtest_add_func("/artinchip-d12x/touch", test_touch);
     qtest_add_func("/artinchip-d12x/ve-clock-reset", test_ve_clock_reset);
+    qtest_add_func("/artinchip-d12x/ve-png-counter", test_ve_png_counter);
     qtest_add_func("/artinchip-d12x/de-color-correction",
                    test_de_color_correction);
     qtest_add_func("/artinchip-d12x/pwm-pinmux", test_pwm_pinmux);
