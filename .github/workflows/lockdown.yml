@@ -5,6 +5,7 @@ name: 'Repo Lockdown'
 on:
   pull_request_target:
     types: opened
+    branches-ignore: [feat/artinchip]
 
 permissions:
   pull-requests: write

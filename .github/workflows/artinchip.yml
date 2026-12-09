@@ -1,0 +1,52 @@
+name: ArtInChip regressions
+
+on:
+  push:
+    branches: [feat/artinchip]
+  pull_request:
+    branches: [feat/artinchip]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  platform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [riscv32, riscv64]
+    env:
+      QEMU_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libavcodec-dev libavutil-dev libfdt-dev \
+            gcc-riscv64-unknown-elf libglib2.0-dev libjpeg-dev libpixman-1-dev \
+            ninja-build
+      - name: Configure and build
+        run: |
+          mkdir build-ci
+          cd build-ci
+          ../configure --target-list="${QEMU_ARCH}-softmmu" --disable-docs \
+            --enable-artinchip-ve-jpeg --enable-artinchip-ve-avc
+          ninja "qemu-system-${QEMU_ARCH}"
+      - name: Run board and peripheral tests
+        run: |
+          build-ci/pyvenv/bin/meson test -C build-ci --print-errorlogs \
+            --logbase artinchip-qtest "qtest-${QEMU_ARCH}/artinchip-*"
+      - name: Run firmware-independent functional tests
+        run: |
+          build-ci/pyvenv/bin/meson test -C build-ci --print-errorlogs \
+            --logbase artinchip-functional "func-${QEMU_ARCH}*artinchip*"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: artinchip-${{ matrix.arch }}-test-logs
+          path: build-ci/meson-logs/

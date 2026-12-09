@@ -58,6 +58,8 @@ D33x Demo model supports the distinct NAND, NOR and eMMC SDK configurations.
      - Current ``-M`` value
    * - ``artinchip-d126-demo124-nor``
      - ``artinchip-d12p-d126-demo124-nor``
+   * - ``artinchip-d12x-demo68-nor``
+     - ``artinchip-d12x-demo68-nor``
    * - ``artinchip-demo88-nand``
      - ``artinchip-d13x-demo88-nand``
    * - ``artinchip-d133cbv-nor``
@@ -197,6 +199,44 @@ silicon-specific timing, independent request pins or error recovery require
 separate evidence. For example, the D12P SDK assigns request 30 while its
 deassertion timing is still unknown. The D33x chapter describes the DMU
 single-only and burst-only measurements and the eight-byte TX-event test.
+
+Integration and release checks
+------------------------------
+
+The downstream GitHub workflow builds RV32 and RV64 and runs the ArtInChip
+QTests and functional suites on pushes and pull requests for
+``feat/artinchip``. The seven machine names are listed above. Board QTests
+exercise board realization and peripheral wiring. The functional suites
+can run without SDK assets and report the corresponding skips.
+
+Run the cold-boot release checks with a build containing both RISC-V
+system emulators and a manifest of the raw firmware backends::
+
+    python3 scripts/artinchip-sdk-regression.py build firmware-manifest.json
+
+Use ``--family d12x`` for a focused run. Without a family argument the
+runner checks all five families, verifies each image's SHA-256, and fails
+on a missing image, test skip, or failed boot. Image paths are relative
+to the manifest directory or absolute. Use a RISC-V bare-metal toolchain
+for the tests that build guest ROMs. Record the QEMU revision, manifest
+and test output with the release. The manifest uses this layout::
+
+    {
+      "QEMU_TEST_D12X_NOR": {
+        "path": "demo68-nor.bin",
+        "sha256": "e134cd85c2d3b4f76789172d8dc2779a6ab1f45bfe0ae9263d3c1b7bd0a8907c",
+        "sdk_revision": "90a740fe9c1b663ea52ec3f7e1af35acde200aea",
+        "defconfig": "d12x_demo68-nor_rt-thread_helloworld_defconfig",
+        "conversion": "SDK tools/scripts/mk_image.py --burner at sdk_revision"
+      }
+    }
+
+Use the asset keys in ``scripts/artinchip-sdk-regression.py`` for the
+other boards. Review changes to shared IP against every attached SoC,
+including clock, reset, IRQ and DMA routing. Record guest-visible changes
+to machine names, options and defaults in the board chapter. Cross-version
+migration and saved-state compatibility require explicit source and
+destination testing for the machine and versions concerned.
 
 Sharing device and test code
 ----------------------------
