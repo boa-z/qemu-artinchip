@@ -65,6 +65,8 @@ separate QEMU launches using the same SDK image. A separate test corrupts
 the primary container checksum and relocates the SDK PBP and SPL together
 to ``0x20000`` in a temporary copy. The stock primary SPL spans that offset,
 so the test uses a valid backup alongside an invalid primary.
+With erased media the test checks the primary rejection, the backup
+attempt and the backup rejection in order on UART0.
 
 The physical BROM binary is unavailable in the SDK. Use ``-bios`` with
 ``boot-nor=off`` to supply a separate ROM. Boot straps, secure boot,

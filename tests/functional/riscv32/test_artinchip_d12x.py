@@ -29,7 +29,10 @@ class ArtInChipDemo68(QemuSystemTest):
         self._setup_nor(0, run_pbp=True)
         self.vm.add_args('-device', 'w25q128,bus=qspi0')
         self.vm.launch()
-        wait_for_console_pattern(self, 'Demo68 boot ROM: invalid PBP header')
+        for marker in ('invalid PBP header', 'trying backup NOR PBP',
+                       'invalid PBP header'):
+            wait_for_console_pattern(self, f'Demo68 boot ROM: {marker}',
+                                     'Demo68 boot ROM: SPI NOR PBP')
 
     def _wait_for_shell(self):
         output = b''
