@@ -206,6 +206,8 @@ static void d12x_realize(DeviceState *dev, Error **errp)
             qdev_prop_set_bit(device, "v12", true);
         } else if (!strcmp(desc->name, "syscfg")) {
             qdev_prop_set_bit(device, "v12", true);
+        } else if (!strcmp(desc->name, "tsen")) {
+            qdev_prop_set_bit(device, "v20", true);
         }
         if (!soc_map(device, desc->address, clic, desc->irq, errp)) {
             return;

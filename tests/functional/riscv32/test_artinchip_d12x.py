@@ -61,6 +61,8 @@ class ArtInChipDemo68(QemuSystemTest):
         exec_command_and_wait_for_pattern(self, 'test_can can0 123#11.22.33',
                                           'ID: 0x123 DATA: 11 22 33',
                                           'CAN read error')
+        exec_command_and_wait_for_pattern(self, 'test_tsen -s 0 -n 1 -m 0',
+                                          '[0] temp:', 'read data failed')
         exec_command_and_wait_for_pattern(
             self, 'echo demo68-nor-persistence /data/qemu-check.txt', 'aic />')
         exec_command_and_wait_for_pattern(self, 'umount /data', 'aic />')
