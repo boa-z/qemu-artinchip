@@ -179,6 +179,10 @@ Indirect OPI data commands access the same PSRAM as the CPU window.
 In parallel mode CS0 holds the even bytes and CS1 holds the odd bytes.
 An indirect single-channel command accesses only the selected byte lane.
 QTest checks both modes, transfer completion and FIFO underflow.
+Single-channel mode register commands keep separate CS0 and CS1 state.
+QTest follows the SDK's per-chip initialization pattern, migrates both banks,
+and verifies that resetting CS1 preserves CS0's mode register and reports
+completion on CS1.
 The codec module clock follows the SDK's AUDIO_SCLK PLL selection and divider.
 QTest checks both parents, fractional PLL changes, clock gating and reset.
 The playback FIFO exposes its free word count and latches threshold crossing,
@@ -209,9 +213,10 @@ Open hardware checks
   register map and reset values are still needed to model guest access.
 * XSPI. The stock firmware exercises mapped PSRAM. The indirect OPI model
   uses the manual's even/odd lane layout and the SDK's command lengths.
-  Odd-length parallel transfers and per-chip mode registers still need a
-  hardware comparison. The CPU window keeps the Demo68 boot configuration's
-  interleaved layout across indirect mode changes.
+  Odd-length parallel transfers, parallel mode register commands and power-on
+  mode register values still need a hardware comparison. The CPU window keeps
+  the Demo68 boot configuration's interleaved layout across indirect mode
+  changes.
 * RS485. The current backend carries byte data. A ninth-bit-aware test
   transport is needed to exercise address detection and filtering.
 * Audio. The stock Demo68 configuration disables the RT-Thread audio

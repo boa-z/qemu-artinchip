@@ -448,6 +448,7 @@ endif
 qtests = {
   'artinchip-can-test': files('artinchip-migration.c'),
   'artinchip-capture-test': files('artinchip-migration.c'),
+  'artinchip-d12x-test': files('artinchip-migration.c'),
   'artinchip-d21x-test': files('artinchip-migration.c'),
   'artinchip-d33x-ddr-test': files('artinchip-migration.c'),
   'artinchip-d33x-test': files('artinchip-migration.c'),

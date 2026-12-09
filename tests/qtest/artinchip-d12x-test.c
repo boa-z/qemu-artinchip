@@ -1,5 +1,6 @@
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
+#include "artinchip-migration.h"
 #include "libqtest.h"
 
 #define MACHINE "-M artinchip-d12x-demo68-nor"
@@ -1250,6 +1251,71 @@ static void test_xspi_psram(void)
     qtest_quit(qts);
 }
 
+static void test_xspi_psram_mode_registers(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    QTestState *target = qtest_init(MACHINE " -incoming defer");
+    const uint32_t chip_select = XSPI_BASE + 0x08;
+    const uint32_t status = XSPI_BASE + 0x24;
+    const uint32_t start = XSPI_BASE + 0x30;
+    const uint32_t address = XSPI_BASE + 0x34;
+    const uint32_t tx = XSPI_BASE + 0x200;
+    const uint32_t rx = XSPI_BASE + 0x300;
+    const uint32_t done[] = { BIT(12), BIT(13) };
+    const uint8_t mr4[] = { 0x80, 0x40 };
+
+    qtest_writel(qts, CMU_BASE + 0x45c, CMU_MODULE);
+    qtest_writel(qts, XSPI_BASE, BIT(5) | BIT(0));
+    qtest_writel(qts, XSPI_BASE + 0x20, done[1]);
+    qtest_writel(qts, XSPI_BASE + 0x100, 0x47c04f18);
+    qtest_writel(qts, XSPI_BASE + 0x104, 0x43005300);
+    qtest_writel(qts, XSPI_BASE + 0x110, 0x47404f18);
+    qtest_writel(qts, XSPI_BASE + 0x114, 0x43045700);
+    qtest_writel(qts, XSPI_BASE + 0x120, 0x47ff4f18);
+    qtest_writel(qts, XSPI_BASE + 0x124, 0x43005300);
+    qtest_writel(qts, XSPI_BASE + 0x130, 0x47404f18);
+    qtest_writel(qts, XSPI_BASE + 0x134, 0x43045703);
+
+    qtest_writel(qts, address, 4);
+    for (unsigned channel = 0; channel < ARRAY_SIZE(mr4); channel++) {
+        qtest_writel(qts, chip_select, channel << 4);
+        qtest_writeb(qts, tx, mr4[channel]);
+        qtest_writel(qts, start, 0);
+        g_assert_cmphex(qtest_readl(qts, status), ==, done[channel]);
+        g_assert_cmpuint(qtest_readb(qts, CLIC_IP(49)), ==, channel);
+        qtest_writel(qts, status, done[channel]);
+    }
+    artinchip_migrate(qts, target);
+    qtest_quit(qts);
+    qts = target;
+
+    for (unsigned channel = 0; channel < ARRAY_SIZE(mr4); channel++) {
+        qtest_writel(qts, chip_select, channel << 4);
+        qtest_writel(qts, address, 1);
+        qtest_writel(qts, start, 3);
+        g_assert_cmphex(qtest_readl(qts, rx), ==, 0xc98dc98d);
+        qtest_writel(qts, address, 4);
+        qtest_writel(qts, start, 1);
+        g_assert_cmphex(qtest_readb(qts, rx), ==, mr4[channel]);
+        g_assert_cmphex(qtest_readl(qts, status), ==, done[channel]);
+        qtest_writel(qts, status, done[channel]);
+    }
+
+    qtest_writel(qts, address, 0);
+    qtest_writeb(qts, tx, 0);
+    qtest_writel(qts, start, 2);
+    g_assert_cmphex(qtest_readl(qts, status), ==, done[1]);
+    qtest_writel(qts, status, done[1]);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(49)), ==, 0);
+    qtest_writel(qts, address, 4);
+    qtest_writel(qts, start, 1);
+    g_assert_cmphex(qtest_readb(qts, rx), ==, 0);
+    qtest_writel(qts, chip_select, 0);
+    qtest_writel(qts, start, 1);
+    g_assert_cmphex(qtest_readb(qts, rx), ==, mr4[0]);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -1280,6 +1346,8 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/qspi1-idma", test_qspi1_idma);
     qtest_add_func("/artinchip-d12x/xspi-dma", test_xspi_dma);
     qtest_add_func("/artinchip-d12x/xspi-psram", test_xspi_psram);
+    qtest_add_func("/artinchip-d12x/xspi-psram-mode-registers",
+                   test_xspi_psram_mode_registers);
     qtest_add_func("/artinchip-d12x/cold-psram-window", test_cold_psram_window);
     qtest_add_func("/artinchip-d12x/gpio-debounce", test_gpio_debounce);
     return g_test_run();
