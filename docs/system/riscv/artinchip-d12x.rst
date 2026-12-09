@@ -86,8 +86,10 @@ The SD card check requires mtools. From the QEMU build directory run::
 The SoC also maps UART0–3, QSPI0/1, SDMC0/1, XSPI, GPIO, I2C0/1,
 CAN0/1, PWM, ADCIM, GPAI, RTP, TSEN, CIR, codec/DMIC, GE, VE, DCE, MTOP, GTC,
 SID, WDT and WRI. Device-level coverage includes DMA and MTOP accounting,
-VE clock/reset, GT911 I2C and GPIO interrupts, watchdog reset and THS v2.0
-sampling. The DCE QTest checks CRC-32 and SUM, tail padding, address errors,
+VE clock/reset, GT911 I2C and GPIO interrupts, watchdog reset, and THS v2.0
+sampling and overtemperature reset. The watchdog and thermal reset tests
+verify the corresponding latched WRI flags. The DCE QTest checks CRC-32
+and SUM, tail padding, address errors,
 and completion interrupts. DCE operations complete synchronously in QEMU.
 CIR QTest injects an infrared envelope at PC6 and observes carrier output
 on PC7. CIR receiver noise filtering and hardware FIFO behavior have yet
@@ -143,6 +145,7 @@ Hardware references
 * `SPI ENC register reference <https://aicdoc.artinchip.com/topics/ic/spi-enc/spi-enc-register.html>`__
 * `UART register reference <https://aicdoc.artinchip.com/topics/ic/uart/uart-register.html>`__
 * `XSPI register reference <https://aicdoc.artinchip.com/topics/ic/xspi/xspi-register.html>`__
+* `WRI register reference <https://aicdoc.artinchip.com/topics/ic/wri/wri-register.html>`__
 * `Display engine register reference <https://aicdoc.artinchip.com/topics/ic/de/de-register_2-1.html>`__
 * `Demo68 reference board <https://aicdoc.artinchip.com/topics/product/d12x-demo-v1.html>`__
 * `Demo68 schematic <https://aicdoc.artinchip.com/out/downloads/D12x-DEMO-V1-0.pdf>`__

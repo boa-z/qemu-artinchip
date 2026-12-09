@@ -400,6 +400,28 @@ static void test_tsen(void)
     qtest_quit(qts);
 }
 
+static void test_tsen_reset_reason(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU_BASE + 0x9ac, CMU_BUS);
+    qtest_writel(qts, TSEN_BASE, BIT(16) | 1);
+    qtest_writel(qts, TSEN_BASE + 0x104, 0);
+    qtest_writel(qts, TSEN_BASE + 0x11c, BIT(31) | 1930);
+    qtest_writel(qts, TSEN_BASE + 0x110, 0xa000);
+    qtest_writel(qts, TSEN_BASE + 0x100, 2);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, WRI_BASE), ==, BIT(0));
+
+    qtest_writel(qts, TSEN_BASE + 0x11c, BIT(31) | 1929);
+    qtest_clock_step(qts, 1000);
+    qtest_qmp_eventwait(qts, "RESET");
+    g_assert_cmphex(qtest_readl(qts, WRI_BASE), ==, BIT(11) | BIT(0));
+    qtest_writel(qts, WRI_BASE, BIT(11));
+    g_assert_cmphex(qtest_readl(qts, WRI_BASE), ==, BIT(0));
+    qtest_quit(qts);
+}
+
 static void test_cir(void)
 {
     const char *gpio = "/machine/soc/gpio";
@@ -700,6 +722,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/pwm-pinmux", test_pwm_pinmux);
     qtest_add_func("/artinchip-d12x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d12x/tsen", test_tsen);
+    qtest_add_func("/artinchip-d12x/tsen-reset-reason", test_tsen_reset_reason);
     qtest_add_func("/artinchip-d12x/cir", test_cir);
     qtest_add_func("/artinchip-d12x/spienc", test_spienc);
     qtest_add_func("/artinchip-d12x/uart-rs485", test_uart_rs485);
