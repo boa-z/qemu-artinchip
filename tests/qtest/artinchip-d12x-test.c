@@ -279,6 +279,53 @@ static void test_codec_tx_fifo_irq(void)
     qtest_quit(qts);
 }
 
+static void test_codec_tx_dma(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const uint32_t fifo_control = CODEC_BASE + 0x34;
+    const uint32_t status = CODEC_BASE + 0x3c;
+    const uint32_t tx_count = CODEC_BASE + 0x4c;
+    const uint32_t space_mask = 0xff << 16;
+
+    qtest_writel(qts, CMU_BASE + 0x410, CMU_BUS);
+    qtest_writel(qts, CMU_BASE + 0x830, CMU_MODULE);
+    qtest_writel(qts, DMA_BASE, BIT(2));
+    qtest_writel(qts, SRC, 0x11223344);
+    qtest_writel(qts, SRC + 4, 0x55667788);
+    for (unsigned channels = 1; channels <= 2; channels++) {
+        uint32_t channel_mask = (1 << channels) - 1;
+
+        qtest_writel(qts, CODEC_BASE + 0x60, BIT(2));
+        qtest_writel(qts, fifo_control, (127 << 8) | channel_mask);
+        qtest_writel(qts, CODEC_BASE + 0x38, BIT(7));
+        qtest_writel(qts, CODEC_BASE + 0x60, BIT(1));
+        qtest_writel(qts, TASK, (channels << 25) | BIT(24) | (14 << 16));
+        qtest_writel(qts, TASK + 4, SRC);
+        qtest_writel(qts, TASK + 8, CODEC_BASE + 0x48);
+        qtest_writel(qts, TASK + 12, 2U << channels);
+        qtest_writel(qts, TASK + 16, 0);
+        qtest_writel(qts, TASK + 20, 0xfffff800);
+        qtest_writel(qts, DMA_BASE + 0x128, BIT(3));
+        qtest_writel(qts, DMA_BASE + 0x108, TASK);
+        qtest_writel(qts, DMA_BASE + 0x100, 1);
+        qtest_clock_step(qts, 100000);
+        g_assert_cmphex(qtest_readl(qts, status) & space_mask, ==, 127 << 16);
+        g_assert_cmphex(qtest_readb(qts, CLIC_IP(32)), ==, 0);
+
+        qtest_writel(qts, fifo_control, (64 << 8) | channel_mask);
+        qtest_clock_step(qts, 100000);
+        g_assert_cmphex(qtest_readl(qts, status) & space_mask, ==, 126 << 16);
+        g_assert_cmphex(qtest_readb(qts, CLIC_IP(32)), ==, 1);
+        qtest_writel(qts, DMA_BASE + 0x10, 0xf);
+
+        qtest_writel(qts, CODEC_BASE + 0x24, BIT(4));
+        qtest_clock_step(qts, 100000000);
+        g_assert_cmphex(qtest_readl(qts, status) & space_mask, ==, 128 << 16);
+        g_assert_cmpuint(qtest_readl(qts, tx_count), ==, 2);
+    }
+    qtest_quit(qts);
+}
+
 static void test_dmic_dma(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -1210,6 +1257,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/codec-clock", test_codec_clock);
     qtest_add_func("/artinchip-d12x/storage-clocks", test_storage_clocks);
     qtest_add_func("/artinchip-d12x/codec-tx-fifo-irq", test_codec_tx_fifo_irq);
+    qtest_add_func("/artinchip-d12x/codec-tx-dma", test_codec_tx_dma);
     qtest_add_func("/artinchip-d12x/dmic-dma", test_dmic_dma);
     qtest_add_func("/artinchip-d12x/dma-mtop", test_dma_mtop);
     qtest_add_func("/artinchip-d12x/dce", test_dce);
