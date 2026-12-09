@@ -1908,6 +1908,7 @@ F: docs/system/riscv/artinchip-d12x.rst
 F: hw/riscv/artinchip_d12x*.c
 F: include/hw/riscv/artinchip_d12x.h
 F: tests/functional/riscv32/artinchip_d12x_cir.c
+F: tests/functional/riscv32/artinchip_d12x_spienc.c
 F: tests/functional/riscv32/test_artinchip_d12x.py
 F: tests/qtest/artinchip-d12x-test.c
 

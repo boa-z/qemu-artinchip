@@ -118,6 +118,12 @@ a configured secret sets the key underflow flag and passes bytes through.
 Key generation completes synchronously, with no FIFO timing or overflow
 model. The replacement boot ROM still supports unsigned, unencrypted
 images. The stock Demo68 helloworld firmware leaves SPI ENC disabled.
+The ``ArtInChipDemo68.test_sdk_spienc_hal`` probe builds the SDK's v1.x HAL
+with QSPI0 enabled. It reads a synthetic NOR fixture with the SDK tool's
+37-byte ciphertext vector at an unaligned address. It checks the decrypted
+bytes through QSPI PIO and mapped XIP, then checks that disabling XIP
+decryption restores the ciphertext. Set ``QEMU_TEST_LUBAN_LITE`` to the SDK
+checkout with its cross toolchain to run the probe.
 
 Validation and coverage
 -----------------------
@@ -234,6 +240,9 @@ Open hardware checks
   hardware traces. The DE v1.2 register manual describes ``0x170`` as CRC
   control, while the shared SDK HAL also defines writeback fields there.
   A D12x frame CRC trace is needed to confirm the checksum input and format.
+* SPI ENC. The software vector uses a fixture key and validates the v1.x
+  HAL and QSPI data paths. eFuse provisioning and interrupt/FIFO timing
+  still need a board comparison.
 * Power and boot. Chip standby and wake-up transitions, analog behavior,
   and the vendor ROM's secure boot path need dedicated fixtures. The
   existing NOR boot test uses the unsigned replacement ROM flow.
