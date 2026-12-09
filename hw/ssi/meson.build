@@ -1,5 +1,5 @@
 system_ss.add(when: 'CONFIG_ALLWINNER_A10_SPI', if_true: files('allwinner-a10-spi.c'))
-system_ss.add(when: 'CONFIG_ARTINCHIP_QSPI', if_true: files('artinchip_qspi.c'))
+system_ss.add(when: 'CONFIG_ARTINCHIP_QSPI', if_true: files('artinchip_qspi.c', 'artinchip_spienc.c'))
 system_ss.add(when: 'CONFIG_ARTINCHIP_XSPI', if_true: files('artinchip_xspi.c'))
 system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_smc.c'))
 system_ss.add(when: 'CONFIG_MSF2', if_true: files('mss-spi.c'))

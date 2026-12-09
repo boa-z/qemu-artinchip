@@ -8,6 +8,7 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/ssi/artinchip_qspi.h"
+#include "hw/ssi/artinchip_spienc.h"
 #include "hw/ssi/ssi.h"
 #include "migration/vmstate.h"
 #include "qemu/fifo8.h"
@@ -106,6 +107,8 @@ struct ArtInChipQSPIState {
     SSIBus *ssi;
     char *bus_name;
     Clock *clock;
+    ArtInChipSPIEncState *spienc;
+    uint8_t spienc_bus;
     qemu_irq irq;
     qemu_irq rx_request;
     qemu_irq tx_request;
@@ -238,9 +241,11 @@ static MemTxResult artinchip_qspi_xip_read(void *opaque, hwaddr offset,
     ArtInChipQSPIState *s = opaque;
     const uint32_t mode = CFG_ENABLE | CFG_MASTER | CFG_XIP;
     unsigned addr_bytes = s->rcm & RCM_ADDR_4BYTE ? 4 : 3;
+    uint32_t address = extract64(offset, 0, addr_bytes * 8);
     unsigned dummy_bytes = extract32(s->rcm, 20, 4);
     unsigned cs = extract32(s->tcfg, 4, 2);
     bool active_low = s->tcfg & TCFG_CS_LOW;
+    bool decrypt;
 
     *value = 0;
     if (!s->bus_enabled || !clock_is_enabled(s->clock) ||
@@ -261,10 +266,19 @@ static MemTxResult artinchip_qspi_xip_read(void *opaque, hwaddr offset,
     for (unsigned byte = 0; byte < dummy_bytes; byte++) {
         ssi_transfer(s->ssi, 0);
     }
+    decrypt = artinchip_spienc_xip_begin(s->spienc);
     for (unsigned byte = 0; byte < size; byte++) {
-        *value |= (uint64_t)(uint8_t)ssi_transfer(s->ssi, 0) << (byte * 8);
+        uint8_t data = ssi_transfer(s->ssi, 0);
+
+        if (decrypt) {
+            data = artinchip_spienc_xip_byte(s->spienc, address + byte, data);
+        }
+        *value |= (uint64_t)data << (byte * 8);
     }
     artinchip_qspi_drive_cs(s, cs, active_low, false);
+    if (decrypt) {
+        artinchip_spienc_xip_end(s->spienc);
+    }
     return MEMTX_OK;
 }
 
@@ -399,6 +413,13 @@ static int artinchip_qspi_idma_rx_batch(ArtInChipQSPIState *s)
     }
     for (unsigned index = 0; index < count; index++) {
         uint8_t received = ssi_transfer(s->ssi, dummy);
+        uint8_t mask;
+
+        if (s->spienc &&
+            artinchip_spienc_next(s->spienc, s->spienc_bus, &mask)) {
+            artinchip_spienc_byte_done(s->spienc, true, received);
+            received ^= mask;
+        }
 
         data[index] = s->tcfg & TCFG_LSB ?
                       artinchip_qspi_reverse(received) : received;
@@ -443,10 +464,14 @@ static void artinchip_qspi_run(void *opaque)
     while (budget-- && s->remaining && artinchip_qspi_can_shift(s)) {
         uint32_t old_levels = artinchip_qspi_fifo_levels(s);
         bool discard = artinchip_qspi_discard_rx(s);
+        bool transmit = s->tx_remaining != 0;
+        bool receive = !transmit && !s->dummy_remaining;
         uint8_t tx = s->tcfg & TCFG_DUMMY_FF ? 0xff : 0;
         uint8_t rx;
+        uint8_t mask;
+        bool transform;
 
-        if (s->tx_remaining) {
+        if (transmit) {
             if (s->cfg & CFG_TX_IDMA) {
                 if (!artinchip_qspi_idma_byte(s, false, &tx)) {
                     goto idma_error;
@@ -461,7 +486,18 @@ static void artinchip_qspi_run(void *opaque)
         if (s->tcfg & TCFG_LSB) {
             tx = artinchip_qspi_reverse(tx);
         }
+        transform = s->spienc &&
+                    artinchip_spienc_next(s->spienc, s->spienc_bus, &mask);
+        if (transform && transmit) {
+            tx ^= mask;
+        }
         rx = ssi_transfer(s->ssi, tx);
+        if (transform) {
+            artinchip_spienc_byte_done(s->spienc, receive, rx);
+            if (receive) {
+                rx ^= mask;
+            }
+        }
         if (!discard) {
             if (s->tcfg & TCFG_LSB) {
                 rx = artinchip_qspi_reverse(rx);
@@ -963,6 +999,9 @@ static const Property artinchip_qspi_properties[] = {
     DEFINE_PROP_BOOL("internal-dma", ArtInChipQSPIState, internal_dma, false),
     DEFINE_PROP_BOOL("bit-mode", ArtInChipQSPIState, bit_mode, false),
     DEFINE_PROP_SIZE("xip-size", ArtInChipQSPIState, xip_size, 0),
+    DEFINE_PROP_LINK("spienc", ArtInChipQSPIState, spienc,
+                     TYPE_ARTINCHIP_SPIENC, ArtInChipSPIEncState *),
+    DEFINE_PROP_UINT8("spienc-bus", ArtInChipQSPIState, spienc_bus, 0),
 };
 
 static void artinchip_qspi_class_init(ObjectClass *klass, const void *data)

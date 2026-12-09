@@ -24,6 +24,7 @@ struct ArtInChipDemo68State {
     MachineState parent_obj;
     ArtInChipD12xState soc;
     bool boot_nor;
+    char *spienc_key_secret;
     Object *canbus[ARTINCHIP_D12X_CAN_COUNT];
 };
 
@@ -53,6 +54,7 @@ static void demo68_init(MachineState *machine)
     object_initialize_child(OBJECT(board), "soc", &board->soc,
                             TYPE_ARTINCHIP_D12X_SOC);
     board->soc.psram = machine->ram;
+    board->soc.spienc_key_secret = board->spienc_key_secret;
     memcpy(board->soc.canbus, board->canbus, sizeof(board->canbus));
     sysbus_realize(SYS_BUS_DEVICE(&board->soc), &error_fatal);
     memory_region_add_subregion(get_system_memory(), ARTINCHIP_D12X_PSRAM_BASE,
@@ -107,6 +109,25 @@ static void demo68_set_boot_nor(Object *obj, bool value, Error **errp)
     ARTINCHIP_DEMO68(obj)->boot_nor = value;
 }
 
+static char *demo68_get_spienc_key_secret(Object *obj, Error **errp)
+{
+    return g_strdup(ARTINCHIP_DEMO68(obj)->spienc_key_secret);
+}
+
+static void demo68_set_spienc_key_secret(Object *obj, const char *value,
+                                        Error **errp)
+{
+    ArtInChipDemo68State *board = ARTINCHIP_DEMO68(obj);
+
+    g_free(board->spienc_key_secret);
+    board->spienc_key_secret = g_strdup(value);
+}
+
+static void demo68_finalize(Object *obj)
+{
+    g_free(ARTINCHIP_DEMO68(obj)->spienc_key_secret);
+}
+
 static void demo68_class_init(ObjectClass *klass, const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(klass);
@@ -126,6 +147,11 @@ static void demo68_class_init(ObjectClass *klass, const void *data)
                                    demo68_set_boot_nor);
     object_class_property_set_description(klass, "boot-nor",
                                           "Boot from SPI NOR on QSPI0 CS0");
+    object_class_property_add_str(klass, "spienc-key-secret",
+                                  demo68_get_spienc_key_secret,
+                                  demo68_set_spienc_key_secret);
+    object_class_property_set_description(klass, "spienc-key-secret",
+        "Secret ID containing the SPI ENC AES-128 key and 8-byte nonce");
 }
 
 static const TypeInfo demo68_types[] = {
@@ -134,6 +160,7 @@ static const TypeInfo demo68_types[] = {
         .parent = TYPE_MACHINE,
         .instance_size = sizeof(ArtInChipDemo68State),
         .instance_init = demo68_instance_init,
+        .instance_finalize = demo68_finalize,
         .class_init = demo68_class_init,
     },
 };
