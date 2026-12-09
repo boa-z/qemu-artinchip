@@ -62,7 +62,7 @@ supported operations and open hardware comparisons. The Demo68
      - Ninth-bit-aware RS485 transport and physical timing.
 
 SDK and release validation, 9 December 2026
-------------------------------------------
+-------------------------------------------
 
 The RV32 and RV64 builds used for this run enabled the ArtInChip VE JPEG
 backend. The local run did not enable AVC. The platform selection passed
