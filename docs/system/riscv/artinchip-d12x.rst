@@ -110,6 +110,27 @@ DE, GE and VE. Bus arbitration timing and AHBCFG are outside the current
 model. The SPI ENC QTest uses an unaligned ciphertext vector from the SDK
 to check QSPI writes, reads and XIP, plus interrupt, clock and reset behavior.
 
+Open hardware checks
+--------------------
+
+* NOR SFDP. The stock ROM/SPL boot trace includes command ``0x5a`` on
+  the emulated ``w25q128``. Winbond parts with the same JEDEC ID can have
+  different SFDP support. A board part number or a flash dump is needed
+  to select the correct parameter table.
+* AHBCFG. The SDK identifies ``0x104fe000`` as the register base. A
+  register map and reset values are still needed to model guest access.
+* XSPI. The stock firmware exercises mapped PSRAM. FIFO DMA is verified
+  with the mode-register commands. Indirect memory transfers still need
+  validation of the address and byte-lane layout in parallel mode.
+* RS485. The current backend carries byte data. A ninth-bit-aware test
+  transport is needed to exercise address detection and filtering.
+* Display. The output depth fields and the dither controls are documented.
+  The error diffusion patterns and frame-to-frame randomization still need
+  a known output sequence from hardware.
+* Power and boot. Chip standby and wake-up transitions, analog behavior,
+  and the vendor ROM's secure boot path need dedicated fixtures. The
+  existing NOR boot test uses the unsigned replacement ROM flow.
+
 Hardware references
 -------------------
 
