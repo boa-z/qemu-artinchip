@@ -1,8 +1,9 @@
 ArtInChip peripheral coverage
 =============================
 
-This inventory describes the downstream D12P, D13x, D21x and D33x
-machines listed in :doc:`artinchip`. The D21x and D33x reference inventories are
+The D12x Demo68 model and its firmware validation are described in
+:doc:`artinchip-d12x`. The matrix below covers D12P, D13x, D21x and
+D33x. The D21x and D33x reference inventories are
 the Luban ``target/d211/common/module.csv`` and ``target/d33x/common/module.csv`` tables
 and their DTSI files. The D13x and D12P references are the Luban-Lite
 ``bsp/artinchip/sys/<soc>/include/aic_*.h`` headers, clock and reset tables,

@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import time
 
 from qemu_test import QemuSystemTest
@@ -22,9 +23,11 @@ class ArtInChipDemo68(QemuSystemTest):
         wait_for_console_pattern(self, 'Demo68 boot ROM: invalid PBP header')
 
     def _wait_for_shell(self):
+        output = b''
         for marker in ('tinySPL (full)', 'FDT CRC32 verify OK.',
                        'Board: demo68-nor', 'aic />'):
-            wait_for_console_pattern(self, marker, 'CPU Exception')
+            output += wait_for_console_pattern(self, marker, 'CPU Exception')
+        return output
 
     def _check_display(self):
         frame = Path(self.scratch_file('demo68.ppm'))
@@ -40,7 +43,7 @@ class ArtInChipDemo68(QemuSystemTest):
             time.sleep(0.1)
         self.fail('Demo68 did not render a non-uniform 480x272 framebuffer')
 
-    def test_sdk_nor(self):
+    def _add_sdk_nor(self):
         image = os.getenv('QEMU_TEST_D12X_NOR')
         if not image:
             self.skipTest('Set QEMU_TEST_D12X_NOR to the SDK NOR burner image')
@@ -49,9 +52,21 @@ class ArtInChipDemo68(QemuSystemTest):
         self._setup_nor(1)
         self.vm.add_args('-drive', f'if=none,format=raw,id=nor,file={nor}',
                          '-device', 'w25q128,bus=qspi0,drive=nor')
+
+    def test_sdk_display(self):
+        build = os.getenv('MESON_BUILD_ROOT')
+        if build and '#define CONFIG_ARTINCHIP_VE_JPEG' not in (
+                Path(build) / 'config-host.h').read_text().splitlines():
+            self.skipTest('ArtInChip VE JPEG support is unavailable')
+        self._add_sdk_nor()
         self.vm.launch()
         self._wait_for_shell()
         self._check_display()
+
+    def test_sdk_nor(self):
+        self._add_sdk_nor()
+        self.vm.launch()
+        self._wait_for_shell()
         exec_command_and_wait_for_pattern(self, 'ls /rodata', 'lvgl_data')
         exec_command_and_wait_for_pattern(self, 'cat /data/readme.txt',
                                           'This is a file that stored in /data')
@@ -71,6 +86,36 @@ class ArtInChipDemo68(QemuSystemTest):
         self._wait_for_shell()
         exec_command_and_wait_for_pattern(self, 'cat /data/qemu-check.txt',
                                           'demo68-nor-persistence')
+
+    def test_sdk_sd_card(self):
+        if not shutil.which('mformat') or not shutil.which('mcopy'):
+            self.skipTest('mtools is unavailable')
+        self._add_sdk_nor()
+        sd = self.scratch_file('sd.raw')
+        source = Path(self.scratch_file('input.txt'))
+        result = Path(self.scratch_file('result.txt'))
+        with open(sd, 'wb') as image:
+            image.truncate(64 * 1024 * 1024)
+        source.write_text('demo68-host-to-guest\n', encoding='ascii')
+        subprocess.run(['mformat', '-i', sd, '::'], check=True)
+        subprocess.run(['mcopy', '-i', sd, source, '::input.txt'], check=True)
+
+        self.vm.add_args('-drive', f'if=none,format=raw,id=sd,file={sd}',
+                         '-device', 'sd-card,bus=sdmc1,drive=sd')
+        self.vm.launch()
+        mount = 'device[sd1] to /sdcard ok.'
+        if mount.encode() not in self._wait_for_shell():
+            wait_for_console_pattern(self, mount)
+        exec_command_and_wait_for_pattern(self, 'cat /sdcard/input.txt',
+                                          'demo68-host-to-guest')
+        wait_for_console_pattern(self, 'aic />')
+        exec_command_and_wait_for_pattern(
+            self, 'echo demo68-guest-to-host /sdcard/output.txt', 'aic />',
+            'open file:/sdcard/output.txt failed!')
+        exec_command_and_wait_for_pattern(self, 'umount /sdcard', 'aic />')
+        self.vm.shutdown()
+        subprocess.run(['mcopy', '-i', sd, '::output.txt', result], check=True)
+        self.assertEqual(result.read_bytes(), b'demo68-guest-to-host')
 
 
 if __name__ == '__main__':
