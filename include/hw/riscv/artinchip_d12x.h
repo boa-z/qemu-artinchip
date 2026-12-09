@@ -8,6 +8,7 @@
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipD12xState, ARTINCHIP_D12X_SOC)
 
 #define ARTINCHIP_D12X_PSRAM_BASE 0x40000000
+#define ARTINCHIP_D12X_CAN_COUNT 2
 
 struct ArtInChipD12xState {
     SysBusDevice parent_obj;
@@ -18,6 +19,7 @@ struct ArtInChipD12xState {
     DeviceState *gpio;
     DeviceState *rgb;
     I2CBus *i2c0;
+    Object *canbus[ARTINCHIP_D12X_CAN_COUNT];
 };
 
 #endif

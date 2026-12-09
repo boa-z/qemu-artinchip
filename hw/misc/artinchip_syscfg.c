@@ -20,6 +20,8 @@ typedef struct ArtInChipSyscfgReg {
 #define SYSCFG_USB0 0x40c
 #define SYSCFG_DDR_REXT 0x044
 #define SYSCFG_USB_PLL_ENABLE (BIT(18) | BIT(16))
+#define SYSCFG_VE_SRAM_MAP 0x164
+#define SYSCFG_VE_SRAM_KEY 0xa1c
 
 static const ArtInChipSyscfgReg syscfg_v10[] = {
     { 0x020, 0x0f77ff7f, 0x0006000c },
@@ -49,6 +51,26 @@ static const ArtInChipSyscfgReg syscfg_v11[] = {
 
 QEMU_BUILD_BUG_ON(ARRAY_SIZE(syscfg_v11) > ARRAY_SIZE(syscfg_v10));
 
+static const ArtInChipSyscfgReg syscfg_v12[] = {
+    { 0x020, 0x0f77ff17, 0 },
+    { 0x024, 0x00000037, 0 },
+    { 0x028, 0x0000007f, 0 },
+    { 0x070, 0x0707070f, 0 },
+    { 0x0c0, 0xffff000f, 0 },
+    { 0x0c4, 0x00000000, 0 },
+    { 0x100, 0x00ffffff, 0 },
+    { 0x104, 0x00ff00ff, 0 },
+    { 0x10c, 0x0000ffff, 0 },
+    { 0x110, 0x0000ffff, 0 },
+    { 0x114, 0x0000ffff, 0 },
+    { 0x140, 0x0007ffff, 0 },
+    { SYSCFG_VE_SRAM_MAP, BIT(0), 0 },
+    { 0x1f0, 0x00007703, 0 },
+    { 0xffc, 0x00000000, 0x102 },
+};
+
+#define SYSCFG_V12_EXTRA (ARRAY_SIZE(syscfg_v12) - ARRAY_SIZE(syscfg_v10))
+
 static const ArtInChipSyscfgReg syscfg_v21[] = {
     { 0x020, 0x00000010, 0 },
     { SYSCFG_USB_PLL, 0x1f0dff31, 0x08041400 },
@@ -72,8 +94,9 @@ struct ArtInChipSyscfgState {
     Clock *clock;
     qemu_irq usb_device;
     qemu_irq usb_pll;
-    uint32_t regs[ARRAY_SIZE(syscfg_v10)];
+    uint32_t regs[ARRAY_SIZE(syscfg_v12)];
     bool v11;
+    bool v12;
     bool v21;
 };
 
@@ -87,6 +110,10 @@ static const ArtInChipSyscfgReg *artinchip_syscfg_regs(ArtInChipSyscfgState *s,
     if (s->v11) {
         *count = ARRAY_SIZE(syscfg_v11);
         return syscfg_v11;
+    }
+    if (s->v12) {
+        *count = ARRAY_SIZE(syscfg_v12);
+        return syscfg_v12;
     }
     *count = ARRAY_SIZE(syscfg_v10);
     return syscfg_v10;
@@ -126,6 +153,10 @@ static void artinchip_syscfg_write(void *opaque, hwaddr offset, uint64_t value,
         if (offset == regs[index].offset) {
             uint32_t mask = regs[index].writable;
 
+            if (s->v12 && offset == SYSCFG_VE_SRAM_MAP &&
+                (value >> 20) != SYSCFG_VE_SRAM_KEY) {
+                return;
+            }
             s->regs[index] = (s->regs[index] & ~mask) | (value & mask);
             if (offset == SYSCFG_USB0) {
                 qemu_set_irq(s->usb_device, s->regs[index] & 1);
@@ -183,20 +214,42 @@ static void artinchip_syscfg_reset(Object *obj, ResetType type)
     qemu_set_irq(s->usb_pll, 0);
 }
 
+static bool artinchip_syscfg_v12_needed(void *opaque)
+{
+    return ARTINCHIP_SYSCFG(opaque)->v12;
+}
+
+static const VMStateDescription vmstate_artinchip_syscfg_v12 = {
+    .name = TYPE_ARTINCHIP_SYSCFG "/v12",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_syscfg_v12_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_SUB_ARRAY(regs, ArtInChipSyscfgState,
+                                 ARRAY_SIZE(syscfg_v10), SYSCFG_V12_EXTRA),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_artinchip_syscfg = {
     .name = TYPE_ARTINCHIP_SYSCFG,
     .version_id = 1,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
-        VMSTATE_UINT32_ARRAY(regs, ArtInChipSyscfgState,
-                             ARRAY_SIZE(syscfg_v10)),
+        VMSTATE_UINT32_SUB_ARRAY(regs, ArtInChipSyscfgState, 0,
+                                 ARRAY_SIZE(syscfg_v10)),
         VMSTATE_CLOCK(clock, ArtInChipSyscfgState),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_artinchip_syscfg_v12,
+        NULL
     },
 };
 
 static const Property artinchip_syscfg_properties[] = {
     DEFINE_PROP_BOOL("v11", ArtInChipSyscfgState, v11, false),
+    DEFINE_PROP_BOOL("v12", ArtInChipSyscfgState, v12, false),
     DEFINE_PROP_BOOL("v21", ArtInChipSyscfgState, v21, false),
 };
 

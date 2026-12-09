@@ -20,6 +20,9 @@
 #define CMU_PLL_FRA2_CFG 0x068
 #define CMU_PLL_FRA1_SDM 0x084
 #define CMU_PLL_FRA2_SDM 0x088
+#define CMU_PLL_IN      0x0a4
+#define CMU_APB1        0x124
+#define CMU_WDT         0x20c
 #define CMU_DDR         0x210
 #define CMU_AUDIO_SCLK  0x230
 #define CMU_PWMCS_SDFM  0x240
@@ -42,6 +45,7 @@
 #define CMU_PWMCS       0x814
 #define CMU_PWM         0x990
 #define CMU_PSADC       0x818
+#define CMU_MTOP        0x81c
 #define CMU_I2S0        0x820
 #define CMU_I2S1        0x824
 #define CMU_CODEC       0x830
@@ -57,6 +61,8 @@
 #define CMU_SID         0x904
 #define CMU_RTC         0x908
 #define CMU_GTC         0x90c
+#define CMU_I2C0        0x960
+#define CMU_I2C1        0x964
 #define CMU_CAN0        0x980
 #define CMU_CAN1        0x984
 #define CMU_ADCIM       0x9a0
@@ -97,6 +103,7 @@
 #define CMU_PLL_FRA0_INDEX 2
 #define CMU_PLL_FRA0_CFG_INDEX 5
 #define CMU_PLL_COMMON_INDEX 7
+#define CMU_APB0_INDEX 10
 
 static const struct {
     hwaddr offset;
@@ -113,7 +120,7 @@ static const struct {
     [CMU_PLL_COMMON_INDEX] = { 0x0a0, 0x80000009, 0x8000000f },
     { 0x100, 0, 0x0000011f },
     { 0x110, 0, 0x0000011f },
-    { 0x120, 0, 0x0000011f },
+    [CMU_APB0_INDEX] = { 0x120, 0, 0x0000011f },
     { 0x200, 0x00010000, 0x001f031f },
 };
 
@@ -158,6 +165,9 @@ struct ArtInChipCMUState {
     Clock *qspi_clock[ARTINCHIP_D21X_QSPI_COUNT];
     Clock *xspi_clock;
     Clock *xspi_bus_clock;
+    Clock *uart_clock[4];
+    Clock *i2c_clock[2];
+    Clock *mtop_clock;
     qemu_irq gtc_reset;
     qemu_irq xspi_reset;
     qemu_irq rtc_bus_enable;
@@ -193,6 +203,10 @@ struct ArtInChipCMUState {
     qemu_irq sdmc_reset[3];
     qemu_irq qspi_bus_enable[ARTINCHIP_D21X_QSPI_COUNT];
     qemu_irq qspi_reset[ARTINCHIP_D21X_QSPI_COUNT];
+    qemu_irq uart_reset[4];
+    qemu_irq i2c_reset[2];
+    qemu_irq mtop_reset;
+    qemu_irq mtop_enable;
     uint32_t gpio;
     uint32_t uart[8];
     uint32_t gtc;
@@ -237,6 +251,11 @@ struct ArtInChipCMUState {
     uint32_t pll_fra2_sdm;
     uint32_t qspi[ARTINCHIP_D21X_QSPI_COUNT];
     uint32_t xspi;
+    bool d12x;
+    uint32_t i2c[2];
+    uint32_t mtop;
+    uint32_t pll_in;
+    uint32_t wdt;
 };
 
 static void artinchip_cmu_update_xspi(ArtInChipCMUState *s)
@@ -322,10 +341,34 @@ static void artinchip_cmu_update_pwmcs(ArtInChipCMUState *s)
 static void artinchip_cmu_update_pwm(ArtInChipCMUState *s)
 {
     uint32_t mask = CMU_MOD_MASK | CMU_BUS_ENABLE;
-    uint64_t rate = artinchip_cmu_pll_int1_rate(s) /
+    uint64_t rate = s->d12x ? 24000000 : artinchip_cmu_pll_int1_rate(s) /
                     (extract32(s->pwm, 0, 5) + 1);
 
     clock_update_hz(s->pwm_clock, (s->pwm & mask) == mask ? rate : 0);
+}
+
+static void artinchip_cmu_update_d12x(ArtInChipCMUState *s)
+{
+    uint64_t pll = artinchip_cmu_pll_int1_rate(s);
+    uint32_t apb0 = s->boot_registers[CMU_APB0_INDEX];
+    uint64_t mtop_rate = apb0 & BIT(8) ? pll / ((apb0 & 0x1f) + 1) :
+                                         24000000;
+    bool mtop_enabled = (s->mtop & CMU_BUS_MASK) == CMU_BUS_MASK;
+
+    for (unsigned index = 0; index < ARRAY_SIZE(s->uart_clock); index++) {
+        uint32_t reg = s->uart[index];
+        unsigned divisor = (reg & 0x1f) + 1;
+
+        clock_update_hz(s->uart_clock[index],
+                        (reg & (CMU_BUS_MASK | CMU_MOD_ENABLE)) ==
+                        (CMU_BUS_MASK | CMU_MOD_ENABLE) ? pll / divisor : 0);
+    }
+    for (unsigned index = 0; index < ARRAY_SIZE(s->i2c_clock); index++) {
+        clock_update_hz(s->i2c_clock[index],
+                        s->i2c[index] == CMU_BUS_MASK ? 24000000 : 0);
+    }
+    clock_update_hz(s->mtop_clock, mtop_enabled ? mtop_rate : 0);
+    qemu_set_irq(s->mtop_enable, mtop_enabled);
 }
 
 static void artinchip_cmu_update_ddr(ArtInChipCMUState *s)
@@ -520,7 +563,17 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
     case CMU_PSADC:
         return s->psadc;
     case CMU_VERSION:
-        return 0x100;
+        return s->d12x ? 0x102 : 0x100;
+    case CMU_PLL_IN:
+        return s->pll_in;
+    case CMU_APB1:
+        return 0;
+    case CMU_WDT:
+        return s->wdt;
+    case CMU_MTOP:
+        return s->mtop;
+    case CMU_I2C0 ... CMU_I2C1:
+        return s->i2c[(offset - CMU_I2C0) / 4];
     default:
         for (size_t index = 0; index < ARRAY_SIZE(cmu_boot_registers);
              index++) {
@@ -780,7 +833,7 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case CMU_PWM:
         old = s->pwm;
-        s->pwm = value & (CMU_MOD_MASK | CMU_BUS_ENABLE | 0x1f);
+        s->pwm = value & (CMU_MOD_MASK | CMU_BUS_ENABLE | (s->d12x ? 0 : 0x1f));
         artinchip_cmu_update_pwm(s);
         if ((old & CMU_RESET_N) && !(s->pwm & CMU_RESET_N)) {
             qemu_irq_pulse(s->pwm_reset);
@@ -789,9 +842,54 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
     case CMU_GPIO:
         s->gpio = value & CMU_BUS_MASK;
         break;
-    case CMU_UART0 ... CMU_UART7:
-        s->uart[(offset - CMU_UART0) / 4] = value & CMU_UART_MASK;
+    case CMU_UART0 ... CMU_UART7: {
+        unsigned index = (offset - CMU_UART0) / 4;
+
+        old = s->uart[index];
+        s->uart[index] = value & CMU_UART_MASK;
+        if (s->d12x && index < ARRAY_SIZE(s->uart_clock)) {
+            artinchip_cmu_update_d12x(s);
+            if ((old & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+                qemu_irq_pulse(s->uart_reset[index]);
+            }
+        }
         break;
+    }
+    case CMU_PLL_IN:
+        if (s->d12x) {
+            s->pll_in = value;
+        }
+        break;
+    case CMU_APB1:
+        break;
+    case CMU_WDT:
+        if (s->d12x) {
+            s->wdt = value & (CMU_BUS_MASK | CMU_MOD_ENABLE);
+        }
+        break;
+    case CMU_MTOP:
+        if (s->d12x) {
+            old = s->mtop;
+            s->mtop = value & CMU_BUS_MASK;
+            artinchip_cmu_update_d12x(s);
+            if ((old & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+                qemu_irq_pulse(s->mtop_reset);
+            }
+        }
+        break;
+    case CMU_I2C0 ... CMU_I2C1: {
+        unsigned index = (offset - CMU_I2C0) / 4;
+
+        if (s->d12x) {
+            old = s->i2c[index];
+            s->i2c[index] = value & CMU_BUS_MASK;
+            artinchip_cmu_update_d12x(s);
+            if ((old & CMU_RESET_N) && !(value & CMU_RESET_N)) {
+                qemu_irq_pulse(s->i2c_reset[index]);
+            }
+        }
+        break;
+    }
     case CMU_RTC:
         s->rtc = value & CMU_BUS_ENABLE;
         qemu_set_irq(s->rtc_bus_enable, s->rtc != 0);
@@ -887,6 +985,10 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
                 if (offset == CMU_PLL_FRA0 || offset == CMU_PLL_FRA0_CFG ||
                     index == CMU_PLL_COMMON_INDEX) {
                     artinchip_cmu_update_xspi(s);
+                }
+                if (s->d12x && (offset == CMU_PLL_INT1 ||
+                                index == CMU_APB0_INDEX)) {
+                    artinchip_cmu_update_d12x(s);
                 }
                 return;
             }
@@ -1010,6 +1112,23 @@ static void artinchip_cmu_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), &s->rtp_reset, "rtp-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->tsen_reset, "tsen-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->psadc_reset, "psadc-reset", 1);
+    for (unsigned index = 0; index < ARRAY_SIZE(s->uart_clock); index++) {
+        g_autofree char *name = g_strdup_printf("uart%u-clock", index);
+
+        s->uart_clock[index] = qdev_init_clock_out(DEVICE(s), name);
+    }
+    for (unsigned index = 0; index < ARRAY_SIZE(s->i2c_clock); index++) {
+        g_autofree char *name = g_strdup_printf("i2c%u-clock", index);
+
+        s->i2c_clock[index] = qdev_init_clock_out(DEVICE(s), name);
+    }
+    qdev_init_gpio_out_named(DEVICE(s), s->uart_reset, "uart-reset",
+                            ARRAY_SIZE(s->uart_reset));
+    qdev_init_gpio_out_named(DEVICE(s), s->i2c_reset, "i2c-reset",
+                            ARRAY_SIZE(s->i2c_reset));
+    s->mtop_clock = qdev_init_clock_out(DEVICE(s), "mtop-clock");
+    qdev_init_gpio_out_named(DEVICE(s), &s->mtop_reset, "mtop-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->mtop_enable, "mtop-enable", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->ddrc_apb_clock_enable,
                             "ddrc-apb-clock-enable", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->ddrc_apb_reset,
@@ -1114,6 +1233,13 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     }
     s->rtc = CMU_BUS_ENABLE;
     qemu_irq_raise(s->rtc_bus_enable);
+    if (s->d12x) {
+        memset(s->i2c, 0, sizeof(s->i2c));
+        s->mtop = 0;
+        s->pll_in = 0;
+        s->wdt = 0;
+        artinchip_cmu_update_d12x(s);
+    }
 }
 
 static int artinchip_cmu_post_load(void *opaque, int version_id)
@@ -1122,6 +1248,9 @@ static int artinchip_cmu_post_load(void *opaque, int version_id)
 
     artinchip_cmu_update_ddr(s);
     artinchip_cmu_update_xspi(s);
+    if (s->d12x) {
+        artinchip_cmu_update_d12x(s);
+    }
     qemu_set_irq(s->rtc_bus_enable, s->rtc != 0);
     for (unsigned index = 0; index < ARTINCHIP_D21X_QSPI_COUNT; index++) {
         clock_set_hz(s->qspi_clock[index],
@@ -1262,6 +1391,25 @@ static const VMStateDescription vmstate_artinchip_cmu_audio_sclk = {
     },
 };
 
+static bool artinchip_cmu_d12x_needed(void *opaque)
+{
+    return ARTINCHIP_CMU(opaque)->d12x;
+}
+
+static const VMStateDescription vmstate_artinchip_cmu_d12x = {
+    .name = TYPE_ARTINCHIP_CMU "/d12x",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_cmu_d12x_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_ARRAY(i2c, ArtInChipCMUState, 2),
+        VMSTATE_UINT32(mtop, ArtInChipCMUState),
+        VMSTATE_UINT32(pll_in, ArtInChipCMUState),
+        VMSTATE_UINT32(wdt, ArtInChipCMUState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_artinchip_cmu = {
     .name = TYPE_ARTINCHIP_CMU,
     .version_id = 22,
@@ -1344,6 +1492,7 @@ static const VMStateDescription vmstate_artinchip_cmu = {
         VMSTATE_END_OF_LIST()
     },
     .subsections = (const VMStateDescription * const []) {
+        &vmstate_artinchip_cmu_d12x,
         &vmstate_artinchip_cmu_gpai,
         &vmstate_artinchip_cmu_rtp,
         &vmstate_artinchip_cmu_pwmcs,
@@ -1356,6 +1505,7 @@ static const VMStateDescription vmstate_artinchip_cmu = {
 };
 
 static const Property artinchip_cmu_properties[] = {
+    DEFINE_PROP_BOOL("d12x", ArtInChipCMUState, d12x, false),
     DEFINE_PROP_BOOL("d13x-audio-clock", ArtInChipCMUState, d13x_audio_clock,
                      false),
     DEFINE_PROP_BOOL("pwmcs-v1-1", ArtInChipCMUState, pwmcs_v11, false),

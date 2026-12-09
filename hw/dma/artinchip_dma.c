@@ -19,6 +19,8 @@
 
 #define DMA_IRQ_EN       0x000
 #define DMA_IRQ_STATUS   0x010
+#define DMA_V12_MEM_CFG  0x020
+#define DMA_V12_CH_COUNT 4
 #define DMA_ACTIVE       0x030
 #define DMA_CH_BASE      0x100
 #define DMA_CH_STRIDE    0x040
@@ -108,12 +110,14 @@ struct ArtInChipDMAState {
     QEMUTimer *timer;
     qemu_irq irq;
     bool servicing;
+    bool v12;
     bool v30;
     bool axi_enabled;
     uint8_t v32_channels;
     uint32_t irq_enable[3];
     uint32_t irq_status[3];
     uint32_t link_id;
+    uint32_t mem_cfg;
     uint8_t task_address_high[DMA_V32_CH_COUNT];
     ArtInChipDMAAccount account;
     void *account_opaque;
@@ -165,6 +169,9 @@ static void artinchip_dma_update_irq(ArtInChipDMAState *s)
 
 static unsigned artinchip_dma_channel_count(ArtInChipDMAState *s)
 {
+    if (s->v12) {
+        return DMA_V12_CH_COUNT;
+    }
     return s->v32_channels ? s->v32_channels : DMA_CH_COUNT;
 }
 
@@ -641,12 +648,20 @@ static uint64_t artinchip_dma_read(void *opaque, hwaddr offset, unsigned size)
         return s->irq_enable[0];
     case DMA_IRQ_STATUS:
         return s->irq_status[0];
+    case DMA_V12_MEM_CFG:
+        if (s->v12) {
+            return s->mem_cfg;
+        }
+        break;
     case DMA_ACTIVE:
         return artinchip_dma_active(s);
     case DMA_CH_BASE ... DMA_CH_BASE + DMA_CH_COUNT * DMA_CH_STRIDE - 1: {
         unsigned relative = offset - DMA_CH_BASE;
         ArtInChipDMAChannel *ch = &s->channels[relative / DMA_CH_STRIDE];
 
+        if (relative / DMA_CH_STRIDE >= artinchip_dma_channel_count(s)) {
+            return 0;
+        }
         switch (relative % DMA_CH_STRIDE) {
         case DMA_CH_ENABLE:    return ch->enabled;
         case DMA_CH_PAUSE:
@@ -685,17 +700,26 @@ static void artinchip_dma_write(void *opaque, hwaddr offset, uint64_t value,
     }
     switch (offset) {
     case DMA_IRQ_EN:
-        s->irq_enable[0] = value;
+        s->irq_enable[0] = s->v12 ? value & 0xffff : value;
         artinchip_dma_update_irq(s);
         return;
     case DMA_IRQ_STATUS:
         s->irq_status[0] &= ~value;
         artinchip_dma_update_irq(s);
         return;
+    case DMA_V12_MEM_CFG:
+        if (s->v12) {
+            s->mem_cfg = value & BIT(27);
+            return;
+        }
+        break;
     case DMA_CH_BASE ... DMA_CH_BASE + DMA_CH_COUNT * DMA_CH_STRIDE - 1: {
         unsigned relative = offset - DMA_CH_BASE;
         ArtInChipDMAChannel *ch = &s->channels[relative / DMA_CH_STRIDE];
 
+        if (relative / DMA_CH_STRIDE >= artinchip_dma_channel_count(s)) {
+            return;
+        }
         switch (relative % DMA_CH_STRIDE) {
         case DMA_CH_ENABLE:
             if (!ch->enabled && (value & 1)) {
@@ -795,6 +819,7 @@ static void artinchip_dma_reset(Object *obj, ResetType type)
 {
     ArtInChipDMAState *s = ARTINCHIP_DMA(obj);
 
+    s->mem_cfg = 0;
     timer_del(s->timer);
     memset(s->channels, 0, sizeof(s->channels));
     memset(s->irq_enable, 0, sizeof(s->irq_enable));
@@ -947,6 +972,22 @@ static const VMStateDescription vmstate_artinchip_dma_v32 = {
     },
 };
 
+static bool artinchip_dma_v12_needed(void *opaque)
+{
+    return ARTINCHIP_DMA(opaque)->v12;
+}
+
+static const VMStateDescription vmstate_artinchip_dma_v12 = {
+    .name = TYPE_ARTINCHIP_DMA "/v12",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_dma_v12_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(mem_cfg, ArtInChipDMAState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_artinchip_dma = {
     .name = TYPE_ARTINCHIP_DMA,
     .version_id = 1,
@@ -963,6 +1004,7 @@ static const VMStateDescription vmstate_artinchip_dma = {
         VMSTATE_END_OF_LIST()
     },
     .subsections = (const VMStateDescription * const []) {
+        &vmstate_artinchip_dma_v12,
         &vmstate_artinchip_dma_v30,
         &vmstate_artinchip_dma_v32,
         NULL
@@ -970,6 +1012,7 @@ static const VMStateDescription vmstate_artinchip_dma = {
 };
 
 static const Property artinchip_dma_properties[] = {
+    DEFINE_PROP_BOOL("v12", ArtInChipDMAState, v12, false),
     DEFINE_PROP_BOOL("v30", ArtInChipDMAState, v30, false),
     DEFINE_PROP_UINT8("v32-channels", ArtInChipDMAState, v32_channels, 0),
 };
