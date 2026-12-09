@@ -18,7 +18,8 @@ is a reference for scope. E907 CLIC and fast-interrupt entry, independent
 ISA changes, and board wiring each need their own review and tests.
 
 The downstream series is based on QEMU upstream `master` at
-`3c061218fcf3`. The immediately preceding baseline was `fae886567b48`.
+`7223ad1c9ba3`. The immediately preceding baseline was `3c061218fcf3`.
+The rebased shared series ends at `4fe0e4231c99` in `feat/artinchip`.
 
 See the [downstream peripheral coverage matrix](docs/system/riscv/artinchip-coverage.rst)
 for instance counts, validation paths and open gaps. The shared ArtInChip
