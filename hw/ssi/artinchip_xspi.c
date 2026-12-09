@@ -58,6 +58,7 @@ struct ArtInChipXSPIState {
     uint8_t mode[16][2];
     uint32_t device_id;
     bool lut_locked;
+    bool psram_always_mapped;
 };
 
 static bool xspi_bus_enabled(ArtInChipXSPIState *s)
@@ -78,10 +79,11 @@ static void xspi_update_window(ArtInChipXSPIState *s)
     bool enabled = (s->regs[XSPI_CTL / 4] & (XSPI_EN | XSPI_XIP)) ==
                    (XSPI_EN | XSPI_XIP);
 
-    memory_region_set_enabled(s->psram, enabled && clock_is_enabled(s->clock) &&
-                              xspi_bus_enabled(s) &&
-                              (wr == 0x04 || wr == 0x14) &&
-                              (rd == 0x05 || rd == 0x15));
+    memory_region_set_enabled(s->psram, s->psram_always_mapped ||
+                              (enabled && clock_is_enabled(s->clock) &&
+                               xspi_bus_enabled(s) &&
+                               (wr == 0x04 || wr == 0x14) &&
+                               (rd == 0x05 || rd == 0x15)));
 }
 
 static void xspi_clock_changed(void *opaque, ClockEvent event)
@@ -388,6 +390,8 @@ static const Property xspi_properties[] = {
     DEFINE_PROP_LINK("psram", ArtInChipXSPIState, psram, TYPE_MEMORY_REGION,
                      MemoryRegion *),
     DEFINE_PROP_UINT32("device-id", ArtInChipXSPIState, device_id, 0),
+    DEFINE_PROP_BOOL("psram-always-mapped", ArtInChipXSPIState,
+                     psram_always_mapped, false),
 };
 
 static void xspi_class_init(ObjectClass *klass, const void *data)
