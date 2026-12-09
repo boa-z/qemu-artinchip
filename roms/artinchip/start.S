@@ -18,6 +18,8 @@ _start:
     li sp, 0x30050000
 #elif defined(ARTINCHIP_ROM_D12P)
     li sp, 0x30042fe0
+#elif defined(ARTINCHIP_ROM_D12X)
+    li sp, 0x30048000
 #elif defined(ARTINCHIP_ROM_D21X)
     la t0, d21x_trap
     csrw mtvec, t0

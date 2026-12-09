@@ -3,7 +3,7 @@
 CROSS_COMPILE ?= riscv64-unknown-elf-
 BUILD_DIR ?= .
 
-profiles = d12p-nor d13x-nand d13x-nor d21x-nand d21x-nand-pbp \
+profiles = d12p-nor d12x-nor d13x-nand d13x-nor d21x-nand d21x-nand-pbp \
 	d33x-nand d33x-nor d33x-mmc
 images = $(addprefix $(BUILD_DIR)/artinchip-,$(addsuffix -rom.bin,$(profiles)))
 rv32 = -march=rv32imac_zifencei -mabi=ilp32
@@ -15,6 +15,7 @@ all: $(images)
 .SECONDARY: $(images:.bin=.elf)
 
 $(BUILD_DIR)/artinchip-d12p-nor-rom.elf: ROM_FLAGS = $(rv32) -DARTINCHIP_ROM_D12P -DARTINCHIP_BOOT_NOR=1
+$(BUILD_DIR)/artinchip-d12x-nor-rom.elf: ROM_FLAGS = $(rv32) -DARTINCHIP_ROM_D12X -DARTINCHIP_BOOT_NOR=1
 $(BUILD_DIR)/artinchip-d13x-nand-rom.elf: ROM_FLAGS = $(rv32) -DARTINCHIP_ROM_D13X
 $(BUILD_DIR)/artinchip-d13x-nor-rom.elf: ROM_FLAGS = $(rv32) -DARTINCHIP_ROM_D13X -DARTINCHIP_BOOT_NOR=1
 $(BUILD_DIR)/artinchip-d21x-nand-rom.elf: ROM_FLAGS = $(rv64) -DARTINCHIP_ROM_D21X
