@@ -19,7 +19,9 @@ ISA changes, and board wiring each need their own review and tests.
 
 The downstream series is based on QEMU upstream `master` at
 `7223ad1c9ba3`. The immediately preceding baseline was `3c061218fcf3`.
-The rebased shared series ends at `4fe0e4231c99` in `feat/artinchip`.
+The rebased shared series ends at `ef6d3f3a46` on `feat/qemu-common`.
+That branch provides the Zbit ZB25VQ128A SPI NOR model. The Demo68 boot
+fixtures and board tests for the part live on `feat/artinchip`.
 
 See the [downstream peripheral coverage matrix](docs/system/riscv/artinchip-coverage.rst)
 for instance counts, validation paths and open gaps. The shared ArtInChip
