@@ -14,6 +14,7 @@
 #define VE_BASE 0x18c00000
 #define WRI_BASE 0x1900f000
 #define MTOP_BASE 0x184ff000
+#define TSEN_BASE 0x19253000
 #define SRC 0x40001000
 #define DST 0x40001200
 #define TASK 0x40001400
@@ -142,6 +143,43 @@ static void test_watchdog(void)
     qtest_quit(qts);
 }
 
+static void test_tsen(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU_BASE + 0x9ac, CMU_BUS);
+    g_assert_cmphex(qtest_readl(qts, TSEN_BASE + 0xffc), ==, 0x200);
+    g_assert_cmphex(qtest_readl(qts, TSEN_BASE), ==, 0x2f30);
+    g_assert_cmphex(qtest_readl(qts, TSEN_BASE + 0x100), ==, 0xc2f00);
+    qtest_writel(qts, TSEN_BASE, BIT(16) | 1);
+    qtest_writel(qts, TSEN_BASE + 4, 3);
+    g_assert_cmphex(qtest_readl(qts, TSEN_BASE + 4), ==, 1);
+    qtest_writel(qts, TSEN_BASE + 0x120, 1);
+    g_assert_cmphex(qtest_readl(qts, TSEN_BASE + 0x120), ==, 0);
+    qtest_writel(qts, TSEN_BASE + 0x110, 1);
+    qtest_writel(qts, TSEN_BASE + 0x100, 1);
+    g_assert_cmphex(qtest_readl(qts, TSEN_BASE + 0x100), ==, 0xc0005);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, TSEN_BASE + 0x100), ==, 0xc0000);
+    g_assert_cmpuint(qtest_readl(qts, TSEN_BASE + 0x10c), ==, 1930);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(94)), ==, 1);
+    qtest_writel(qts, TSEN_BASE + 0x110, BIT(16));
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(94)), ==, 0);
+
+    qtest_writel(qts, TSEN_BASE + 0x104, 0);
+    qtest_writel(qts, TSEN_BASE + 0x11c, BIT(31) | 1900);
+    qtest_writel(qts, TSEN_BASE + 0x110, 0x5000);
+    qtest_writel(qts, TSEN_BASE + 0x100, 2);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, TSEN_BASE + 0x110) & BIT(28), ==, BIT(28));
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(94)), ==, 1);
+    qtest_writel(qts, CMU_BASE + 0x9ac, BIT(12));
+    qtest_writel(qts, CMU_BASE + 0x9ac, CMU_BUS);
+    g_assert_cmphex(qtest_readl(qts, TSEN_BASE + 0x11c), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(94)), ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -150,5 +188,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/touch", test_touch);
     qtest_add_func("/artinchip-d12x/ve-clock-reset", test_ve_clock_reset);
     qtest_add_func("/artinchip-d12x/watchdog", test_watchdog);
+    qtest_add_func("/artinchip-d12x/tsen", test_tsen);
     return g_test_run();
 }

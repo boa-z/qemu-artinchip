@@ -10,6 +10,7 @@
 #include "hw/core/sysbus.h"
 #include "hw/misc/artinchip_tsen.h"
 #include "migration/vmstate.h"
+#include "system/runstate.h"
 
 #define TSEN_CONTROL         0x000
 #define TSEN_IRQ             0x004
@@ -25,6 +26,7 @@
 #define TSEN_CHANNEL_IRQ     0x10
 #define TSEN_HIGH_ALARM      0x14
 #define TSEN_LOW_ALARM       0x18
+#define TSEN_OTP_THRESHOLD   0x1c
 #define TSEN_CHANNELS        2
 #define TSEN_SINGLE          BIT(0)
 #define TSEN_PERIODIC        BIT(1)
@@ -37,6 +39,10 @@
 #define TSEN_LOW_FLAG        26
 #define TSEN_ALARM_ENABLE    BIT(31)
 #define TSEN_ALARM_FLAGS     (0xf << TSEN_HIGH_FLAG)
+#define TSEN_OTP_FLAG        BIT(28)
+#define TSEN_OTP_MODE        (0xf << 12)
+#define TSEN_OTP_IRQ         (0x5 << 12)
+#define TSEN_OTP_RESET       (0xa << 12)
 #define TSEN_ADC_MASK        0xfff
 #define TSEN_V121_ACQ_MASK   0x70fff
 
@@ -57,21 +63,30 @@ struct ArtInChipTSENState {
     uint32_t control;
     uint32_t irq_enable;
     uint32_t acquisition;
+    uint32_t otp_threshold;
     uint16_t sample_code[TSEN_CHANNELS];
     uint8_t alarm_active[TSEN_CHANNELS];
     bool v121;
+    bool v20;
     TSENChannel channels[TSEN_CHANNELS];
 };
+
+static unsigned tsen_channel_count(const ArtInChipTSENState *s)
+{
+    return s->v20 ? 1 : TSEN_CHANNELS;
+}
 
 static uint32_t tsen_pending(ArtInChipTSENState *s)
 {
     uint32_t pending = 0;
-    uint32_t mask = s->v121 ? TSEN_IRQ_ENABLE : TSEN_IRQ_CHANNELS;
+    uint32_t mask = s->v121 || s->v20 ? TSEN_IRQ_ENABLE : TSEN_IRQ_CHANNELS;
 
-    for (unsigned index = 0; index < TSEN_CHANNELS; index++) {
+    for (unsigned index = 0; index < tsen_channel_count(s); index++) {
         uint32_t irq = s->channels[index].regs[TSEN_CHANNEL_IRQ / 4];
 
-        if ((irq >> 16) & irq & mask) {
+        if (((irq >> 16) & irq & mask) ||
+            (s->v20 && (irq & TSEN_OTP_FLAG) &&
+             (irq & TSEN_OTP_MODE) == TSEN_OTP_IRQ)) {
             pending |= BIT(index);
         }
     }
@@ -103,7 +118,7 @@ static void tsen_schedule(TSENChannel *channel)
     if (cfg & TSEN_PERIODIC) {
         uint32_t interval = channel->regs[TSEN_INTERVAL / 4];
 
-        if (s->v121) {
+        if (s->v121 || s->v20) {
             ticks = MAX(ticks, MAX(interval >> 16, 1) *
                         (uint64_t)((interval & 0xffff) + 1));
         } else {
@@ -147,9 +162,16 @@ static void tsen_sample(void *opaque)
     uint32_t *irq = &channel->regs[TSEN_CHANNEL_IRQ / 4];
 
     channel->regs[TSEN_DATA / 4] = code;
-    if (s->v121 && (channel->regs[TSEN_CFG / 4] & TSEN_PERIODIC)) {
+    if ((s->v121 || s->v20) && (channel->regs[TSEN_CFG / 4] & TSEN_PERIODIC)) {
         tsen_alarm(channel, code, false);
         tsen_alarm(channel, code, true);
+        if (s->v20 && (s->otp_threshold & TSEN_ALARM_ENABLE) &&
+            code > (s->otp_threshold & TSEN_ADC_MASK)) {
+            *irq |= TSEN_OTP_FLAG;
+            if ((*irq & TSEN_OTP_MODE) == TSEN_OTP_RESET) {
+                qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+            }
+        }
     }
     if (*irq & TSEN_READY) {
         *irq |= TSEN_OVERRUN;
@@ -164,7 +186,7 @@ static void tsen_clock_update(void *opaque, ClockEvent event)
 {
     ArtInChipTSENState *s = opaque;
 
-    for (unsigned index = 0; index < TSEN_CHANNELS; index++) {
+    for (unsigned index = 0; index < tsen_channel_count(s); index++) {
         tsen_schedule(&s->channels[index]);
     }
     tsen_update_irq(s);
@@ -178,7 +200,7 @@ static TSENChannel *tsen_channel(ArtInChipTSENState *s, hwaddr *offset)
         return NULL;
     }
     index = (*offset - TSEN_CHANNEL_BASE) / TSEN_CHANNEL_STRIDE;
-    if (index >= TSEN_CHANNELS) {
+    if (index >= tsen_channel_count(s)) {
         return NULL;
     }
     *offset = (*offset - TSEN_CHANNEL_BASE) % TSEN_CHANNEL_STRIDE;
@@ -195,19 +217,23 @@ static uint64_t tsen_read(void *opaque, hwaddr offset, unsigned size)
     }
     switch (offset) {
     case TSEN_CONTROL:
-        return s->control | (s->v121 ? 0x2f30 : 0);
+        return s->control | (s->v121 ? 0x2f30 : s->v20 ? 0x30 : 0);
     case TSEN_IRQ:
         return s->irq_enable | (tsen_pending(s) << 16);
     case TSEN_NUM:
         return s->v121 ? 4 : 0;
     case TSEN_ACQ:
         return s->v121 ? s->acquisition : 0;
+    case TSEN_CHANNEL_BASE + TSEN_OTP_THRESHOLD:
+        return s->v20 ? s->otp_threshold : 0;
     case TSEN_VERSION:
-        return s->v121 ? 0x121 : 0x100;
+        return s->v121 ? 0x121 : s->v20 ? 0x200 : 0x100;
     default:
         channel = tsen_channel(s, &offset);
-        if (channel && s->v121 && offset == TSEN_CFG) {
-            return channel->regs[TSEN_CFG / 4] | ((channel->index + 8) << 16) |
+        if (channel && (s->v121 || s->v20) && offset == TSEN_CFG) {
+            unsigned adc_channel = channel->index + (s->v20 ? 12 : 8);
+
+            return channel->regs[TSEN_CFG / 4] | (adc_channel << 16) |
                    (timer_pending(&channel->timer) ? BIT(2) : 0);
         }
         return channel ? channel->regs[offset / 4] : 0;
@@ -225,18 +251,23 @@ static void tsen_write(void *opaque, hwaddr offset, uint64_t value,
         return;
     }
     if (offset == TSEN_CONTROL) {
-        s->control = value & (s->v121 ? 0x00030001 : 0x0033ff01);
+        s->control = value & (s->v121 ? 0x00030001 :
+                              s->v20 ? 0x0001ff01 : 0x0033ff01);
         tsen_clock_update(s, ClockUpdate);
         return;
     }
     if (offset == TSEN_IRQ) {
-        s->irq_enable = value & TSEN_IRQ_CHANNELS;
+        s->irq_enable = value & (s->v20 ? BIT(0) : TSEN_IRQ_CHANNELS);
         tsen_update_irq(s);
         return;
     }
     if (s->v121 && offset == TSEN_ACQ) {
         s->acquisition = value & TSEN_V121_ACQ_MASK;
         tsen_clock_update(s, ClockUpdate);
+        return;
+    }
+    if (s->v20 && offset == TSEN_CHANNEL_BASE + TSEN_OTP_THRESHOLD) {
+        s->otp_threshold = value & (TSEN_ALARM_ENABLE | TSEN_ADC_MASK);
         return;
     }
 
@@ -247,7 +278,7 @@ static void tsen_write(void *opaque, hwaddr offset, uint64_t value,
     reg = &channel->regs[offset / 4];
     switch (offset) {
     case TSEN_CFG:
-        *reg = value & (s->v121 ? 0x0800ff13 : 0x8800ff13);
+        *reg = value & (s->v121 || s->v20 ? 0x0800ff13 : 0x8800ff13);
         tsen_schedule(channel);
         break;
     case TSEN_INTERVAL:
@@ -259,16 +290,18 @@ static void tsen_write(void *opaque, hwaddr offset, uint64_t value,
         tsen_schedule(channel);
         break;
     case TSEN_CHANNEL_IRQ:
-        *reg = (*reg & (TSEN_IRQ_FLAGS | (s->v121 ? TSEN_ALARM_FLAGS : 0)) &
-                ~value) | (value & TSEN_IRQ_ENABLE);
+        *reg = (*reg & (TSEN_IRQ_FLAGS |
+                        (s->v121 || s->v20 ? TSEN_ALARM_FLAGS : 0) |
+                        (s->v20 ? TSEN_OTP_FLAG : 0)) & ~value) |
+               (value & (TSEN_IRQ_ENABLE | (s->v20 ? TSEN_OTP_MODE : 0)));
         tsen_update_irq(s);
         break;
     case TSEN_HIGH_ALARM:
     case TSEN_LOW_ALARM:
         *reg = value & 0x8fff0fff;
-        if (s->v121 && !(*reg & TSEN_ALARM_ENABLE)) {
+        if ((s->v121 || s->v20) && !(*reg & TSEN_ALARM_ENABLE)) {
             s->alarm_active[channel->index] &= ~BIT(offset == TSEN_LOW_ALARM);
-        } else if (!s->v121 && (*reg & TSEN_ALARM_ENABLE)) {
+        } else if (!s->v121 && !s->v20 && (*reg & TSEN_ALARM_ENABLE)) {
             qemu_log_mask(LOG_UNIMP, "artinchip-tsen: alarm thresholds\n");
         }
         break;
@@ -287,16 +320,17 @@ static void tsen_reset(Object *obj, ResetType type)
 {
     ArtInChipTSENState *s = ARTINCHIP_TSEN(obj);
 
-    s->control = 0;
+    s->control = s->v20 ? 0x2f00 : 0;
     s->irq_enable = 0;
     s->acquisition = 0x100;
+    s->otp_threshold = 0;
     memset(s->alarm_active, 0, sizeof(s->alarm_active));
     for (unsigned index = 0; index < TSEN_CHANNELS; index++) {
         TSENChannel *channel = &s->channels[index];
 
         timer_del(&channel->timer);
         memset(channel->regs, 0, sizeof(channel->regs));
-        if (s->v121) {
+        if (s->v121 || s->v20) {
             channel->regs[TSEN_CFG / 4] = 0x2f00;
             channel->regs[TSEN_INTERVAL / 4] = 0x016effff;
         }
@@ -337,8 +371,8 @@ static void tsen_realize(DeviceState *dev, Error **errp)
 {
     ArtInChipTSENState *s = ARTINCHIP_TSEN(dev);
 
-    if (s->v121) {
-        for (unsigned index = 0; index < TSEN_CHANNELS; index++) {
+    if (s->v121 || s->v20) {
+        for (unsigned index = 0; index < tsen_channel_count(s); index++) {
             g_autofree char *name = g_strdup_printf("channel%u-sample-code",
                                                   index);
 
@@ -393,6 +427,24 @@ static const VMStateDescription vmstate_tsen_v121 = {
     },
 };
 
+static bool tsen_v20_needed(void *opaque)
+{
+    return ARTINCHIP_TSEN(opaque)->v20;
+}
+
+static const VMStateDescription vmstate_tsen_v20 = {
+    .name = TYPE_ARTINCHIP_TSEN "/v20",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = tsen_v20_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(otp_threshold, ArtInChipTSENState),
+        VMSTATE_UINT16(sample_code[0], ArtInChipTSENState),
+        VMSTATE_UINT8(alarm_active[0], ArtInChipTSENState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_tsen = {
     .name = TYPE_ARTINCHIP_TSEN,
     .version_id = 1,
@@ -407,12 +459,13 @@ static const VMStateDescription vmstate_tsen = {
         VMSTATE_END_OF_LIST()
     },
     .subsections = (const VMStateDescription * const []) {
-        &vmstate_tsen_v121, NULL,
+        &vmstate_tsen_v121, &vmstate_tsen_v20, NULL,
     },
 };
 
 static const Property tsen_properties[] = {
     DEFINE_PROP_BOOL("v121", ArtInChipTSENState, v121, false),
+    DEFINE_PROP_BOOL("v20", ArtInChipTSENState, v20, false),
 };
 
 static void tsen_class_init(ObjectClass *klass, const void *data)
