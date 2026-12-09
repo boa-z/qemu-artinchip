@@ -11,6 +11,8 @@ riscv_ss.add(when: 'CONFIG_ARTINCHIP_D21X',
                             'artinchip_d21x_boot.c', 'artinchip_d21x_ddr_phy.c'))
 riscv_ss.add(when: 'CONFIG_ARTINCHIP_D13X',
              if_true: files('artinchip_d13x.c', 'artinchip_d13x_boards.c'))
+riscv_ss.add(when: 'CONFIG_ARTINCHIP_D12X',
+             if_true: files('artinchip_d12x.c', 'artinchip_d12x_boards.c'))
 riscv_ss.add(when: 'CONFIG_ARTINCHIP_D12P',
              if_true: files('artinchip_d12p.c', 'artinchip_d12p_boards.c'))
 riscv_ss.add(when: 'CONFIG_ARTINCHIP_D33X',

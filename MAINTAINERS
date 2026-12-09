@@ -1901,6 +1901,11 @@ F: tests/qtest/k230-wdt-test.c
 F: tests/qtest/k230-gsdma-test.c
 F: tests/qtest/k230-decomp-gzip-test.c
 
+ArtInChip D12x machines (downstream)
+S: Maintained
+F: hw/riscv/artinchip_d12x*.c
+F: include/hw/riscv/artinchip_d12x.h
+
 ArtInChip D12P machines (downstream)
 S: Odd Fixes
 F: docs/system/riscv/artinchip-d12p.rst
