@@ -50,6 +50,7 @@
 #define XSPI_OPI_ERROR BIT(22)
 #define LUT_WORDS 32
 #define FIFO_BYTES 64
+#define PSRAM_MODE_REGS 16
 
 OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipXSPIState, ARTINCHIP_XSPI)
 
@@ -68,7 +69,8 @@ struct ArtInChipXSPIState {
     uint32_t regs[0x90 / 4];
     uint32_t lut[LUT_WORDS];
     uint32_t active_lut[LUT_WORDS];
-    uint8_t mode[16][2];
+    uint8_t mode[PSRAM_MODE_REGS][2];
+    uint8_t mode_cs1[PSRAM_MODE_REGS][2];
     uint32_t device_id;
     bool lut_locked;
     bool psram_always_mapped;
@@ -182,6 +184,10 @@ static uint32_t xspi_transfer_data(ArtInChipXSPIState *s, bool write,
 
 static void xspi_transfer(ArtInChipXSPIState *s, unsigned sequence)
 {
+    bool cs1 = s->interleaved_psram_base != UINT64_MAX &&
+               !(s->regs[XSPI_CTL / 4] & XSPI_PARALLEL) &&
+               (s->regs[XSPI_TCR / 4] & XSPI_CS_SEL);
+    uint8_t (*mode)[2] = cs1 ? s->mode_cs1 : s->mode;
     unsigned address = s->regs[XSPI_ADDR / 4];
     unsigned command = UINT_MAX;
     unsigned address_bits = 0;
@@ -244,7 +250,7 @@ static void xspi_transfer(ArtInChipXSPIState *s, unsigned sequence)
 
     switch (command) {
     case 0xff:
-        memset(s->mode, 0, sizeof(s->mode));
+        memset(mode, 0, sizeof(s->mode));
         fifo8_reset(&s->tx);
         break;
     case 0xc0:
@@ -257,8 +263,8 @@ static void xspi_transfer(ArtInChipXSPIState *s, unsigned sequence)
              index++) {
             uint8_t value = fifo8_pop(&s->tx);
 
-            if (address < ARRAY_SIZE(s->mode) && index < 2) {
-                s->mode[address][index] = value;
+            if (address < PSRAM_MODE_REGS && index < 2) {
+                mode[address][index] = value;
             }
         }
         break;
@@ -274,8 +280,8 @@ static void xspi_transfer(ArtInChipXSPIState *s, unsigned sequence)
 
             if (address == 1 && index < 4) {
                 value = s->device_id >> (index * 8);
-            } else if (address < ARRAY_SIZE(s->mode) && index < 2) {
-                value = s->mode[address][index];
+            } else if (address < PSRAM_MODE_REGS && index < 2) {
+                value = mode[address][index];
             }
             fifo8_push(&s->rx, value);
         }
@@ -287,7 +293,7 @@ static void xspi_transfer(ArtInChipXSPIState *s, unsigned sequence)
         xspi_update_irq(s);
         return;
     }
-    *status |= XSPI_CS0_DONE;
+    *status |= cs1 ? XSPI_CS1_DONE : XSPI_CS0_DONE;
     xspi_update_irq(s);
 }
 
@@ -419,6 +425,7 @@ static void xspi_reset(Object *obj, ResetType type)
     memset(s->lut, 0, sizeof(s->lut));
     memset(s->active_lut, 0, sizeof(s->active_lut));
     memset(s->mode, 0, sizeof(s->mode));
+    memset(s->mode_cs1, 0, sizeof(s->mode_cs1));
     s->lut_locked = false;
     fifo8_reset(&s->tx);
     fifo8_reset(&s->rx);
@@ -476,6 +483,24 @@ static int xspi_post_load(void *opaque, int version)
     return 0;
 }
 
+static bool xspi_cs1_needed(void *opaque)
+{
+    ArtInChipXSPIState *s = opaque;
+
+    return s->interleaved_psram_base != UINT64_MAX;
+}
+
+static const VMStateDescription vmstate_xspi_cs1 = {
+    .name = TYPE_ARTINCHIP_XSPI "/cs1",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = xspi_cs1_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT8_2DARRAY(mode_cs1, ArtInChipXSPIState, PSRAM_MODE_REGS, 2),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_xspi = {
     .name = TYPE_ARTINCHIP_XSPI,
     .version_id = 1,
@@ -485,11 +510,15 @@ static const VMStateDescription vmstate_xspi = {
         VMSTATE_UINT32_ARRAY(regs, ArtInChipXSPIState, 0x90 / 4),
         VMSTATE_UINT32_ARRAY(lut, ArtInChipXSPIState, LUT_WORDS),
         VMSTATE_UINT32_ARRAY(active_lut, ArtInChipXSPIState, LUT_WORDS),
-        VMSTATE_UINT8_2DARRAY(mode, ArtInChipXSPIState, 16, 2),
+        VMSTATE_UINT8_2DARRAY(mode, ArtInChipXSPIState, PSRAM_MODE_REGS, 2),
         VMSTATE_BOOL(lut_locked, ArtInChipXSPIState),
         VMSTATE_FIFO8(rx, ArtInChipXSPIState),
         VMSTATE_FIFO8(tx, ArtInChipXSPIState),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_xspi_cs1,
+        NULL
     },
 };
 
