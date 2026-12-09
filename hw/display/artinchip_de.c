@@ -6,6 +6,7 @@
 #include "qemu/timer.h"
 #include "hw/core/irq.h"
 #include "hw/core/qdev-clock.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/display/artinchip_de.h"
 #include "migration/vmstate.h"
@@ -15,6 +16,9 @@
 #include "artinchip_pixel.h"
 
 /* D21x register layout, cross-checked with the Luban-Lite and Luban HALs. */
+#define DE_CONTROL          0x000
+#define DE_GAMMA_ENABLE     BIT(1)
+#define DE_CCM_ENABLE       BIT(2)
 #define DE_CONFIG_UPDATE    0x008
 #define DE_VIDEO_CTRL       0x020
 #define DE_VIDEO_SIZE       0x024
@@ -50,6 +54,13 @@
 #define DE_POLARITY         0x1f0
 #define DE_QOS_FIRST        0x880
 #define DE_QOS_LAST         0x890
+#define DE_CCM_FIRST        0x900
+#define DE_CCM_LAST         0x92c
+#define DE_CCM_WORDS        12
+#define DE_GAMMA_FIRST      0x940
+#define DE_GAMMA_LAST       0x9fc
+#define DE_GAMMA_POINTS     64
+#define DE_GAMMA_WORDS      (DE_GAMMA_POINTS / 4)
 #define DE_VBLANK           BIT(0)
 #define DE_UNDERFLOW        BIT(2)
 #define DE_IRQ_MASK         (DE_VBLANK | DE_UNDERFLOW)
@@ -74,6 +85,9 @@ struct ArtInChipDEState {
     uint32_t regs[DE_REG_COUNT];
     uint32_t active[DE_LAYER_WORDS];
     uint32_t scaler[DE_SCALER_WORDS];
+    uint32_t ccm[DE_CCM_WORDS];
+    uint32_t gamma[3][DE_GAMMA_WORDS];
+    bool color_correction;
     bool output_enabled;
     bool redraw;
 };
@@ -276,6 +290,62 @@ static bool de_draw_yuv(ArtInChipDEState *s, DisplaySurface *surface,
     return true;
 }
 
+static void de_correct_color(ArtInChipDEState *s, DisplaySurface *surface,
+                             unsigned width, unsigned height)
+{
+    uint32_t control = s->active[DE_CONTROL / 4];
+    int32_t ccm[3][4];
+    uint8_t gamma[3][256];
+
+    for (unsigned channel = 0; channel < 3; channel++) {
+        for (unsigned coeff = 0; coeff < 4; coeff++) {
+            ccm[channel][coeff] = sextract32(s->ccm[4 * channel + coeff],
+                                            0, coeff == 3 ? 9 : 12);
+        }
+        if (control & DE_GAMMA_ENABLE) {
+            const uint32_t *table = s->gamma[channel];
+
+            for (unsigned value = 0; value < 256; value++) {
+                unsigned index = value >> 2;
+                unsigned next = MIN(index + 1, DE_GAMMA_POINTS - 1);
+                unsigned fraction = value & 3;
+                unsigned low = extract32(table[index / 4], 8 * (index % 4), 8);
+                unsigned high = extract32(table[next / 4], 8 * (next % 4), 8);
+
+                gamma[channel][value] =
+                    (low * (4 - fraction) + high * fraction) / 4;
+            }
+        }
+    }
+    for (unsigned row = 0; row < height; row++) {
+        uint32_t *dst = (uint32_t *)(surface_data(surface) +
+                                     row * surface_stride(surface));
+
+        for (unsigned col = 0; col < width; col++) {
+            uint32_t pixel = dst[col];
+            int rgb[] = { extract32(pixel, 16, 8), extract32(pixel, 8, 8),
+                          extract32(pixel, 0, 8) };
+
+            dst[col] = 0;
+            for (unsigned channel = 0; channel < 3; channel++) {
+                int value = rgb[channel];
+
+                if (control & DE_CCM_ENABLE) {
+                    const int32_t *coeff = ccm[channel];
+
+                    value = ((coeff[0] * rgb[0] + coeff[1] * rgb[1] +
+                              coeff[2] * rgb[2]) >> 8) + coeff[3];
+                    value = CLAMP(value, 0, 255);
+                }
+                if (control & DE_GAMMA_ENABLE) {
+                    value = gamma[channel][value];
+                }
+                dst[col] |= (uint32_t)value << (16 - 8 * channel);
+            }
+        }
+    }
+}
+
 static bool de_scanout(ArtInChipDEState *s, bool blank)
 {
     uint32_t *regs = s->active;
@@ -343,6 +413,9 @@ static bool de_scanout(ArtInChipDEState *s, bool blank)
     }
     if (!s->output_enabled) {
         memset(surface_data(surface), 0, surface_stride(surface) * height);
+    } else if (s->color_correction &&
+               (regs[DE_CONTROL / 4] & (DE_CCM_ENABLE | DE_GAMMA_ENABLE))) {
+        de_correct_color(s, surface, width, height);
     }
     qemu_console_update(s->console, 0, 0, width, height);
     return ok;
@@ -448,6 +521,19 @@ static uint64_t de_read(void *opaque, hwaddr offset, unsigned size)
     if (!clock_is_enabled(s->bus_clock)) {
         return 0;
     }
+    if (s->color_correction) {
+        if (offset == DE_CONTROL) {
+            return s->regs[DE_CONTROL / 4];
+        }
+        if (offset >= DE_CCM_FIRST && offset <= DE_CCM_LAST) {
+            return s->ccm[(offset - DE_CCM_FIRST) / 4];
+        }
+        if (offset >= DE_GAMMA_FIRST && offset <= DE_GAMMA_LAST) {
+            unsigned index = (offset - DE_GAMMA_FIRST) / 4;
+
+            return s->gamma[index / DE_GAMMA_WORDS][index % DE_GAMMA_WORDS];
+        }
+    }
     if (offset == DE_IRQ_STATUS || offset == DE_CONFIG_UPDATE ||
         offset == DE_WB_CTRL || de_rw_register(offset)) {
         return s->regs[offset / 4];
@@ -462,6 +548,24 @@ static void de_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
 
     if (!clock_is_enabled(s->bus_clock)) {
         return;
+    }
+    if (s->color_correction) {
+        if (offset == DE_CONTROL) {
+            s->regs[DE_CONTROL / 4] = value & 7;
+            return;
+        }
+        if (offset >= DE_CCM_FIRST && offset <= DE_CCM_LAST) {
+            unsigned index = (offset - DE_CCM_FIRST) / 4;
+
+            s->ccm[index] = value & (index % 4 == 3 ? 0x1ff : 0xfff);
+            return;
+        }
+        if (offset >= DE_GAMMA_FIRST && offset <= DE_GAMMA_LAST) {
+            unsigned index = (offset - DE_GAMMA_FIRST) / 4;
+
+            s->gamma[index / DE_GAMMA_WORDS][index % DE_GAMMA_WORDS] = value;
+            return;
+        }
     }
     switch (offset) {
     case DE_CONFIG_UPDATE:
@@ -553,6 +657,9 @@ static void de_reset(Object *obj, ResetType type)
     memset(s->regs, 0, sizeof(s->regs));
     memset(s->active, 0, sizeof(s->active));
     memset(s->scaler, 0, sizeof(s->scaler));
+    memset(s->ccm, 0, sizeof(s->ccm));
+    memset(s->gamma, 0, sizeof(s->gamma));
+    s->ccm[0] = s->ccm[5] = s->ccm[10] = 0x100;
     de_schedule(s);
     de_update_irq(s);
 }
@@ -565,6 +672,23 @@ static int de_post_load(void *opaque, int version_id)
     de_update_irq(s);
     return 0;
 }
+
+static bool de_color_correction_needed(void *opaque)
+{
+    return ARTINCHIP_DE(opaque)->color_correction;
+}
+
+static const VMStateDescription de_vmstate_color_correction = {
+    .name = TYPE_ARTINCHIP_DE "/color-correction",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = de_color_correction_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_ARRAY(ccm, ArtInChipDEState, DE_CCM_WORDS),
+        VMSTATE_UINT32_2DARRAY(gamma, ArtInChipDEState, 3, DE_GAMMA_WORDS),
+        VMSTATE_END_OF_LIST()
+    },
+};
 
 static const VMStateDescription de_vmstate = {
     .name = TYPE_ARTINCHIP_DE,
@@ -580,6 +704,15 @@ static const VMStateDescription de_vmstate = {
         VMSTATE_UINT32_ARRAY_V(scaler, ArtInChipDEState, DE_SCALER_WORDS, 2),
         VMSTATE_END_OF_LIST()
     },
+    .subsections = (const VMStateDescription * const []) {
+        &de_vmstate_color_correction,
+        NULL,
+    },
+};
+
+static const Property de_properties[] = {
+    DEFINE_PROP_BOOL("color-correction", ArtInChipDEState,
+                     color_correction, false),
 };
 
 static void de_class_init(ObjectClass *klass, const void *data)
@@ -590,6 +723,7 @@ static void de_class_init(ObjectClass *klass, const void *data)
     dc->realize = de_realize;
     dc->user_creatable = false;
     dc->vmsd = &de_vmstate;
+    device_class_set_props(dc, de_properties);
     rc->phases.hold = de_reset;
 }
 
