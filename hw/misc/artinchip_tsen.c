@@ -60,6 +60,7 @@ struct ArtInChipTSENState {
     MemoryRegion mmio;
     Clock *clock;
     qemu_irq irq;
+    qemu_irq overtemp_reset;
     uint32_t control;
     uint32_t irq_enable;
     uint32_t acquisition;
@@ -169,6 +170,7 @@ static void tsen_sample(void *opaque)
             code > (s->otp_threshold & TSEN_ADC_MASK)) {
             *irq |= TSEN_OTP_FLAG;
             if ((*irq & TSEN_OTP_MODE) == TSEN_OTP_RESET) {
+                qemu_irq_pulse(s->overtemp_reset);
                 qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
             }
         }
@@ -361,6 +363,8 @@ static void tsen_init(Object *obj)
                       channel);
     }
     qdev_init_gpio_in_named(DEVICE(s), tsen_reset_in, "reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->overtemp_reset,
+                            "overtemp-reset", 1);
     memory_region_init_io(&s->mmio, obj, &tsen_ops, s, TYPE_ARTINCHIP_TSEN,
                           0x1000);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->mmio);

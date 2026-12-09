@@ -10,6 +10,7 @@
 #define WRI_FLAGS 0x000
 #define WRI_POR BIT(0)
 #define WRI_WATCHDOG BIT(10)
+#define WRI_OVERTEMP BIT(11)
 #define WRI_BOOT_INFO 0x100
 #define WRI_SYS_BAK 0x104
 #define WRI_VERSION 0xffc
@@ -103,12 +104,22 @@ static void artinchip_wri_watchdog(void *opaque, int index, int level)
     }
 }
 
+static void artinchip_wri_overtemp(void *opaque, int index, int level)
+{
+    ArtInChipWRIState *s = opaque;
+
+    if (level) {
+        s->flags |= WRI_OVERTEMP;
+    }
+}
+
 static void artinchip_wri_init(Object *obj)
 {
     ArtInChipWRIState *s = ARTINCHIP_WRI(obj);
 
     s->flags = WRI_POR;
     qdev_init_gpio_in_named(DEVICE(s), artinchip_wri_watchdog, "watchdog", 1);
+    qdev_init_gpio_in_named(DEVICE(s), artinchip_wri_overtemp, "overtemp", 1);
     memory_region_init_io(&s->mmio, obj, &artinchip_wri_ops, s,
                           TYPE_ARTINCHIP_WRI, 0x1000);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->mmio);

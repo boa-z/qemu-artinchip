@@ -283,6 +283,8 @@ static void d12x_realize(DeviceState *dev, Error **errp)
                                 qdev_get_gpio_in_named(de, "output-enable", 0));
     qdev_connect_gpio_out_named(soc_child(soc, "wdt"), "timeout", 0,
         qdev_get_gpio_in_named(soc_child(soc, "wri"), "watchdog", 0));
+    qdev_connect_gpio_out_named(soc_child(soc, "tsen"), "overtemp-reset", 0,
+        qdev_get_gpio_in_named(soc_child(soc, "wri"), "overtemp", 0));
     for (unsigned bank = 0; bank < 5; bank++) {
         sysbus_connect_irq(SYS_BUS_DEVICE(soc->gpio), bank,
                            qdev_get_gpio_in(clic, 68 + bank));
