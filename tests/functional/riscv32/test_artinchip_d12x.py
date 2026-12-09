@@ -21,13 +21,13 @@ class ArtInChipDemo68(QemuSystemTest):
 
     def test_erased_nor(self):
         self._setup_nor(0)
-        self.vm.add_args('-device', 'w25q128,bus=qspi0')
+        self.vm.add_args('-device', 'zb25vq128a,bus=qspi0')
         self.vm.launch()
         wait_for_console_pattern(self, 'Demo68 boot ROM: invalid PBP header')
 
     def test_erased_nor_pbp(self):
         self._setup_nor(0, run_pbp=True)
-        self.vm.add_args('-device', 'w25q128,bus=qspi0')
+        self.vm.add_args('-device', 'zb25vq128a,bus=qspi0')
         self.vm.launch()
         for marker in ('invalid PBP header', 'trying backup NOR PBP',
                        'invalid PBP header'):
@@ -37,7 +37,9 @@ class ArtInChipDemo68(QemuSystemTest):
     def _wait_for_shell(self):
         output = b''
         for marker in ('tinySPL (full)', 'FDT CRC32 verify OK.',
-                       'Board: demo68-nor', 'aic />'):
+                       'Board: demo68-nor', 'Flash ID: 0x5e4018',
+                       'Find a ZBIT flash chip. Size is 16777216 bytes.',
+                       'aic />'):
             output += wait_for_console_pattern(self, marker, 'CPU Exception')
         return output
 
@@ -63,7 +65,7 @@ class ArtInChipDemo68(QemuSystemTest):
         shutil.copyfile(image, nor)
         self._setup_nor(console, run_pbp=run_pbp)
         self.vm.add_args('-drive', f'if=none,format=raw,id=nor,file={nor}',
-                         '-device', 'w25q128,bus=qspi0,drive=nor')
+                         '-device', 'zb25vq128a,bus=qspi0,drive=nor')
         return Path(nor)
 
     def _wait_for_pbp_shell(self):

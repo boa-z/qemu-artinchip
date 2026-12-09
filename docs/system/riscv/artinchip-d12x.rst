@@ -32,7 +32,7 @@ For SDK image version 1.0.0, launch QEMU with::
     qemu-system-riscv32 -M artinchip-d12x-demo68-nor,boot-nor=on \
         -serial null -serial stdio \
         -drive "if=none,id=nor,format=raw,file=$stage/burner/d12x_demo68-nor_v1.0.0.bin" \
-        -device w25q128,bus=qspi0,drive=nor
+        -device zb25vq128a,bus=qspi0,drive=nor
 
 The fixture uses UART1 for the SPL and RT-Thread console. Use
 ``-serial stdio -serial null`` to display replacement ROM diagnostics
@@ -40,6 +40,14 @@ on UART0. By default the replacement ROM validates the unsigned NOR
 containers, stages the SPL resources in PSRAM and enters the SDK SPL.
 Guest NOR writes modify the raw image. Use a copy or add
 ``snapshot=on`` to the NOR drive for a disposable session.
+
+The Demo68 schematic specifies a Zbit ZB25VQ128ASIG on QSPI0. The
+``zb25vq128a`` device exposes the SDK's ``5e 40 18`` JEDEC ID, the
+datasheet's SFDP header and basic parameter table, and the status
+register 2 Quad Enable bit. Its erase geometry is 4, 32 and 64 KiB.
+The SDK regression checks that RT-Thread identifies the Zbit device and
+its 16 MiB capacity through SFDP. Existing launch commands can still
+attach ``w25q128`` for the previous flash configuration.
 
 Original PBP cold boot
 ----------------------
@@ -186,10 +194,9 @@ to check QSPI writes, reads and XIP, plus interrupt, clock and reset behavior.
 Open hardware checks
 --------------------
 
-* NOR SFDP. The stock ROM/SPL boot trace includes command ``0x5a`` on
-  the emulated ``w25q128``. Winbond parts with the same JEDEC ID can have
-  different SFDP support. A board part number or a flash dump is needed
-  to select the correct parameter table.
+* NOR SFDP. The Zbit model follows the schematic and the published SFDP
+  tables. A physical Demo68 read of JEDEC ID and SFDP would confirm the
+  populated part and parameter bytes for a particular board revision.
 * AHBCFG. The SDK identifies ``0x104fe000`` as the register base. A
   register map and reset values are still needed to model guest access.
 * XSPI. The stock firmware exercises mapped PSRAM. The indirect OPI model
@@ -227,3 +234,4 @@ Hardware references
 * `Display engine register reference <https://aicdoc.artinchip.com/topics/ic/de/de-register_2-1.html>`__
 * `Demo68 reference board <https://aicdoc.artinchip.com/topics/product/d12x-demo-v1.html>`__
 * `Demo68 schematic <https://aicdoc.artinchip.com/out/downloads/D12x-DEMO-V1-0.pdf>`__
+* `Zbit ZB25VQ128A datasheet <https://www.onwaytech.com/static/upload/datasheet/ZB25VQ128AWEG.pdf>`__
