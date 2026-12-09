@@ -179,6 +179,8 @@ Indirect OPI data commands access the same PSRAM as the CPU window.
 In parallel mode CS0 holds the even bytes and CS1 holds the odd bytes.
 An indirect single-channel command accesses only the selected byte lane.
 QTest checks both modes, transfer completion and FIFO underflow.
+The cold-start QTest checks LUT lock readback and verifies that editing the
+LUT changes the XIP window only after the update strobe.
 Single-channel mode register commands keep separate CS0 and CS1 state.
 QTest follows the SDK's per-chip initialization pattern, migrates both banks,
 and verifies that resetting CS1 preserves CS0's mode register and reports

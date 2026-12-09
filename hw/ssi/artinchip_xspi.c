@@ -25,6 +25,8 @@
 #define XSPI_ADDR 0x34
 #define XSPI_LUT_LOCK 0x54
 #define XSPI_LUT_UPDATE 0x58
+#define XSPI_LUT_LOCKED 1
+#define XSPI_LUT_UNLOCKED 2
 #define XSPI_LUT 0x100
 #define XSPI_VERSION 0xffc
 #define XSPI_EN BIT(0)
@@ -310,6 +312,8 @@ static uint64_t xspi_read(void *opaque, hwaddr offset, unsigned size)
         return 0;
     case XSPI_FIFO_STATUS:
         return fifo8_num_used(&s->rx) | (fifo8_num_used(&s->tx) << 16);
+    case XSPI_LUT_LOCK:
+        return s->lut_locked ? XSPI_LUT_LOCKED : XSPI_LUT_UNLOCKED;
     case XSPI_LUT ... XSPI_LUT + (LUT_WORDS - 1) * 4:
         return s->lut[(offset - XSPI_LUT) / 4];
     case ARTINCHIP_XSPI_RX:
@@ -369,8 +373,9 @@ static void xspi_write(void *opaque, hwaddr offset, uint64_t value,
         }
         break;
     case XSPI_LUT_LOCK:
-        if (value == 1 || value == 2) {
-            s->lut_locked = value == 1;
+        value &= 3;
+        if (value == XSPI_LUT_LOCKED || value == XSPI_LUT_UNLOCKED) {
+            s->lut_locked = value == XSPI_LUT_LOCKED;
         }
         break;
     case XSPI_LUT_UPDATE:
