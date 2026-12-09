@@ -150,11 +150,15 @@ def run_tests(source, build, arch, family, cases, env):
             raise
     print(output, end='', flush=True)
     expected = sorted(f'test_artinchip_{family}.{case}' for case in cases)
-    passed = re.findall(r'^ok \d+ (\S+)[ \t]*$', output, re.MULTILINE)
-    plans = re.findall(r'^1\.\.(\d+)[ \t]*$', output, re.MULTILINE)
-    return (process.returncode == 0 and sorted(passed) == expected
-            and plans == [str(len(cases))]
-            and not re.search(r'^(?:not ok\b|Bail out!)', output, re.MULTILINE))
+    results = re.findall(r'^(?:ok\b|not ok\b).*$', output, re.MULTILINE)
+    passed = re.findall(r'^ok (\d+) (\S+)[ \t]*$', output, re.MULTILINE)
+    plans = re.findall(r'^1\.\..*$', output, re.MULTILINE)
+    return (process.returncode == 0 and len(results) == len(passed)
+            and sorted(name for _, name in passed) == expected
+            and [number for number, _ in passed] ==
+                [str(number) for number in range(1, len(cases) + 1)]
+            and [plan.rstrip() for plan in plans] == [f'1..{len(cases)}']
+            and not re.search(r'^Bail out!', output, re.MULTILINE))
 
 
 def main():

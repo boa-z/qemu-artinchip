@@ -66,6 +66,7 @@ jobs:
           FIRMWARE_TAG: ${{ vars.ARTINCHIP_FIRMWARE_TAG }}
           MANIFEST_SHA256: ${{ vars.ARTINCHIP_FIRMWARE_MANIFEST_SHA256 }}
         run: |
+          export -n FIRMWARE_READ_TOKEN
           if [[ ! "$FIRMWARE_REPO" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ ||
                 -z "$FIRMWARE_TAG" || ! "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
             echo '::error::Release tests require a firmware repository, tag and pinned manifest SHA-256.'

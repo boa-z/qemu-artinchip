@@ -216,15 +216,20 @@ system emulators and a manifest of the raw firmware backends::
 
 Use ``--family d12x`` for a focused run. Without a family argument the
 runner checks all five families, verifies each image's SHA-256, and fails
-on a missing image, test skip, or failed boot. Image paths are relative
-to the manifest directory or absolute. Use a RISC-V bare-metal toolchain
-for the tests that build guest ROMs. Record the QEMU revision, manifest
-and test output with the release. The manifest uses this layout::
+on a missing image, test skip, or failed case. Keep the unpacked images
+beside the manifest under their canonical names. Use a RISC-V bare-metal
+toolchain for the tests that build guest ROMs. For Demo68, enable the
+JPEG backend and install mtools for the scanout and SD file tests.
+Run one suite at a time per build directory because functional tests
+reuse their scratch paths. Record the QEMU revision, manifest and test
+output with the release. The manifest uses this layout::
 
     {
       "QEMU_TEST_D12X_NOR": {
-        "path": "riscv32-demo68-nor.raw",
+        "path": "riscv32-d12x_nor.raw",
+        "size": 16777216,
         "sha256": "e134cd85c2d3b4f76789172d8dc2779a6ab1f45bfe0ae9263d3c1b7bd0a8907c",
+        "sdk_repo": "https://gitee.com/artinchip/luban-lite",
         "sdk_revision": "90a740fe9c1b663ea52ec3f7e1af35acde200aea",
         "defconfig": "d12x_demo68-nor_rt-thread_helloworld_defconfig",
         "conversion": "SDK tools/scripts/mk_image.py --burner at sdk_revision"
@@ -232,13 +237,15 @@ and test output with the release. The manifest uses this layout::
     }
 
 Use the asset keys in ``scripts/artinchip-sdk-regression.py`` for the
-other boards. For hosted runs, put the same manifest and Zstandard
-archives in a tagged release in a firmware asset repository. Name the
-raw images ``riscv32-<board>.raw`` or ``riscv64-<board>.raw`` and store
-their relative paths in the manifest. Compress each with
-``zstd <raw-image>`` and upload the resulting ``.raw.zst`` files. The
-workflow downloads only the relevant architecture and unpacks sparse
-disk images before verifying the raw SHA-256 hashes.
+other boards. Run ``python3 scripts/artinchip-sdk-regression.py
+release-dir inputs.json --pack`` to generate the manifest and Zstandard
+archives. The pack input uses the same keys and SDK metadata with paths to
+the built raw images. The packager calculates their sizes and hashes.
+After reviewing the rights for the complete media, upload the manifest
+and archives to a tagged release in the firmware asset repository. The
+workflow downloads the manifest and archives for the relevant architecture,
+verifies the pinned manifest hash and unpacks sparse disk images before
+verifying the raw image hashes.
 
 Set the QEMU repository variables ``ARTINCHIP_FIRMWARE_REPO`` to the
 asset repository's ``owner/name``, ``ARTINCHIP_FIRMWARE_TAG`` to the
@@ -246,7 +253,7 @@ fixture release's tag, and ``ARTINCHIP_FIRMWARE_MANIFEST_SHA256`` to the
 SHA-256 of the manifest file. If the asset repository is private, set
 ``ARTINCHIP_FIRMWARE_TOKEN`` to a credential with read-only contents
 access to that repository. The SDK step runs for the development branch
-on pushes or manual dispatch once the asset repository is configured.
+on pushes or manual dispatch and fails if the asset settings are missing.
 The workflow uploads test logs with a 14-day retention period. Keep SDK
 backends in the asset repository and advance the tag and pinned manifest
 hash together when updating fixtures.
