@@ -568,6 +568,7 @@ static void ve_finish(void *opaque)
     }
     s->png[PNG_STATUS / 4] |= status;
     s->png[PNG_IN_VALID / 4] &= ~PNG_VALID;
+    s->png[PNG_COUNTER / 4] += clock_ns_to_ticks(s->clock, VE_JOB_NS);
     s->pending = false;
     trace_artinchip_ve_png_finish(status, s->png[PNG_OUT_ADDR / 4],
                                  s->png[PNG_OUT_COUNT / 4]);
@@ -950,6 +951,9 @@ static uint64_t ve_read(void *opaque, hwaddr offset, unsigned size)
     if (offset == VE_VERSION) {
         return s->version;
     }
+    if (s->version == 0x400 && offset == VE_PNG_BASE + PNG_COUNTER) {
+        return s->png[PNG_COUNTER / 4];
+    }
     if (s->v30) {
         hwaddr canonical = HWADDR_MAX;
 
@@ -1018,7 +1022,7 @@ static uint64_t ve_read(void *opaque, hwaddr offset, unsigned size)
     if ((s->version == 0x501 && reg == PNG_ERROR_STATE) ||
         ve_png_rw(reg, s->v30) || reg <= PNG_START || reg == PNG_OUT_COUNT ||
         reg == PNG_CHECKSUM || reg == PNG_IN_VALID || reg == PNG_STATE ||
-        reg == PNG_CONSUMED_BITS || reg == PNG_RESET) {
+        reg == PNG_CONSUMED_BITS || reg == PNG_COUNTER || reg == PNG_RESET) {
         return s->png[reg / 4];
     }
 unimplemented:
@@ -1202,6 +1206,7 @@ static void ve_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
             }
             s->png[PNG_OUT_COUNT / 4] = 0;
             s->png[PNG_CHECKSUM / 4] = 0;
+            s->png[PNG_COUNTER / 4] = 0;
         }
         return;
     case PNG_IN_VALID:
