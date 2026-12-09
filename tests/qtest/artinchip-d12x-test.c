@@ -57,9 +57,47 @@ static void test_memory(void)
 static void test_cold_psram_window(void)
 {
     QTestState *qts = qtest_init(MACHINE ",boot-nor=on,run-pbp=on");
+    const uint32_t opi = BIT(5) | BIT(0);
+    const uint32_t xip = BIT(2);
+    const uint32_t lock = XSPI_BASE + 0x54;
+    const uint32_t update = XSPI_BASE + 0x58;
+    const uint32_t write_lut = XSPI_BASE + 0x104;
+    const uint32_t read_lut = XSPI_BASE + 0x144;
+    const uint32_t write_instruction = 0x43025301;
 
     qtest_writel(qts, SRC, 0x12345678);
     g_assert_cmphex(qtest_readl(qts, SRC), ==, 0);
+
+    qtest_writel(qts, CMU_BASE + 0x45c, CMU_MODULE);
+    g_assert_cmphex(qtest_readl(qts, lock), ==, 2);
+    qtest_writel(qts, write_lut, write_instruction);
+    qtest_writel(qts, read_lut, 0x43065702);
+    qtest_writel(qts, XSPI_BASE, opi | xip);
+    g_assert_cmphex(qtest_readl(qts, SRC), ==, 0);
+
+    qtest_writel(qts, XSPI_BASE, opi);
+    qtest_writel(qts, update, 1);
+    g_assert_cmphex(qtest_readl(qts, update), ==, 0);
+    qtest_writel(qts, lock, BIT(31) | 1);
+    g_assert_cmphex(qtest_readl(qts, lock), ==, 1);
+    qtest_writel(qts, write_lut, 0);
+    g_assert_cmphex(qtest_readl(qts, write_lut), ==, write_instruction);
+
+    qtest_writel(qts, XSPI_BASE, opi | xip);
+    qtest_writel(qts, SRC, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, SRC), ==, 0x12345678);
+    qtest_writel(qts, lock, 2);
+    qtest_writel(qts, write_lut, 0);
+    g_assert_cmphex(qtest_readl(qts, write_lut), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SRC), ==, 0x12345678);
+    qtest_writel(qts, update, 1);
+    g_assert_cmphex(qtest_readl(qts, SRC), ==, 0);
+
+    qtest_writel(qts, lock, 1);
+    qtest_system_reset(qts);
+    qtest_writel(qts, CMU_BASE + 0x45c, CMU_MODULE);
+    g_assert_cmphex(qtest_readl(qts, lock), ==, 2);
+    g_assert_cmphex(qtest_readl(qts, read_lut), ==, 0);
     qtest_quit(qts);
 }
 
