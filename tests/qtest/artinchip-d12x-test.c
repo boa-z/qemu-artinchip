@@ -272,6 +272,28 @@ static void test_pwm_pinmux(void)
     qtest_quit(qts);
 }
 
+#ifdef CONFIG_PIXMAN
+static void assert_display(QTestState *qts, const char *header,
+                           const uint8_t *pixels, size_t count)
+{
+    g_autofree char *filename = NULL;
+    g_autofree char *image = NULL;
+    size_t header_len = strlen(header);
+    size_t length;
+    int fd = g_file_open_tmp("demo68-display-XXXXXX", &filename, NULL);
+
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    qtest_qmp_assert_success(qts, "{'execute':'screendump',"
+                            "'arguments': {'filename': %s}}", filename);
+    g_assert_true(g_file_get_contents(filename, &image, &length, NULL));
+    g_assert_cmpint(unlink(filename), ==, 0);
+    g_assert_cmpuint(length, ==, header_len + count);
+    g_assert_cmpmem(image, header_len, header, header_len);
+    g_assert_cmpmem(image + header_len, count, pixels, count);
+}
+#endif
+
 static void test_de_color_correction(void)
 {
     const uint32_t size = (1 << 16) | 2;
@@ -282,6 +304,8 @@ static void test_de_color_correction(void)
     qtest_writel(qts, GPIOA_BASE + 0x480 + 13 * 4, BIT(17) | 1);
     qtest_writel(qts, GPIOA_BASE + 0x404, BIT(13));
     qtest_writel(qts, RGB_BASE, 1);
+    g_assert_cmphex(qtest_readl(qts, DE_BASE + 0x010), ==, 0x102);
+    g_assert_cmphex(qtest_readl(qts, DE_BASE + 0x00c), ==, 0);
     g_assert_cmphex(qtest_readl(qts, DE_BASE + 0x900), ==, 0x100);
     qtest_writel(qts, DE_BASE + 0x904, 0x100);
     qtest_writel(qts, DE_BASE + 0x90c, -29);
@@ -302,21 +326,21 @@ static void test_de_color_correction(void)
 #ifdef CONFIG_PIXMAN
     static const char header[] = "P6\n2 1\n255\n";
     static const uint8_t pixels[] = { 60, 11, 225, 60, 11, 225 };
-    g_autofree char *filename = NULL;
-    g_autofree char *image = NULL;
-    size_t length;
-    int fd = g_file_open_tmp("demo68-display-XXXXXX", &filename, NULL);
+    static const uint8_t reduced[] = { 57, 8, 231, 57, 8, 231 };
 
-    g_assert_cmpint(fd, >=, 0);
-    close(fd);
-    qtest_qmp_assert_success(qts, "{'execute':'screendump',"
-                            "'arguments': {'filename': %s}}", filename);
-    g_assert_true(g_file_get_contents(filename, &image, &length, NULL));
-    g_assert_cmpint(unlink(filename), ==, 0);
-    g_assert_cmpuint(length, ==, sizeof(header) - 1 + sizeof(pixels));
-    g_assert_cmpmem(image, sizeof(header) - 1, header, sizeof(header) - 1);
-    g_assert_cmpmem(image + sizeof(header) - 1, sizeof(pixels),
-                    pixels, sizeof(pixels));
+    assert_display(qts, header, pixels, sizeof(pixels));
+#endif
+    qtest_writel(qts, DE_BASE + 0x008, 0);
+    qtest_writel(qts, DE_BASE + 0x00c, 0xfffefdfe);
+    g_assert_cmphex(qtest_readl(qts, DE_BASE + 0x00c), ==, 0x020102);
+    qtest_clock_step(qts, 1000000);
+#ifdef CONFIG_PIXMAN
+    assert_display(qts, header, pixels, sizeof(pixels));
+#endif
+    qtest_writel(qts, DE_BASE + 0x008, 1);
+    qtest_clock_step(qts, 1000000);
+#ifdef CONFIG_PIXMAN
+    assert_display(qts, header, reduced, sizeof(reduced));
 #endif
 
     qtest_quit(qts);

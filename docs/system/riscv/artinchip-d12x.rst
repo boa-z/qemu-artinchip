@@ -94,7 +94,9 @@ on PC7. CIR receiver noise filtering and hardware FIFO behavior have yet
 to be compared with silicon or an SDK infrared workload.
 The display engine applies the SDK-programmed color correction matrix
 and Gamma lookup tables to composed RGB pixels. The RGB output QTest
-checks the signed matrix offsets, clamping, and Gamma interpolation.
+checks the signed matrix offsets, clamping, Gamma interpolation, and the
+5- and 6-bit output depth fields after a configuration update. The console
+expands the quantized output back to 8-bit RGB for display.
 The VE counts PNG decoder cycles using its virtual job duration and exposes
 the counter through the legacy address read by the SDK.
 The UART exposes the RS485 configuration registers used by the SDK. The
