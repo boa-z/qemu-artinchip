@@ -1,0 +1,154 @@
+#include "qemu/osdep.h"
+#include "qemu/bitops.h"
+#include "libqtest.h"
+
+#define MACHINE "-M artinchip-d12x-demo68-nor"
+#define CLIC_IP(irq) (0x20801000 + 4 * (irq))
+#define CMU_BASE 0x18020000
+#define CMU_BUS (BIT(12) | BIT(13))
+#define CMU_MODULE (CMU_BUS | BIT(8))
+#define DMA_BASE 0x10000000
+#define I2C0_BASE 0x19220000
+#define I2C_DATA (I2C0_BASE + 0x10)
+#define GPIOA_BASE 0x18700000
+#define VE_BASE 0x18c00000
+#define WRI_BASE 0x1900f000
+#define MTOP_BASE 0x184ff000
+#define SRC 0x40001000
+#define DST 0x40001200
+#define TASK 0x40001400
+
+static void test_memory(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, 0x30047ffc, 0x12345678);
+    qtest_writel(qts, 0x407ffffc, 0x89abcdef);
+    qtest_writel(qts, 0x30048000, 0xfedcba98);
+    qtest_writel(qts, 0x40800000, 0xfedcba98);
+    g_assert_cmphex(qtest_readl(qts, 0x30047ffc), ==, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, 0x407ffffc), ==, 0x89abcdef);
+    g_assert_cmphex(qtest_readl(qts, 0x30048000), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, 0x40800000), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, 0x20800004) & 0x1fff, ==, 96);
+    qtest_quit(qts);
+}
+
+static void test_dma_mtop(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU_BASE + 0x410, CMU_BUS);
+    qtest_writel(qts, CMU_BASE + 0x81c, CMU_BUS);
+    qtest_writel(qts, DMA_BASE + 0x20, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, DMA_BASE + 0x20), ==, BIT(27));
+    qtest_writel(qts, DMA_BASE + 0x208, TASK);
+    g_assert_cmphex(qtest_readl(qts, DMA_BASE + 0x208), ==, 0);
+    qtest_writel(qts, MTOP_BASE + 4, 24000);
+    qtest_writel(qts, MTOP_BASE + 8, 1);
+    qtest_writel(qts, MTOP_BASE, 1);
+    qtest_writel(qts, SRC, 0x11223344);
+    qtest_writel(qts, TASK, 0);
+    qtest_writel(qts, TASK + 4, SRC);
+    qtest_writel(qts, TASK + 8, DST);
+    qtest_writel(qts, TASK + 12, 4);
+    qtest_writel(qts, TASK + 16, 0);
+    qtest_writel(qts, TASK + 20, 0xfffff800);
+    qtest_writel(qts, DMA_BASE, BIT(2));
+    qtest_writel(qts, DMA_BASE + 0x108, TASK);
+    qtest_writel(qts, DMA_BASE + 0x100, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, DST), ==, 0x11223344);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(32)), ==, 1);
+    qtest_writel(qts, DMA_BASE + 0x10, 0xf);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(32)), ==, 0);
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, MTOP_BASE + 0x320), ==, 4);
+    g_assert_cmphex(qtest_readl(qts, MTOP_BASE + 0x324), ==, 24 + 4);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(51)), ==, 1);
+    qtest_writel(qts, MTOP_BASE + 0xc, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(51)), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_touch(void)
+{
+    static const uint8_t id[] = { '9', '1', '1', 0 };
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, I2C0_BASE, 0x53);
+    g_assert_cmphex(qtest_readl(qts, I2C0_BASE), ==, 0);
+    qtest_writel(qts, CMU_BASE + 0x960, CMU_BUS);
+    qtest_writel(qts, I2C0_BASE, 0x53);
+    qtest_writel(qts, I2C0_BASE + 4, 0x5d);
+    qtest_writel(qts, I2C0_BASE + 0x48, 1);
+    qtest_writel(qts, I2C_DATA, 0x81);
+    qtest_writel(qts, I2C_DATA, 0x40);
+    for (unsigned index = 0; index < ARRAY_SIZE(id); index++) {
+        qtest_writel(qts, I2C_DATA, BIT(8) |
+                     (index == 0 ? BIT(10) : 0) |
+                     (index == ARRAY_SIZE(id) - 1 ? BIT(9) : 0));
+        g_assert_cmphex(qtest_readb(qts, I2C_DATA), ==, id[index]);
+    }
+    qtest_writel(qts, GPIOA_BASE + 0x80 + 11 * 4, 0x10001);
+    qtest_writel(qts, GPIOA_BASE + 8, BIT(11));
+    qtest_qmp_assert_success(qts,
+        "{'execute':'input-send-event','arguments':{'events':["
+        "{'type':'abs','data':{'axis':'x','value':8192}},"
+        "{'type':'abs','data':{'axis':'y','value':16384}},"
+        "{'type':'btn','data':{'button':'left','down':true}}]}}");
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 0xc), ==, BIT(11));
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(68)), ==, 1);
+    qtest_writel(qts, CMU_BASE + 0x960, BIT(12));
+    qtest_writel(qts, CMU_BASE + 0x960, CMU_BUS);
+    g_assert_cmphex(qtest_readl(qts, I2C0_BASE + 0x48), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_ve_clock_reset(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_writel(qts, CMU_BASE + 0x800, CMU_BUS);
+    qtest_writel(qts, 0x18000164, 1);
+    g_assert_cmphex(qtest_readl(qts, 0x18000164), ==, 0);
+    qtest_writel(qts, 0x18000164, 0xa1c00001);
+    g_assert_cmphex(qtest_readl(qts, 0x18000164), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, VE_BASE + 0xfc), ==, 0);
+    qtest_writel(qts, CMU_BASE + 0x8c8, CMU_MODULE);
+    g_assert_cmphex(qtest_readl(qts, VE_BASE + 0xfc), ==, 0x400);
+    qtest_writel(qts, VE_BASE + 0x134, DST);
+    g_assert_cmphex(qtest_readl(qts, VE_BASE + 0x134), ==, DST);
+    qtest_writel(qts, CMU_BASE + 0x8c8, CMU_MODULE & ~BIT(13));
+    qtest_writel(qts, CMU_BASE + 0x8c8, CMU_MODULE);
+    g_assert_cmphex(qtest_readl(qts, VE_BASE + 0x134), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_watchdog(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+
+    g_assert_cmphex(qtest_readl(qts, WRI_BASE), ==, 1);
+    qtest_writel(qts, WRI_BASE, 1);
+    qtest_writel(qts, WRI_BASE + 0x100, 0x12345678);
+    qtest_writel(qts, 0x19000048, 7);
+    qtest_writel(qts, 0x19000000, 1);
+    qtest_clock_step(qts, 8 * 31250);
+    qtest_qmp_eventwait(qts, "WATCHDOG");
+    qtest_qmp_eventwait(qts, "RESET");
+    g_assert_cmphex(qtest_readl(qts, WRI_BASE), ==, BIT(10));
+    g_assert_cmphex(qtest_readl(qts, WRI_BASE + 0x100), ==, 0x12345678);
+    qtest_quit(qts);
+}
+
+int main(int argc, char **argv)
+{
+    g_test_init(&argc, &argv, NULL);
+    qtest_add_func("/artinchip-d12x/memory", test_memory);
+    qtest_add_func("/artinchip-d12x/dma-mtop", test_dma_mtop);
+    qtest_add_func("/artinchip-d12x/touch", test_touch);
+    qtest_add_func("/artinchip-d12x/ve-clock-reset", test_ve_clock_reset);
+    qtest_add_func("/artinchip-d12x/watchdog", test_watchdog);
+    return g_test_run();
+}

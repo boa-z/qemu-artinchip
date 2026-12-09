@@ -2,6 +2,7 @@
 
 tests_riscv32_system_quick = [
   'artinchip_d12p',
+  'artinchip_d12x',
   'artinchip_d13x',
   'migration',
   'opensbi',

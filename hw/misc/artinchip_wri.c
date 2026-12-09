@@ -13,6 +13,7 @@
 #define WRI_BOOT_INFO 0x100
 #define WRI_SYS_BAK 0x104
 #define WRI_VERSION 0xffc
+#define WRI_VERSION_12 0x102
 #define WRI_VERSION_16 0x106
 #define WRI_VERSION_21 0x201
 #define WRI_SYS_BAK_END 0x140
@@ -29,6 +30,11 @@ struct ArtInChipWRIState {
     uint32_t sys_bak_v21[(WRI_SYS_BAK_END - WRI_SYS_BAK) / 4];
 };
 
+static bool artinchip_wri_has_legacy_boot_info(const ArtInChipWRIState *s)
+{
+    return s->version == WRI_VERSION_12 || s->version == WRI_VERSION_16;
+}
+
 static uint64_t artinchip_wri_read(void *opaque, hwaddr offset, unsigned size)
 {
     ArtInChipWRIState *s = opaque;
@@ -39,7 +45,8 @@ static uint64_t artinchip_wri_read(void *opaque, hwaddr offset, unsigned size)
     case WRI_VERSION:
         return s->version;
     case WRI_BOOT_INFO:
-        if (s->version == WRI_VERSION_16 || s->version == WRI_VERSION_21) {
+        if (artinchip_wri_has_legacy_boot_info(s) ||
+            s->version == WRI_VERSION_21) {
             return s->boot_info;
         }
         break;
@@ -47,7 +54,7 @@ static uint64_t artinchip_wri_read(void *opaque, hwaddr offset, unsigned size)
         if (s->version == WRI_VERSION_21) {
             return s->sys_bak_v21[(offset - WRI_SYS_BAK) / 4];
         }
-        if (s->version == WRI_VERSION_16 && offset == WRI_SYS_BAK) {
+        if (artinchip_wri_has_legacy_boot_info(s) && offset == WRI_SYS_BAK) {
             return s->sys_bak;
         }
         break;
@@ -64,9 +71,10 @@ static void artinchip_wri_write(void *opaque, hwaddr offset, uint64_t value,
 
     if (offset == WRI_FLAGS) {
         s->flags &= ~value;
-    } else if (s->version == WRI_VERSION_16 && offset == WRI_BOOT_INFO) {
+    } else if (offset == WRI_BOOT_INFO &&
+               artinchip_wri_has_legacy_boot_info(s)) {
         s->boot_info = value;
-    } else if (s->version == WRI_VERSION_16 && offset == WRI_SYS_BAK) {
+    } else if (artinchip_wri_has_legacy_boot_info(s) && offset == WRI_SYS_BAK) {
         s->sys_bak = value;
     } else if (s->version == WRI_VERSION_21 && offset == WRI_BOOT_INFO) {
         s->boot_info = value & 0xff;
@@ -108,7 +116,7 @@ static void artinchip_wri_init(Object *obj)
 
 static bool artinchip_wri_v16_needed(void *opaque)
 {
-    return ARTINCHIP_WRI(opaque)->version == WRI_VERSION_16;
+    return artinchip_wri_has_legacy_boot_info(ARTINCHIP_WRI(opaque));
 }
 
 static const VMStateDescription vmstate_artinchip_wri_v16 = {

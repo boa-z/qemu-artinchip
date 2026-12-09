@@ -1,0 +1,75 @@
+import os
+from pathlib import Path
+import shutil
+import time
+
+from qemu_test import QemuSystemTest
+from qemu_test import exec_command_and_wait_for_pattern
+from qemu_test import wait_for_console_pattern
+
+
+class ArtInChipDemo68(QemuSystemTest):
+    def _setup_nor(self, console):
+        self.set_machine('artinchip-d12x-demo68-nor')
+        self.require_accelerator('tcg')
+        self.vm.add_args('-machine', 'boot-nor=on')
+        self.vm.set_console(console_index=console)
+
+    def test_erased_nor(self):
+        self._setup_nor(0)
+        self.vm.add_args('-device', 'w25q128,bus=qspi0')
+        self.vm.launch()
+        wait_for_console_pattern(self, 'Demo68 boot ROM: invalid PBP header')
+
+    def _wait_for_shell(self):
+        for marker in ('tinySPL (full)', 'FDT CRC32 verify OK.',
+                       'Board: demo68-nor', 'aic />'):
+            wait_for_console_pattern(self, marker, 'CPU Exception')
+
+    def _check_display(self):
+        frame = Path(self.scratch_file('demo68.ppm'))
+        header = b'P6\n480 272\n255\n'
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            self.vm.cmd('screendump', filename=str(frame))
+            image = frame.read_bytes()
+            if (image.startswith(header) and
+                    len(image) == len(header) + 480 * 272 * 3 and
+                    len(set(image[len(header):])) > 8):
+                return
+            time.sleep(0.1)
+        self.fail('Demo68 did not render a non-uniform 480x272 framebuffer')
+
+    def test_sdk_nor(self):
+        image = os.getenv('QEMU_TEST_D12X_NOR')
+        if not image:
+            self.skipTest('Set QEMU_TEST_D12X_NOR to the SDK NOR burner image')
+        nor = self.scratch_file('demo68-nor.raw')
+        shutil.copyfile(image, nor)
+        self._setup_nor(1)
+        self.vm.add_args('-drive', f'if=none,format=raw,id=nor,file={nor}',
+                         '-device', 'w25q128,bus=qspi0,drive=nor')
+        self.vm.launch()
+        self._wait_for_shell()
+        self._check_display()
+        exec_command_and_wait_for_pattern(self, 'ls /rodata', 'lvgl_data')
+        exec_command_and_wait_for_pattern(self, 'cat /data/readme.txt',
+                                          'This is a file that stored in /data')
+        exec_command_and_wait_for_pattern(self, 'test_dma_memcpy 4096',
+                                          'DMA test succeed!',
+                                          'DMA test fail!')
+        exec_command_and_wait_for_pattern(self, 'test_can can0 123#11.22.33',
+                                          'ID: 0x123 DATA: 11 22 33',
+                                          'CAN read error')
+        exec_command_and_wait_for_pattern(
+            self, 'echo demo68-nor-persistence /data/qemu-check.txt', 'aic />')
+        exec_command_and_wait_for_pattern(self, 'umount /data', 'aic />')
+        self.vm.shutdown()
+        self.vm.launch()
+        self._wait_for_shell()
+        exec_command_and_wait_for_pattern(self, 'cat /data/qemu-check.txt',
+                                          'demo68-nor-persistence')
+
+
+if __name__ == '__main__':
+    QemuSystemTest.main()

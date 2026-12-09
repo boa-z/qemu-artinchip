@@ -116,6 +116,7 @@ config ARTINCHIP_D12X
     select ARTINCHIP_ADCIM
     select ARTINCHIP_CAN
     select ARTINCHIP_CMU
+    select ARTINCHIP_CODEC
     select ARTINCHIP_DE
     select ARTINCHIP_DMA
     select ARTINCHIP_GE
@@ -123,14 +124,17 @@ config ARTINCHIP_D12X
     select ARTINCHIP_GPAI
     select ARTINCHIP_GTC
     select ARTINCHIP_I2C
+    select ARTINCHIP_MTOP
     select ARTINCHIP_PWM
     select ARTINCHIP_QSPI
     select ARTINCHIP_RGB
+    select ARTINCHIP_RTP
     select ARTINCHIP_SDMC
     select ARTINCHIP_SID
     select ARTINCHIP_SYSCFG
     select ARTINCHIP_TSEN
     select ARTINCHIP_UART
+    select ARTINCHIP_VE
     select ARTINCHIP_WDT
     select ARTINCHIP_WRI
     select ARTINCHIP_XSPI

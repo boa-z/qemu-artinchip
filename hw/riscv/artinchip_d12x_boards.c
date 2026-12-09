@@ -8,6 +8,7 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/input/gt911.h"
 #include "hw/riscv/artinchip_d12x.h"
+#include "net/can_emu.h"
 #include "system/address-spaces.h"
 
 #define TYPE_ARTINCHIP_DEMO68 MACHINE_TYPE_NAME("artinchip-d12x-demo68-nor")
@@ -23,6 +24,7 @@ struct ArtInChipDemo68State {
     MachineState parent_obj;
     ArtInChipD12xState soc;
     bool boot_nor;
+    Object *canbus[ARTINCHIP_D12X_CAN_COUNT];
 };
 
 static void demo68_init(MachineState *machine)
@@ -51,6 +53,7 @@ static void demo68_init(MachineState *machine)
     object_initialize_child(OBJECT(board), "soc", &board->soc,
                             TYPE_ARTINCHIP_D12X_SOC);
     board->soc.psram = machine->ram;
+    memcpy(board->soc.canbus, board->canbus, sizeof(board->canbus));
     sysbus_realize(SYS_BUS_DEVICE(&board->soc), &error_fatal);
     memory_region_add_subregion(get_system_memory(), ARTINCHIP_D12X_PSRAM_BASE,
                                 machine->ram);
@@ -87,6 +90,18 @@ static bool demo68_get_boot_nor(Object *obj, Error **errp)
     return ARTINCHIP_DEMO68(obj)->boot_nor;
 }
 
+static void demo68_instance_init(Object *obj)
+{
+    ArtInChipDemo68State *board = ARTINCHIP_DEMO68(obj);
+
+    for (unsigned index = 0; index < ARRAY_SIZE(board->canbus); index++) {
+        g_autofree char *name = g_strdup_printf("canbus%u", index);
+
+        object_property_add_link(obj, name, TYPE_CAN_BUS, &board->canbus[index],
+                                 object_property_allow_set_link, 0);
+    }
+}
+
 static void demo68_set_boot_nor(Object *obj, bool value, Error **errp)
 {
     ARTINCHIP_DEMO68(obj)->boot_nor = value;
@@ -118,6 +133,7 @@ static const TypeInfo demo68_types[] = {
         .name = TYPE_ARTINCHIP_DEMO68,
         .parent = TYPE_MACHINE,
         .instance_size = sizeof(ArtInChipDemo68State),
+        .instance_init = demo68_instance_init,
         .class_init = demo68_class_init,
     },
 };

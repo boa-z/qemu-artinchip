@@ -1,6 +1,7 @@
 #include "qemu/osdep.h"
 #include "qemu/units.h"
 #include "qapi/error.h"
+#include "hw/audio/artinchip_codec.h"
 #include "hw/char/artinchip_uart.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
@@ -8,14 +9,17 @@
 #include "hw/display/artinchip_de.h"
 #include "hw/display/artinchip_ge.h"
 #include "hw/display/artinchip_rgb.h"
+#include "hw/display/artinchip_ve.h"
 #include "hw/dma/artinchip_dma.h"
 #include "hw/gpio/artinchip_gpio.h"
 #include "hw/i2c/artinchip_i2c.h"
+#include "hw/input/artinchip_rtp.h"
 #include "hw/intc/riscv_aclint.h"
 #include "hw/intc/riscv_clic.h"
 #include "hw/misc/artinchip_adcim.h"
 #include "hw/misc/artinchip_cmu.h"
 #include "hw/misc/artinchip_gpai.h"
+#include "hw/misc/artinchip_mtop.h"
 #include "hw/misc/artinchip_syscfg.h"
 #include "hw/misc/artinchip_tsen.h"
 #include "hw/misc/artinchip_wri.h"
@@ -43,6 +47,9 @@
 #define D12X_QSPI0_BASE 0x10400000
 #define D12X_QSPI0_IRQ 44
 #define D12X_QSPI0_DMA 10
+#define D12X_CODEC_BASE 0x18610000
+#define D12X_DMIC_DMA 14
+#define D12X_MTOP_DMA_PORT (2 * ARTINCHIP_MTOP_PORTS_PER_GROUP + 1)
 
 typedef struct D12xPeripheral {
     const char *name;
@@ -62,11 +69,14 @@ static const D12xPeripheral peripherals[] = {
     { "rgb", TYPE_ARTINCHIP_RGB, 0x18800000, 0, "clock" },
     { "de", TYPE_ARTINCHIP_DE, 0x18a00000, 59, "bus-clock" },
     { "ge", TYPE_ARTINCHIP_GE, 0x18b00000, 60, "clock" },
+    { "ve", TYPE_ARTINCHIP_VE, 0x18c00000, 61, "clock" },
+    { "mtop", TYPE_ARTINCHIP_MTOP, 0x184ff000, 51, "clock" },
     { "gtc", TYPE_ARTINCHIP_GTC, 0x19050000, 0, "clock" },
     { "sid", TYPE_ARTINCHIP_SID, 0x19010000 },
     { "wri", TYPE_ARTINCHIP_WRI, 0x1900f000 },
     { "wdt", TYPE_ARTINCHIP_WDT, 0x19000000, 64 },
     { "gpio", TYPE_ARTINCHIP_GPIO, 0x18700000 },
+    { "codec", TYPE_ARTINCHIP_CODEC, D12X_CODEC_BASE },
 };
 
 static DeviceState *soc_device(ArtInChipD12xState *soc, const char *name,
@@ -128,7 +138,7 @@ static void d12x_realize(DeviceState *dev, Error **errp)
     ArtInChipD12xState *soc = ARTINCHIP_D12X_SOC(dev);
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *clic = soc_device(soc, "clic", TYPE_RISCV_CLIC);
-    DeviceState *cmu, *coret, *dma, *de, *xspi;
+    DeviceState *cmu, *coret, *dma, *de, *xspi, *codec, *mtop;
 
     qdev_prop_set_uint16(clic, "num-sources", 96);
     if (!soc_map(clic, D12X_CLIC_BASE, NULL, 0, errp)) {
@@ -155,7 +165,7 @@ static void d12x_realize(DeviceState *dev, Error **errp)
     qdev_connect_gpio_out(coret, 0, qdev_get_gpio_in(clic, IRQ_M_TIMER));
 
     cmu = soc_device(soc, "cmu", TYPE_ARTINCHIP_CMU);
-    qdev_prop_set_bit(cmu, "d13x-audio-clock", true);
+    qdev_prop_set_bit(cmu, "d12x", true);
     if (!soc_map(cmu, D12X_CMU_BASE, NULL, 0, errp)) {
         return;
     }
@@ -185,6 +195,17 @@ static void d12x_realize(DeviceState *dev, Error **errp)
             qdev_prop_set_uint32(device, "version", 0x102);
         } else if (!strcmp(desc->name, "ge")) {
             qdev_prop_set_bit(device, "rgb-bilinear", true);
+        } else if (!strcmp(desc->name, "ve")) {
+            qdev_prop_set_bit(device, "v30", true);
+            qdev_prop_set_uint32(device, "version", 0x400);
+        } else if (!strcmp(desc->name, "codec")) {
+            soc_clock(cmu, "codec-bus-clock", device, "bus-clock");
+            soc_clock(cmu, "codec-module-clock", device, "module-clock");
+            soc_reset(cmu, "codec-reset", 0, device);
+        } else if (!strcmp(desc->name, "dma")) {
+            qdev_prop_set_bit(device, "v12", true);
+        } else if (!strcmp(desc->name, "syscfg")) {
+            qdev_prop_set_bit(device, "v12", true);
         }
         if (!soc_map(device, desc->address, clic, desc->irq, errp)) {
             return;
@@ -193,6 +214,20 @@ static void d12x_realize(DeviceState *dev, Error **errp)
 
     dma = soc_child(soc, "dma");
     de = soc_child(soc, "de");
+    codec = soc_child(soc, "codec");
+    mtop = soc_child(soc, "mtop");
+    qdev_connect_gpio_out_named(cmu, "mtop-enable", 0,
+                                qdev_get_gpio_in_named(mtop, "axi-enable", 0));
+    artinchip_dma_set_accounting(dma, artinchip_mtop_account, mtop,
+                                 D12X_MTOP_DMA_PORT);
+    artinchip_dma_set_port(dma, D12X_DMIC_DMA,
+                          D12X_CODEC_BASE + ARTINCHIP_CODEC_DMIC_DATA, 0);
+    qdev_connect_gpio_out_named(codec, "dma-request", ARTINCHIP_CODEC_DMIC_DRQ,
+        qdev_get_gpio_in_named(dma, "rx-request", D12X_DMIC_DMA));
+    if (!artinchip_rtp_create(OBJECT(soc), cmu, "rtp-clock", clic, 93,
+                             0x19252000, 0x100, errp)) {
+        return;
+    }
     soc->rgb = soc_child(soc, "rgb");
     soc->gpio = soc_child(soc, "gpio");
     qdev_connect_gpio_out_named(soc->rgb, "video", 0,
@@ -224,6 +259,7 @@ static void d12x_realize(DeviceState *dev, Error **errp)
         g_autofree char *qspi_clock = g_strdup_printf("%s-clock", qspi_name);
         g_autofree char *sdmc_clock = g_strdup_printf("%s-clock", sdmc_name);
         g_autofree char *can_clock = g_strdup_printf("%s-clock", can_name);
+        g_autofree char *i2c_clock = g_strdup_printf("%s-clock", i2c_name);
         DeviceState *qspi = soc_device(soc, qspi_name, TYPE_ARTINCHIP_QSPI);
         DeviceState *sdmc = soc_device(soc, sdmc_name, TYPE_ARTINCHIP_SDMC);
         DeviceState *i2c = soc_device(soc, i2c_name, TYPE_ARTINCHIP_I2C);
@@ -257,6 +293,8 @@ static void d12x_realize(DeviceState *dev, Error **errp)
         }
 
         qdev_prop_set_string(i2c, "bus-name", i2c_name);
+        soc_clock(cmu, i2c_clock, i2c, "clock");
+        soc_reset(cmu, "i2c-reset", index, i2c);
         if (!soc_map(i2c, 0x19220000 + index * 0x1000,
                      clic, 84 + index, errp)) {
             return;
@@ -267,6 +305,10 @@ static void d12x_realize(DeviceState *dev, Error **errp)
 
         soc_clock(cmu, can_clock, can, "clock");
         soc_reset(cmu, "can-reset", index, can);
+        if (soc->canbus[index]) {
+            object_property_set_link(OBJECT(can), "canbus", soc->canbus[index],
+                                     &error_abort);
+        }
         if (!soc_map(can, 0x19230000 + index * 0x1000,
                      clic, 88 + index, errp)) {
             return;
@@ -275,14 +317,17 @@ static void d12x_realize(DeviceState *dev, Error **errp)
 
     for (unsigned index = 0; index < 4; index++) {
         g_autofree char *name = g_strdup_printf("uart%u", index);
+        g_autofree char *clock = g_strdup_printf("%s-clock", name);
         DeviceState *uart = soc_device(soc, name, TYPE_ARTINCHIP_UART);
         hwaddr address = D12X_UART0_BASE + index * 0x1000;
 
         qdev_prop_set_chr(uart, "chardev", serial_hd(index));
         qdev_prop_set_uint32(uart, "baudbase", 48000000 / 16);
+        soc_clock(cmu, clock, uart, "clock");
         if (!soc_map(uart, address, clic, D12X_UART0_IRQ + index, errp)) {
             return;
         }
+        soc_reset(cmu, "uart-reset", index, uart);
         artinchip_dma_connect_fifo(dma, D12X_UART0_DMA + index, uart,
                                    address, address);
     }
