@@ -318,10 +318,15 @@ static void test_de_color_correction(void)
     qtest_writel(qts, DE_BASE, 6);
     qtest_writel(qts, DE_BASE + 0x100, 0x021ee1);
     qtest_writel(qts, DE_BASE + 0x104, size);
+    qtest_writel(qts, DE_BASE + 0x1d4, BIT(3));
     qtest_writel(qts, DE_BASE + 0x008, 1);
+    g_assert_cmphex(qtest_readl(qts, DE_BASE + 0x008), ==, 1);
     qtest_writel(qts, DE_BASE + 0x1e0, size);
     qtest_writel(qts, DE_BASE + 0x1d0, 1);
     qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readl(qts, DE_BASE + 0x008), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, DE_BASE + 0x1d8) & BIT(3), ==, BIT(3));
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(59)), ==, 1);
 
 #ifdef CONFIG_PIXMAN
     static const char header[] = "P6\n2 1\n255\n";
@@ -330,15 +335,17 @@ static void test_de_color_correction(void)
 
     assert_display(qts, header, pixels, sizeof(pixels));
 #endif
-    qtest_writel(qts, DE_BASE + 0x008, 0);
+    qtest_writel(qts, DE_BASE + 0x1d8, 0);
     qtest_writel(qts, DE_BASE + 0x00c, 0xfffefdfe);
     g_assert_cmphex(qtest_readl(qts, DE_BASE + 0x00c), ==, 0x020102);
     qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(59)), ==, 0);
 #ifdef CONFIG_PIXMAN
     assert_display(qts, header, pixels, sizeof(pixels));
 #endif
     qtest_writel(qts, DE_BASE + 0x008, 1);
     qtest_clock_step(qts, 1000000);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(59)), ==, 1);
 #ifdef CONFIG_PIXMAN
     assert_display(qts, header, reduced, sizeof(reduced));
 #endif

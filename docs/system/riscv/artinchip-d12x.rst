@@ -99,6 +99,8 @@ and Gamma lookup tables to composed RGB pixels. The RGB output QTest
 checks the signed matrix offsets, clamping, Gamma interpolation, and the
 5- and 6-bit output depth fields after a configuration update. The console
 expands the quantized output back to 8-bit RGB for display.
+Configuration updates latch at the frame boundary, clear the update request,
+and set the configuration-complete status and optional interrupt.
 The VE counts PNG decoder cycles using its virtual job duration and exposes
 the counter through the legacy address read by the SDK.
 The UART exposes the RS485 configuration registers used by the SDK. The

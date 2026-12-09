@@ -66,7 +66,8 @@
 #define DE_GAMMA_WORDS      (DE_GAMMA_POINTS / 4)
 #define DE_VBLANK           BIT(0)
 #define DE_UNDERFLOW        BIT(2)
-#define DE_IRQ_MASK         (DE_VBLANK | DE_UNDERFLOW)
+#define DE_CONFIG_DONE      BIT(3)
+#define DE_IRQ_W1C_MASK     (DE_VBLANK | DE_UNDERFLOW)
 #define DE_MAX_DIM          2048
 #define DE_REG_COUNT        ((DE_QOS_LAST + 4) / 4)
 #define DE_LAYER_WORDS      (DE_LAYER_END / 4)
@@ -475,6 +476,10 @@ static void de_frame(void *opaque)
     if (s->regs[DE_CONFIG_UPDATE / 4] & BIT(0)) {
         memcpy(s->active, s->regs, sizeof(s->active));
         memcpy(s->scaler, s->regs + DE_SCALER_CTRL / 4, sizeof(s->scaler));
+        if (s->color_correction) {
+            s->regs[DE_CONFIG_UPDATE / 4] = 0;
+            s->regs[DE_IRQ_STATUS / 4] |= DE_CONFIG_DONE;
+        }
     }
     if (!de_scanout(s, false)) {
         s->regs[DE_IRQ_STATUS / 4] |= DE_UNDERFLOW;
@@ -562,6 +567,7 @@ static uint64_t de_read(void *opaque, hwaddr offset, unsigned size)
 static void de_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
 {
     ArtInChipDEState *s = opaque;
+    uint32_t config_irq = s->color_correction ? DE_CONFIG_DONE : 0;
 
     if (!clock_is_enabled(s->bus_clock)) {
         return;
@@ -593,11 +599,12 @@ static void de_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
         s->regs[offset / 4] = value & BIT(0);
         break;
     case DE_IRQ_STATUS:
-        s->regs[offset / 4] &= ~(value & DE_IRQ_MASK);
+        s->regs[offset / 4] &= ~((value & DE_IRQ_W1C_MASK) | config_irq);
+        s->regs[offset / 4] |= value & config_irq;
         de_update_irq(s);
         break;
     case DE_IRQ_ENABLE:
-        s->regs[offset / 4] = value & DE_IRQ_MASK;
+        s->regs[offset / 4] = value & (DE_IRQ_W1C_MASK | config_irq);
         de_update_irq(s);
         break;
     case DE_TIMING_CTRL:
