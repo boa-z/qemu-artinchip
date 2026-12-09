@@ -12,6 +12,7 @@
 #define I2C0_BASE 0x19220000
 #define I2C_DATA (I2C0_BASE + 0x10)
 #define GPIOA_BASE 0x18700000
+#define PWM_BASE 0x19240000
 #define VE_BASE 0x18c00000
 #define WRI_BASE 0x1900f000
 #define MTOP_BASE 0x184ff000
@@ -173,6 +174,41 @@ static void test_ve_clock_reset(void)
     qtest_quit(qts);
 }
 
+static void test_pwm_pinmux(void)
+{
+    const unsigned pe13 = 4 * 32 + 13;
+    const unsigned pc7 = 2 * 32 + 7;
+    const uint32_t pe13_config = GPIOA_BASE + 0x480 + 13 * 4;
+    const uint32_t pc7_config = GPIOA_BASE + 0x280 + 7 * 4;
+    QTestState *qts = qtest_init(MACHINE);
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/gpio", "pin-out");
+    qtest_writel(qts, pe13_config, 3);
+    qtest_writel(qts, pc7_config, 3);
+    qtest_writel(qts, CMU_BASE + 0x990, CMU_MODULE);
+    qtest_writel(qts, PWM_BASE + 0x314, 9);
+    qtest_writel(qts, PWM_BASE + 0x318, 0xa);
+    qtest_writel(qts, PWM_BASE + 0x320, 3);
+    qtest_writel(qts, PWM_BASE + 0x328, 2 | (1 << 4));
+    qtest_writel(qts, PWM_BASE + 0x414, 9);
+    qtest_writel(qts, PWM_BASE + 0x418, 0xa);
+    qtest_writel(qts, PWM_BASE + 0x424, 3);
+    qtest_writel(qts, PWM_BASE + 0x42c, 2 | (1 << 8));
+    qtest_writel(qts, PWM_BASE + 8, 3);
+    qtest_writel(qts, PWM_BASE + 4, 3);
+    qtest_writel(qts, PWM_BASE, 1);
+    g_assert_true(qtest_get_irq(qts, pe13));
+    g_assert_true(qtest_get_irq(qts, pc7));
+    qtest_clock_step(qts, 150);
+    g_assert_false(qtest_get_irq(qts, pe13));
+    g_assert_false(qtest_get_irq(qts, pc7));
+    qtest_writel(qts, pc7_config, 1);
+    qtest_clock_step(qts, 300);
+    g_assert_true(qtest_get_irq(qts, pe13));
+    g_assert_false(qtest_get_irq(qts, pc7));
+    qtest_quit(qts);
+}
+
 static void test_watchdog(void)
 {
     QTestState *qts = qtest_init(MACHINE);
@@ -235,6 +271,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/dce", test_dce);
     qtest_add_func("/artinchip-d12x/touch", test_touch);
     qtest_add_func("/artinchip-d12x/ve-clock-reset", test_ve_clock_reset);
+    qtest_add_func("/artinchip-d12x/pwm-pinmux", test_pwm_pinmux);
     qtest_add_func("/artinchip-d12x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d12x/tsen", test_tsen);
     return g_test_run();

@@ -81,6 +81,13 @@ static const D12xPeripheral peripherals[] = {
     { "codec", TYPE_ARTINCHIP_CODEC, D12X_CODEC_BASE },
 };
 
+static const ArtInChipGPIOInputMux pwm_pins[][3] = {
+    { { 2, 4, 3 }, { 3, 6, 4 }, { 4, 13, 3 } },
+    { { 2, 5, 3 }, { 3, 7, 4 }, { 3, 25, 6 } },
+    { { 2, 6, 3 }, { 3, 8, 4 }, { 3, 26, 6 } },
+    { { 2, 7, 3 }, { 3, 27, 6 }, { 4, 12, 3 } },
+};
+
 static DeviceState *soc_device(ArtInChipD12xState *soc, const char *name,
                                const char *type)
 {
@@ -140,7 +147,7 @@ static void d12x_realize(DeviceState *dev, Error **errp)
     ArtInChipD12xState *soc = ARTINCHIP_D12X_SOC(dev);
     MemoryRegion *sysmem = get_system_memory();
     DeviceState *clic = soc_device(soc, "clic", TYPE_RISCV_CLIC);
-    DeviceState *cmu, *coret, *dma, *de, *xspi, *codec, *mtop;
+    DeviceState *cmu, *coret, *dma, *de, *xspi, *codec, *mtop, *pwm;
 
     qdev_prop_set_uint16(clic, "num-sources", 96);
     if (!soc_map(clic, D12X_CLIC_BASE, NULL, 0, errp)) {
@@ -234,6 +241,12 @@ static void d12x_realize(DeviceState *dev, Error **errp)
     }
     soc->rgb = soc_child(soc, "rgb");
     soc->gpio = soc_child(soc, "gpio");
+    pwm = soc_child(soc, "pwm");
+    for (unsigned index = 0; index < ARRAY_SIZE(pwm_pins); index++) {
+        qdev_connect_gpio_out_named(pwm, "pwm", index,
+            artinchip_gpio_mux_output(soc->gpio, pwm_pins[index],
+                                     ARRAY_SIZE(pwm_pins[index]), NULL));
+    }
     qdev_connect_gpio_out_named(soc->rgb, "video", 0,
                                 qdev_get_gpio_in_named(de, "output-enable", 0));
     qdev_connect_gpio_out_named(soc_child(soc, "wdt"), "timeout", 0,
