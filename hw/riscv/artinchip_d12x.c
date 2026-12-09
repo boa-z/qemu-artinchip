@@ -31,6 +31,7 @@
 #include "hw/riscv/artinchip_d12x.h"
 #include "hw/sd/artinchip_sdmc.h"
 #include "hw/ssi/artinchip_qspi.h"
+#include "hw/ssi/artinchip_spienc.h"
 #include "hw/ssi/artinchip_xspi.h"
 #include "hw/timer/artinchip_gtc.h"
 #include "hw/timer/artinchip_pwm.h"
@@ -66,6 +67,7 @@ static const D12xPeripheral peripherals[] = {
     { "dma", TYPE_ARTINCHIP_DMA, 0x10000000, 32, "clock" },
     { "dce", TYPE_ARTINCHIP_DCE, 0x10010000, 31, "clock" },
     { "syscfg", TYPE_ARTINCHIP_SYSCFG, 0x18000000, 0, "clock" },
+    { "spienc", TYPE_ARTINCHIP_SPIENC, 0x18100000, 41, "clock" },
     { "adcim", TYPE_ARTINCHIP_ADCIM, 0x19250000, 0, "adc-clock" },
     { "gpai", TYPE_ARTINCHIP_GPAI, 0x19251000, 92, "clock" },
     { "tsen", TYPE_ARTINCHIP_TSEN, 0x19253000, 94, "clock" },
@@ -213,6 +215,12 @@ static void d12x_realize(DeviceState *dev, Error **errp)
             qdev_prop_set_uint32(device, "mark-word", 0x08);
             soc_clock(cmu, "sid-bus-clock", device, "bus-clock");
             soc_clock(cmu, "sid-module-clock", device, "module-clock");
+        } else if (!strcmp(desc->name, "spienc")) {
+            soc_clock(cmu, "spienc-bus-clock", device, "bus-clock");
+            if (soc->spienc_key_secret) {
+                qdev_prop_set_string(device, "key-secret",
+                                     soc->spienc_key_secret);
+            }
         } else if (!strcmp(desc->name, "wri")) {
             qdev_prop_set_uint32(device, "version", 0x102);
         } else if (!strcmp(desc->name, "ge")) {
@@ -306,6 +314,10 @@ static void d12x_realize(DeviceState *dev, Error **errp)
         hwaddr qspi_base = D12X_QSPI0_BASE + index * 0x10000;
 
         qdev_prop_set_string(qspi, "bus-name", qspi_name);
+        qdev_prop_set_uint8(qspi, "spienc-bus", index);
+        object_property_set_link(OBJECT(qspi), "spienc",
+                                 OBJECT(soc_child(soc, "spienc")),
+                                 &error_abort);
         if (index == 0) {
             qdev_prop_set_uint64(qspi, "xip-size", 512 * MiB);
         }

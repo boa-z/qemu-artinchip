@@ -51,6 +51,24 @@ bus with ``-object can-bus,id=demo-can`` and pass
 ``canbus0=demo-can`` in the machine options. The board also exposes
 ``canbus1``.
 
+SPI flash encryption
+--------------------
+
+The SPI ENC v1.1 model applies AES-128-CTR to the programmed byte range on
+QSPI0 or QSPI1. In XIP mode it uses the QSPI0 flash address for each memory
+read. Supply a binary file with the 16-byte AES key followed by the 8-byte
+nonce, in the byte order used by the SDK's ``spienctool``::
+
+    -object secret,id=spikey,file=spi-key-and-nonce.bin \
+    -M artinchip-d12x-demo68-nor,spienc-key-secret=spikey
+
+The secret represents the material supplied by eFuse on hardware. Supply
+the same secret at both ends of a migration. A ciphertext transfer without
+a configured secret sets the key underflow flag and passes bytes through.
+Key generation completes synchronously, with no FIFO timing or overflow
+model. The replacement boot ROM still supports unsigned, unencrypted
+images. The stock Demo68 helloworld firmware leaves SPI ENC disabled.
+
 Validation and coverage
 -----------------------
 
@@ -80,8 +98,9 @@ checks the signed matrix offsets, clamping, and Gamma interpolation.
 Alternate pad functions, analog behavior, power modes, display dithering,
 and codec/DMIC operation with SDK workloads remain partial or unverified.
 AXICFG v1.1 exposes read and write configuration for the CPU, AHB bridge,
-DE, GE and VE. Bus arbitration timing, AHBCFG and SPI encryption are
-outside the current model.
+DE, GE and VE. Bus arbitration timing and AHBCFG are outside the current
+model. The SPI ENC QTest uses an unaligned ciphertext vector from the SDK
+to check QSPI writes, reads and XIP, plus interrupt, clock and reset behavior.
 
 Hardware references
 -------------------
@@ -90,6 +109,7 @@ Hardware references
 * `D12x datasheet <https://aicdoc.artinchip.com/out/downloads/D12x_Datasheet_EN.pdf>`__
 * `DCE register reference <https://aicdoc.artinchip.com/topics/ic/dce/dce-register.html>`__
 * `CIR register reference <https://aicdoc.artinchip.com/topics/ic/cir/cir-register.html>`__
+* `SPI ENC register reference <https://aicdoc.artinchip.com/topics/ic/spi-enc/spi-enc-register.html>`__
 * `Display engine register reference <https://aicdoc.artinchip.com/topics/ic/de/de-register_2-1.html>`__
 * `Demo68 reference board <https://aicdoc.artinchip.com/topics/product/d12x-demo-v1.html>`__
 * `Demo68 schematic <https://aicdoc.artinchip.com/out/downloads/D12x-DEMO-V1-0.pdf>`__

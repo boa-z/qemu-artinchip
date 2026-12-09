@@ -9,6 +9,10 @@
 #define CMU_MODULE (CMU_BUS | BIT(8))
 #define DMA_BASE 0x10000000
 #define DCE_BASE 0x10010000
+#define QSPI0_BASE 0x10400000
+#define QSPI1_BASE 0x10410000
+#define SPIENC_BASE 0x18100000
+#define NOR_XIP_BASE 0x60000000
 #define I2C0_BASE 0x19220000
 #define I2C_DATA (I2C0_BASE + 0x10)
 #define GPIOA_BASE 0x18700000
@@ -412,6 +416,125 @@ static void test_cir(void)
     qtest_quit(qts);
 }
 
+static void spienc_qspi_transfer(QTestState *qts, uint32_t base,
+                                const uint8_t *tx, unsigned tx_len,
+                                uint8_t *rx, unsigned rx_len)
+{
+    qtest_writel(qts, base + 0x14, BIT(12));
+    qtest_writel(qts, base + 0x30, tx_len + rx_len);
+    qtest_writel(qts, base + 0x34, tx_len);
+    for (unsigned index = 0; index < tx_len; index++) {
+        qtest_writeb(qts, base + 0x200, tx[index]);
+    }
+    qtest_writel(qts, base + 0x08, BIT(31) | BIT(8) | BIT(2));
+    g_assert_cmphex(qtest_readl(qts, base + 0x14) & BIT(12), ==, BIT(12));
+    for (unsigned index = 0; index < rx_len; index++) {
+        rx[index] = qtest_readb(qts, base + 0x300);
+    }
+}
+
+static void test_spienc(void)
+{
+    static const uint8_t sdk_ciphertext[] = {
+        0xec, 0x3b, 0xd6, 0xc6, 0x2b, 0x33, 0x12, 0x49,
+        0xe4, 0x6b, 0x85, 0x7b, 0xda, 0xab, 0x6e, 0xee,
+        0xbf, 0x8e, 0x66, 0x75, 0x62, 0xf6, 0x0d, 0x8e,
+        0x1f, 0x6b, 0x7d, 0xf5, 0x89, 0x50, 0x87, 0xa5,
+        0x20, 0xec, 0xc0, 0xd1, 0x93,
+    };
+    static const uint8_t plaintext[sizeof(sdk_ciphertext)];
+    static const uint8_t write_enable[] = { 0x06 };
+    static const uint8_t read[] = { 0x03, 0x00, 0x12, 0x03 };
+    static const uint8_t erased[] = { 0x03, 0x00, 0x13, 0x03 };
+    uint8_t program[sizeof(read) + sizeof(plaintext)] = {
+        0x02, 0x00, 0x12, 0x03,
+    };
+    uint8_t result[sizeof(plaintext)];
+    QTestState *qts = qtest_init(MACHINE ",spienc-key-secret=spikey"
+        " -object secret,id=spikey,format=base64,"
+        "data=AAECAwQFBgcICQoLDA0ODxAREhMUFRYX"
+        " -device w25q128,bus=qspi0 -device w25q128,bus=qspi1");
+
+    g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0xffc), ==, 0);
+    qtest_writel(qts, CMU_BASE + 0x810, CMU_BUS);
+    g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0xffc), ==, 0x101);
+    qtest_writel(qts, CMU_BASE + 0x460, CMU_MODULE);
+    qtest_writel(qts, CMU_BASE + 0x464, CMU_MODULE);
+    qtest_writel(qts, QSPI0_BASE + 4, 7);
+    qtest_writel(qts, QSPI1_BASE + 4, 3);
+    qtest_writel(qts, QSPI0_BASE + 0x54, 0x03000000);
+    qtest_writel(qts, SPIENC_BASE + 0x04, 0x3f);
+    qtest_writel(qts, SPIENC_BASE + 0x14, 0x1203);
+    qtest_writel(qts, SPIENC_BASE + 0x18, 0x12345678);
+    qtest_writel(qts, SPIENC_BASE + 0x1c, sizeof(read));
+    qtest_writel(qts, SPIENC_BASE + 0x20, sizeof(plaintext));
+    spienc_qspi_transfer(qts, QSPI0_BASE, write_enable,
+                         sizeof(write_enable), NULL, 0);
+    qtest_writel(qts, SPIENC_BASE, BIT(12) | 1);
+    g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0x08), ==, 0);
+    qtest_writel(qts, CMU_BASE + 0x810, CMU_MODULE);
+    g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0x08), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(41)), ==, 1);
+    qtest_writel(qts, SPIENC_BASE + 0x08, 1);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(41)), ==, 0);
+    spienc_qspi_transfer(qts, QSPI1_BASE, read, sizeof(read), result,
+                         sizeof(result));
+    g_assert_cmphex(result[0], ==, 0xff);
+    g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0x10), ==, 0);
+    spienc_qspi_transfer(qts, QSPI0_BASE, program, sizeof(program), NULL, 0);
+    g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0x08), ==, BIT(1));
+    g_assert_cmpuint(qtest_readl(qts, SPIENC_BASE + 0x0c), ==, sizeof(result));
+    g_assert_cmpuint(qtest_readl(qts, SPIENC_BASE + 0x10), ==, sizeof(program));
+
+    qtest_writel(qts, SPIENC_BASE, 0);
+    for (unsigned index = 0; index < sizeof(result); index++) {
+        result[index] = qtest_readb(qts, NOR_XIP_BASE + 0x1203 + index);
+    }
+    g_assert_cmpmem(result, sizeof(result), sdk_ciphertext,
+                    sizeof(sdk_ciphertext));
+
+    qtest_writel(qts, SPIENC_BASE, BIT(12) | 1);
+    spienc_qspi_transfer(qts, QSPI0_BASE, read, sizeof(read), result,
+                         sizeof(result));
+    g_assert_cmpmem(result, sizeof(result), plaintext, sizeof(plaintext));
+
+    qtest_writel(qts, SPIENC_BASE, BIT(16));
+    qtest_writel(qts, SPIENC_BASE + 0x14, 0);
+    qtest_writel(qts, SPIENC_BASE + 0x20, 0);
+    g_assert_cmphex(qtest_readl(qts, NOR_XIP_BASE + 0x120c), ==, 0);
+    g_assert_cmphex(qtest_readq(qts, NOR_XIP_BASE + 0x1210), ==, 0);
+
+    qtest_writel(qts, SPIENC_BASE, 0);
+    spienc_qspi_transfer(qts, QSPI1_BASE, write_enable,
+                         sizeof(write_enable), NULL, 0);
+    qtest_writel(qts, SPIENC_BASE + 0x14, 0x1203);
+    qtest_writel(qts, SPIENC_BASE + 0x20, sizeof(result));
+    qtest_writel(qts, SPIENC_BASE, BIT(13) | 1);
+    spienc_qspi_transfer(qts, QSPI1_BASE, program, sizeof(program), NULL, 0);
+    qtest_writel(qts, SPIENC_BASE, 0);
+    spienc_qspi_transfer(qts, QSPI1_BASE, read, sizeof(read), result,
+                         sizeof(result));
+    g_assert_cmpmem(result, sizeof(result), sdk_ciphertext,
+                    sizeof(sdk_ciphertext));
+
+    qtest_writel(qts, SPIENC_BASE, 0);
+    qtest_writel(qts, SPIENC_BASE + 0x08, 0x3f);
+    qtest_writel(qts, SPIENC_BASE + 0x14, 0x1303);
+    qtest_writel(qts, SPIENC_BASE + 0x20, sizeof(result));
+    qtest_writel(qts, SPIENC_BASE, BIT(12) | 1);
+    spienc_qspi_transfer(qts, QSPI0_BASE, erased, sizeof(erased), result,
+                         sizeof(result));
+    g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0x08), ==, 0xf);
+
+    qtest_writel(qts, CMU_BASE + 0x810, BIT(12));
+    qtest_writel(qts, CMU_BASE + 0x810, CMU_MODULE);
+    g_assert_cmphex(qtest_readl(qts, SPIENC_BASE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0x08), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SPIENC_BASE + 0x0c), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(41)), ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -427,5 +550,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/watchdog", test_watchdog);
     qtest_add_func("/artinchip-d12x/tsen", test_tsen);
     qtest_add_func("/artinchip-d12x/cir", test_cir);
+    qtest_add_func("/artinchip-d12x/spienc", test_spienc);
     return g_test_run();
 }

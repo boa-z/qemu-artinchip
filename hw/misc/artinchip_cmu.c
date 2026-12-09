@@ -43,6 +43,7 @@
 #define CMU_SDMC0       0x470
 #define CMU_SDMC2       0x478
 #define CMU_SYSCFG      0x800
+#define CMU_SPIENC      0x810
 #define CMU_PWMCS       0x814
 #define CMU_PWM         0x990
 #define CMU_PSADC       0x818
@@ -154,6 +155,8 @@ struct ArtInChipCMUState {
     Clock *pwm_clock;
     Clock *sid_bus_clock;
     Clock *sid_module_clock;
+    Clock *spienc_bus_clock;
+    Clock *spienc_clock;
     Clock *de_bus_clock;
     Clock *de_pixel_clock;
     Clock *lvds_clock;
@@ -184,6 +187,7 @@ struct ArtInChipCMUState {
     qemu_irq syscfg_reset;
     qemu_irq dma_reset;
     qemu_irq dce_reset;
+    qemu_irq spienc_reset;
     qemu_irq cir_reset;
     qemu_irq ce_reset;
     qemu_irq usbd_reset;
@@ -220,6 +224,7 @@ struct ArtInChipCMUState {
     uint32_t syscfg;
     uint32_t dma;
     uint32_t dce;
+    uint32_t spienc;
     uint32_t cir;
     uint32_t ce;
     uint32_t usbd;
@@ -317,6 +322,14 @@ static void artinchip_cmu_update_sid(ArtInChipCMUState *s)
                     s->sid & CMU_MOD_ENABLE ? 24000000 : 0);
 }
 
+static void artinchip_cmu_update_spienc(ArtInChipCMUState *s)
+{
+    clock_update_hz(s->spienc_bus_clock,
+                    (s->spienc & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
+    clock_update_hz(s->spienc_clock,
+                    (s->spienc & CMU_MOD_MASK) == CMU_MOD_MASK ? 24000000 : 0);
+}
+
 static uint64_t artinchip_cmu_pll_int1_rate(ArtInChipCMUState *s)
 {
     uint32_t pll = s->boot_registers[CMU_PLL_INT1_INDEX];
@@ -377,6 +390,7 @@ static void artinchip_cmu_update_d12x(ArtInChipCMUState *s)
     }
     clock_update_hz(s->mtop_clock, mtop_enabled ? mtop_rate : 0);
     clock_update_hz(s->dce_clock, s->dce == CMU_BUS_MASK ? 24000000 : 0);
+    artinchip_cmu_update_spienc(s);
     clock_update_hz(s->cir_clock, s->cir == CMU_BUS_MASK ? 24000000 : 0);
     qemu_set_irq(s->mtop_enable, mtop_enabled);
 }
@@ -539,6 +553,8 @@ static uint64_t artinchip_cmu_read(void *opaque, hwaddr offset, unsigned size)
         return s->sdmc[(offset - CMU_SDMC0) / 4];
     case CMU_SYSCFG:
         return s->syscfg;
+    case CMU_SPIENC:
+        return s->spienc;
     case CMU_PWMCS:
         return s->pwmcs;
     case CMU_PWMCS_SDFM:
@@ -620,6 +636,16 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
     case CMU_PLL_FRA1:
         s->pll_fra1 = value & 0x9f1dff31;
         artinchip_cmu_update_i2s(s);
+        break;
+    case CMU_SPIENC:
+        if (s->d12x) {
+            old = s->spienc;
+            s->spienc = value & (CMU_BUS_MASK | CMU_MOD_ENABLE);
+            artinchip_cmu_update_spienc(s);
+            if ((old & CMU_RESET_N) && !(s->spienc & CMU_RESET_N)) {
+                qemu_irq_pulse(s->spienc_reset);
+            }
+        }
         break;
     case CMU_PLL_FRA1_CFG:
         s->pll_fra1_cfg = value & 0x0111ffff;
@@ -1145,6 +1171,9 @@ static void artinchip_cmu_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), &s->dma_reset, "dma-reset", 1);
     s->dce_clock = qdev_init_clock_out(DEVICE(s), "dce-clock");
     qdev_init_gpio_out_named(DEVICE(s), &s->dce_reset, "dce-reset", 1);
+    s->spienc_bus_clock = qdev_init_clock_out(DEVICE(s), "spienc-bus-clock");
+    s->spienc_clock = qdev_init_clock_out(DEVICE(s), "spienc-clock");
+    qdev_init_gpio_out_named(DEVICE(s), &s->spienc_reset, "spienc-reset", 1);
     s->cir_clock = qdev_init_clock_out(DEVICE(s), "cir-clock");
     qdev_init_gpio_out_named(DEVICE(s), &s->cir_reset, "cir-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->adcim_reset, "adcim-reset", 1);
@@ -1277,6 +1306,7 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
         memset(s->i2c, 0, sizeof(s->i2c));
         s->mtop = 0;
         s->dce = 0;
+        s->spienc = 0;
         s->cir = 0;
         s->pll_in = 0;
         s->wdt = 0;
@@ -1440,7 +1470,7 @@ static bool artinchip_cmu_d12x_needed(void *opaque)
 
 static const VMStateDescription vmstate_artinchip_cmu_d12x = {
     .name = TYPE_ARTINCHIP_CMU "/d12x",
-    .version_id = 3,
+    .version_id = 4,
     .minimum_version_id = 1,
     .needed = artinchip_cmu_d12x_needed,
     .fields = (const VMStateField[]) {
@@ -1450,6 +1480,7 @@ static const VMStateDescription vmstate_artinchip_cmu_d12x = {
         VMSTATE_UINT32(wdt, ArtInChipCMUState),
         VMSTATE_UINT32_V(dce, ArtInChipCMUState, 2),
         VMSTATE_UINT32_V(cir, ArtInChipCMUState, 3),
+        VMSTATE_UINT32_V(spienc, ArtInChipCMUState, 4),
         VMSTATE_END_OF_LIST()
     },
 };

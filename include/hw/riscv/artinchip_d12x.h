@@ -19,6 +19,7 @@ struct ArtInChipD12xState {
     DeviceState *gpio;
     DeviceState *rgb;
     I2CBus *i2c0;
+    const char *spienc_key_secret;
     Object *canbus[ARTINCHIP_D12X_CAN_COUNT];
 };
 
