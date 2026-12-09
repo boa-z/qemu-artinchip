@@ -314,6 +314,8 @@ static void d12x_realize(DeviceState *dev, Error **errp)
         g_autofree char *can_name = g_strdup_printf("can%u", index);
         g_autofree char *qspi_clock = g_strdup_printf("%s-clock", qspi_name);
         g_autofree char *sdmc_clock = g_strdup_printf("%s-clock", sdmc_name);
+        g_autofree char *sdmc_module = g_strdup_printf("%s-module-clock",
+                                                      sdmc_name);
         g_autofree char *can_clock = g_strdup_printf("%s-clock", can_name);
         g_autofree char *i2c_clock = g_strdup_printf("%s-clock", i2c_name);
         DeviceState *qspi = soc_device(soc, qspi_name, TYPE_ARTINCHIP_QSPI);
@@ -349,6 +351,7 @@ static void d12x_realize(DeviceState *dev, Error **errp)
 
         qdev_prop_set_string(sdmc, "bus-name", sdmc_name);
         soc_clock(cmu, sdmc_clock, sdmc, "clock");
+        soc_clock(cmu, sdmc_module, sdmc, "module-clock");
         soc_reset(cmu, "sdmc-reset", index, sdmc);
         if (!soc_map(sdmc, 0x10440000 + index * 0x10000,
                      clic, 46 + index, errp)) {

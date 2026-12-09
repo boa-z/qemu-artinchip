@@ -112,6 +112,10 @@ that changing a threshold resumes a paused DMA transfer.
 QSPI0 and QSPI1 support byte-aligned transfers through their bit-mode
 registers. QSPI1 also supports the controller's internal DMA. QTest reads
 the flash JEDEC ID through both bit-mode interfaces and through QSPI1 DMA.
+The QSPI and SDMC module clocks follow PLL_FRA0 and their CMU dividers.
+The SDMC register interface keeps its independent bus clock. QTest verifies
+that SDMC1 still accepts register accesses while a gated module clock
+prevents CMD8 from reaching the card.
 Indirect OPI data commands access the same PSRAM as the CPU window.
 In parallel mode CS0 holds the even bytes and CS1 holds the odd bytes.
 An indirect single-channel command accesses only the selected byte lane.

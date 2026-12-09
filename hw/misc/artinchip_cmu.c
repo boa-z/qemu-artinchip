@@ -171,6 +171,7 @@ struct ArtInChipCMUState {
     Clock *codec_module_clock;
     Clock *can_clock[2];
     Clock *sdmc_clock[3];
+    Clock *sdmc_module_clock[3];
     Clock *qspi_clock[ARTINCHIP_D21X_QSPI_COUNT];
     Clock *xspi_clock;
     Clock *xspi_bus_clock;
@@ -314,14 +315,34 @@ static void artinchip_cmu_update_xspi(ArtInChipCMUState *s)
                  CLOCK_PERIOD_FROM_HZ(rate) : 0);
 }
 
+static uint64_t artinchip_cmu_storage_rate(ArtInChipCMUState *s, uint32_t value)
+{
+    if ((value & CMU_MOD_MASK) != CMU_MOD_MASK) {
+        return 0;
+    }
+    return s->d12x ? artinchip_cmu_pll_fra0_rate(s) /
+                     (extract32(value, 0, 5) + 1) : 24000000;
+}
+
 static void artinchip_cmu_update_qspi(ArtInChipCMUState *s, unsigned index)
 {
     uint32_t value = s->qspi[index];
 
     qemu_set_irq(s->qspi_bus_enable[index],
                  (value & CMU_BUS_MASK) == CMU_BUS_MASK);
-    clock_update_hz(s->qspi_clock[index],
-                    (value & CMU_MOD_MASK) == CMU_MOD_MASK ? 24000000 : 0);
+    clock_update_hz(s->qspi_clock[index], artinchip_cmu_storage_rate(s, value));
+}
+
+static void artinchip_cmu_update_sdmc(ArtInChipCMUState *s, unsigned index)
+{
+    uint32_t value = s->sdmc[index];
+
+    clock_update_hz(s->sdmc_clock[index],
+                    (value & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
+    if (s->d12x) {
+        clock_update_hz(s->sdmc_module_clock[index],
+                        artinchip_cmu_storage_rate(s, value));
+    }
 }
 
 static void artinchip_cmu_update_sid(ArtInChipCMUState *s)
@@ -840,9 +861,7 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
 
         old = s->sdmc[index];
         s->sdmc[index] = value & CMU_QSPI_MASK;
-        clock_update_hz(s->sdmc_clock[index],
-                        (s->sdmc[index] & CMU_BUS_MASK) == CMU_BUS_MASK ?
-                        24000000 : 0);
+        artinchip_cmu_update_sdmc(s, index);
         if ((old & CMU_RESET_N) && !(s->sdmc[index] & CMU_RESET_N)) {
             qemu_irq_pulse(s->sdmc_reset[index]);
         }
@@ -1069,6 +1088,15 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
                     artinchip_cmu_update_xspi(s);
                     if (s->d12x) {
                         artinchip_cmu_update_codec(s);
+                        for (unsigned port = 0;
+                             port < ARRAY_SIZE(s->qspi_clock); port++) {
+                            clock_update_hz(s->qspi_clock[port],
+                                artinchip_cmu_storage_rate(s, s->qspi[port]));
+                        }
+                        for (unsigned port = 0;
+                             port < ARRAY_SIZE(s->sdmc_clock); port++) {
+                            artinchip_cmu_update_sdmc(s, port);
+                        }
                     }
                 }
                 if (s->d12x && offset == CMU_PLL_INT1) {
@@ -1173,8 +1201,10 @@ static void artinchip_cmu_init(Object *obj)
                             ARRAY_SIZE(s->can_reset));
     for (unsigned index = 0; index < ARRAY_SIZE(s->sdmc_clock); index++) {
         g_autofree char *name = g_strdup_printf("sdmc%u-clock", index);
+        g_autofree char *module = g_strdup_printf("sdmc%u-module-clock", index);
 
         s->sdmc_clock[index] = qdev_init_clock_out(DEVICE(s), name);
+        s->sdmc_module_clock[index] = qdev_init_clock_out(DEVICE(s), module);
     }
     qdev_init_gpio_out_named(DEVICE(s), s->sdmc_reset, "sdmc-reset",
                             ARRAY_SIZE(s->sdmc_reset));
@@ -1324,7 +1354,7 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     }
     for (unsigned index = 0; index < ARRAY_SIZE(s->sdmc_clock); index++) {
         s->sdmc[index] = 0;
-        clock_update_hz(s->sdmc_clock[index], 0);
+        artinchip_cmu_update_sdmc(s, index);
     }
     s->rtc = CMU_BUS_ENABLE;
     qemu_irq_raise(s->rtc_bus_enable);
@@ -1349,12 +1379,14 @@ static int artinchip_cmu_post_load(void *opaque, int version_id)
     if (s->d12x) {
         artinchip_cmu_update_d12x(s);
         artinchip_cmu_update_codec(s);
+        for (unsigned port = 0; port < ARRAY_SIZE(s->sdmc_clock); port++) {
+            artinchip_cmu_update_sdmc(s, port);
+        }
     }
     qemu_set_irq(s->rtc_bus_enable, s->rtc != 0);
     for (unsigned index = 0; index < ARTINCHIP_D21X_QSPI_COUNT; index++) {
         clock_set_hz(s->qspi_clock[index],
-                     (s->qspi[index] & CMU_MOD_MASK) == CMU_MOD_MASK ?
-                     24000000 : 0);
+                     artinchip_cmu_storage_rate(s, s->qspi[index]));
     }
     return 0;
 }
