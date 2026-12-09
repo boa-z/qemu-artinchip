@@ -13,6 +13,7 @@
 #define QSPI1_BASE 0x10410000
 #define SPIENC_BASE 0x18100000
 #define NOR_XIP_BASE 0x60000000
+#define UART0_BASE 0x18710000
 #define I2C0_BASE 0x19220000
 #define I2C_DATA (I2C0_BASE + 0x10)
 #define GPIOA_BASE 0x18700000
@@ -535,6 +536,41 @@ static void test_spienc(void)
     qtest_quit(qts);
 }
 
+static void test_uart_rs485(void)
+{
+    QTestState *qts = qtest_init(MACHINE " -serial null");
+
+    qtest_writel(qts, CMU_BASE + 0x840, CMU_MODULE);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xb8), ==, 0xff);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xc0), ==, 0x80);
+    qtest_writel(qts, UART0_BASE + 0xb8, 0x1234);
+    qtest_writeb(qts, UART0_BASE + 0xc0, 0x7d);
+    qtest_writel(qts, UART0_BASE + 0xc4, 0x1ab);
+    qtest_writel(qts, UART0_BASE + 0xc8, 0xff);
+    qtest_writel(qts, UART0_BASE + 0xcc, 0x132);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xb8), ==, 0x34);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xc0), ==, 0x0d);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xc4), ==, 0xab);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xc8), ==, 0x80);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xcc), ==, 0x32);
+
+    qtest_writel(qts, UART0_BASE + 0x08, 1);
+    qtest_writel(qts, UART0_BASE + 0xa4, 1);
+    qtest_writeb(qts, UART0_BASE, 'A');
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xc8), ==, 0xc0);
+    qtest_writel(qts, UART0_BASE + 0xa4, 0);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xc8), ==, 0x80);
+
+    qtest_writel(qts, CMU_BASE + 0x840, BIT(12));
+    qtest_writel(qts, CMU_BASE + 0x840, CMU_MODULE);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xb8), ==, 0xff);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xc0), ==, 0x80);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xc4), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xc8), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, UART0_BASE + 0xcc), ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -551,5 +587,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/tsen", test_tsen);
     qtest_add_func("/artinchip-d12x/cir", test_cir);
     qtest_add_func("/artinchip-d12x/spienc", test_spienc);
+    qtest_add_func("/artinchip-d12x/uart-rs485", test_uart_rs485);
     return g_test_run();
 }

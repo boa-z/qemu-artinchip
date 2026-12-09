@@ -374,6 +374,7 @@ static void d12x_realize(DeviceState *dev, Error **errp)
 
         qdev_prop_set_chr(uart, "chardev", serial_hd(index));
         qdev_prop_set_uint32(uart, "baudbase", 48000000 / 16);
+        qdev_prop_set_bit(uart, "rs485-registers", true);
         soc_clock(cmu, clock, uart, "clock");
         if (!soc_map(uart, address, clic, D12X_UART0_IRQ + index, errp)) {
             return;
