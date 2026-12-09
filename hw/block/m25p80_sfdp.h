@@ -31,5 +31,6 @@ uint8_t m25p80_sfdp_w25q01jvq(uint32_t addr);
 uint8_t m25p80_sfdp_w25q02jvm(uint32_t addr);
 
 uint8_t m25p80_sfdp_is25wp256(uint32_t addr);
+uint8_t m25p80_sfdp_zb25vq128a(uint32_t addr);
 
 #endif
