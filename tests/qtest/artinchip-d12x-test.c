@@ -62,6 +62,62 @@ static void test_cold_psram_window(void)
     qtest_quit(qts);
 }
 
+static void test_gpio_debounce(void)
+{
+    QTestState *qts = qtest_init(MACHINE);
+    const char *gpio = "/machine/soc/gpio";
+    const unsigned pin = 6;
+    const uint32_t bit = BIT(pin);
+    const uint32_t pin_config = GPIOA_BASE + 0x80 + 4 * pin;
+    const uint32_t rising = BIT(16) | BIT(12) | 1;
+    const uint32_t debounce = (12U << 20) | (5U << 24) | (3U << 28);
+
+    qtest_writel(qts, CMU_BASE + 0x83c, CMU_BUS);
+    qtest_writel(qts, pin_config, debounce | rising);
+    qtest_writel(qts, GPIOA_BASE + 8, bit);
+    qtest_set_irq_in(qts, gpio, "pin-in", pin, 1);
+    qtest_clock_step(qts, 250);
+    qtest_set_irq_in(qts, gpio, "pin-in", pin, 0);
+    qtest_clock_step(qts, 20000);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE) & bit, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 0xc) & bit, ==, 0);
+
+    qtest_set_irq_in(qts, gpio, "pin-in", pin, 1);
+    qtest_clock_step(qts, 1000);
+    qtest_set_irq_in(qts, gpio, "pin-in", pin, 0);
+    qtest_clock_step(qts, 20000);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE) & bit, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 0xc) & bit, ==, 0);
+
+    qtest_set_irq_in(qts, gpio, "pin-in", pin, 1);
+    qtest_clock_step(qts, 8000);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE) & bit, ==, 0);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE) & bit, ==, bit);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 0xc) & bit, ==, bit);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(68)), ==, 1);
+    qtest_writel(qts, GPIOA_BASE + 0xc, bit);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 0xc) & bit, ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(68)), ==, 0);
+
+    qtest_writel(qts, pin_config, debounce | BIT(16) | (2 << 12) | 1);
+    qtest_set_irq_in(qts, gpio, "pin-in", pin, 0);
+    qtest_writel(qts, CMU_BASE + 0x83c, BIT(13));
+    qtest_clock_step(qts, 20000);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE) & bit, ==, bit);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 0xc) & bit, ==, 0);
+    qtest_writel(qts, CMU_BASE + 0x83c, CMU_BUS);
+    qtest_clock_step(qts, 9000);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE) & bit, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 0xc) & bit, ==, bit);
+
+    qtest_writel(qts, pin_config, rising);
+    qtest_set_irq_in(qts, gpio, "pin-in", pin, 1);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE) & bit, ==, bit);
+    g_assert_cmphex(qtest_readl(qts, GPIOA_BASE + 0xc) & bit, ==, bit);
+    qtest_quit(qts);
+}
+
 static void assert_cmu_clock(QTestState *qts, const char *name, uint64_t hz)
 {
     g_autofree char *path = g_strdup_printf("/machine/soc/cmu/%s", name);
@@ -1008,5 +1064,6 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/xspi-dma", test_xspi_dma);
     qtest_add_func("/artinchip-d12x/xspi-psram", test_xspi_psram);
     qtest_add_func("/artinchip-d12x/cold-psram-window", test_cold_psram_window);
+    qtest_add_func("/artinchip-d12x/gpio-debounce", test_gpio_debounce);
     return g_test_run();
 }

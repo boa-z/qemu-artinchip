@@ -2,7 +2,9 @@
 
 #include "qemu/osdep.h"
 #include "qemu/log.h"
+#include "qemu/timer.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
 #include "hw/gpio/artinchip_gpio.h"
@@ -28,6 +30,9 @@
 #define GPIO_GPIO_FUNC   1
 #define GPIO_PULL_SHIFT  8
 #define GPIO_PULL_UP     3
+#define GPIO_DB_MASK     MAKE_64BIT_MASK(20, 12)
+#define GPIO_DB_STAGES   2
+#define GPIO_LINES       (GPIO_BANKS * GPIO_PINS)
 
 enum {
     GPIO_FALLING,
@@ -69,6 +74,11 @@ struct ArtInChipGPIOState {
     qemu_irq irqs[GPIO_BANKS];
     qemu_irq pins[GPIO_BANKS * GPIO_PINS];
     qemu_irq pin_drive[GPIO_BANKS * GPIO_PINS];
+    Clock *debounce_clock;
+    QEMUTimer debounce_timer;
+    uint64_t debounce_deadline[GPIO_DB_STAGES][GPIO_LINES];
+    uint32_t debounce_levels[GPIO_DB_STAGES][GPIO_BANKS];
+    bool debounce_loaded;
     GArray *routes;
     GArray *mux_outputs;
     bool contiguous_banks;
@@ -86,6 +96,20 @@ static bool gpio_input_level(const ArtInChipGPIOBank *bank, unsigned int pin)
         return bank->inputs & BIT(pin);
     }
     return extract32(bank->config[pin], GPIO_PULL_SHIFT, 2) == GPIO_PULL_UP;
+}
+
+static bool gpio_debounce_enabled(ArtInChipGPIOState *s, uint32_t config)
+{
+    return clock_has_source(s->debounce_clock) && gpio_is_input(config) &&
+           (extract32(config, 20, 4) || extract32(config, 28, 4));
+}
+
+static bool gpio_read_level(ArtInChipGPIOState *s, unsigned bank, unsigned pin)
+{
+    if (gpio_debounce_enabled(s, s->banks[bank].config[pin])) {
+        return s->debounce_levels[1][bank] & BIT(pin);
+    }
+    return gpio_input_level(&s->banks[bank], pin);
 }
 
 static void gpio_update_mux_inputs(ArtInChipGPIOState *s)
@@ -116,8 +140,9 @@ void artinchip_gpio_connect_mux_input(DeviceState *dev, qemu_irq sink,
     g_array_append_val(s->routes, route);
 }
 
-static uint32_t gpio_irq_status(const ArtInChipGPIOBank *bank)
+static uint32_t gpio_irq_status(ArtInChipGPIOState *s, unsigned index)
 {
+    const ArtInChipGPIOBank *bank = &s->banks[index];
     uint32_t status = bank->irq_edges;
 
     for (unsigned int pin = 0; pin < GPIO_PINS; pin++) {
@@ -127,12 +152,127 @@ static uint32_t gpio_irq_status(const ArtInChipGPIOBank *bank)
 
         if (!gpio_is_input(config)) {
             status &= ~bit;
-        } else if ((mode == GPIO_LOW && !gpio_input_level(bank, pin)) ||
-                   (mode == GPIO_HIGH && gpio_input_level(bank, pin))) {
+        } else if ((mode == GPIO_LOW && !gpio_read_level(s, index, pin)) ||
+                   (mode == GPIO_HIGH && gpio_read_level(s, index, pin))) {
             status |= bit;
         }
     }
     return status & bank->irq_enable;
+}
+
+static void gpio_latch_edge(ArtInChipGPIOBank *bank, unsigned pin, bool level)
+{
+    uint32_t config = bank->config[pin];
+    unsigned mode = extract32(config, 12, 3);
+
+    if (gpio_is_input(config) && (bank->irq_enable & BIT(pin)) &&
+        (mode == GPIO_BOTH || mode == (level ? GPIO_RISING : GPIO_FALLING))) {
+        bank->irq_edges |= BIT(pin);
+    }
+}
+
+static void gpio_debounce_pin(ArtInChipGPIOState *s, unsigned index,
+                              unsigned pin, uint64_t now)
+{
+    ArtInChipGPIOBank *bank = &s->banks[index];
+    uint32_t config = bank->config[pin];
+    unsigned line = index * GPIO_PINS + pin;
+    unsigned samples[] = { extract32(config, 20, 4),
+                           extract32(config, 28, 4) };
+    bool input = gpio_input_level(bank, pin);
+
+    for (unsigned stage = 0; stage < GPIO_DB_STAGES; stage++) {
+        uint64_t *deadline = &s->debounce_deadline[stage][line];
+        uint32_t *levels = &s->debounce_levels[stage][index];
+        bool previous = *levels & BIT(pin);
+
+        if (input == previous) {
+            *deadline = 0;
+        } else if (!samples[stage] || (*deadline && *deadline <= now)) {
+            *levels = deposit32(*levels, pin, 1, input);
+            *deadline = 0;
+            if (stage == GPIO_DB_STAGES - 1) {
+                gpio_latch_edge(bank, pin, input);
+            }
+        } else if (!*deadline && clock_is_enabled(s->debounce_clock)) {
+            unsigned cycles = samples[stage];
+
+            if (stage == 1) {
+                cycles <<= extract32(config, 24, 4) + 1;
+            }
+            *deadline = now + MAX(1, clock_ticks_to_ns(s->debounce_clock,
+                                                      cycles));
+        }
+        input = *levels & BIT(pin);
+    }
+}
+
+static void gpio_debounce_schedule(ArtInChipGPIOState *s)
+{
+    uint64_t next = INT64_MAX;
+
+    for (unsigned stage = 0; stage < GPIO_DB_STAGES; stage++) {
+        for (unsigned line = 0; line < GPIO_LINES; line++) {
+            uint64_t deadline = s->debounce_deadline[stage][line];
+
+            if (deadline && deadline < next) {
+                next = deadline;
+            }
+        }
+    }
+    if (next == INT64_MAX) {
+        timer_del(&s->debounce_timer);
+    } else {
+        timer_mod(&s->debounce_timer, next);
+    }
+}
+
+static void gpio_debounce_expire(void *opaque)
+{
+    ArtInChipGPIOState *s = opaque;
+    uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    for (unsigned line = 0; line < GPIO_LINES; line++) {
+        uint64_t first = s->debounce_deadline[0][line];
+        uint64_t second = s->debounce_deadline[1][line];
+
+        if ((first && first <= now) || (second && second <= now)) {
+            unsigned index = line / GPIO_PINS;
+
+            gpio_debounce_pin(s, index, line % GPIO_PINS, now);
+            qemu_set_irq(s->irqs[index], gpio_irq_status(s, index) != 0);
+        }
+    }
+    gpio_debounce_schedule(s);
+}
+
+static void gpio_debounce_clock_update(void *opaque, ClockEvent event)
+{
+    ArtInChipGPIOState *s = opaque;
+    uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    memset(s->debounce_deadline, 0, sizeof(s->debounce_deadline));
+    for (unsigned index = 0; index < GPIO_BANKS; index++) {
+        for (unsigned pin = 0; pin < GPIO_PINS; pin++) {
+            if (gpio_debounce_enabled(s, s->banks[index].config[pin])) {
+                gpio_debounce_pin(s, index, pin, now);
+            }
+        }
+    }
+    gpio_debounce_schedule(s);
+}
+
+static void gpio_debounce_seed(ArtInChipGPIOState *s, unsigned index,
+                               unsigned pin)
+{
+    bool raw = gpio_input_level(&s->banks[index], pin);
+
+    for (unsigned stage = 0; stage < GPIO_DB_STAGES; stage++) {
+        uint32_t *levels = &s->debounce_levels[stage][index];
+
+        *levels = deposit32(*levels, pin, 1, raw);
+        s->debounce_deadline[stage][index * GPIO_PINS + pin] = 0;
+    }
 }
 
 static void gpio_drive_pin(ArtInChipGPIOState *s, unsigned bank_idx,
@@ -208,23 +348,23 @@ static void gpio_set_input(void *opaque, int line, int level)
     unsigned int index = line / GPIO_PINS;
     unsigned int pin = line % GPIO_PINS;
     ArtInChipGPIOBank *bank = &s->banks[index];
-    uint32_t bit = BIT(pin);
-    uint32_t config = bank->config[pin];
     bool old = gpio_input_level(bank, pin);
     bool current;
-    unsigned int mode = extract32(config, 12, 3);
 
     bank->driven = deposit32(bank->driven, pin, 1, level >= 0);
     bank->inputs = deposit32(bank->inputs, pin, 1, level > 0);
     current = gpio_input_level(bank, pin);
     if (old != current) {
         gpio_update_mux_inputs(s);
+        if (gpio_debounce_enabled(s, bank->config[pin])) {
+            gpio_debounce_pin(s, index, pin,
+                              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+            gpio_debounce_schedule(s);
+        } else {
+            gpio_latch_edge(bank, pin, current);
+        }
     }
-    if (old != current && gpio_is_input(config) && (bank->irq_enable & bit) &&
-        (mode == GPIO_BOTH || mode == (current ? GPIO_RISING : GPIO_FALLING))) {
-        bank->irq_edges |= bit;
-    }
-    qemu_set_irq(s->irqs[index], gpio_irq_status(bank) != 0);
+    qemu_set_irq(s->irqs[index], gpio_irq_status(s, index) != 0);
 }
 
 static unsigned int gpio_bank_index(ArtInChipGPIOState *s, hwaddr addr)
@@ -258,7 +398,7 @@ static uint64_t artinchip_gpio_read(void *opaque, hwaddr addr, unsigned size)
             if ((gpio_is_input(config) ||
                  (extract32(config, 0, 4) >= 2 &&
                   (config & GPIO_FORCE_INPUT))) &&
-                gpio_input_level(bank, pin)) {
+                gpio_read_level(s, index, pin)) {
                 mask |= BIT(pin);
             }
         }
@@ -268,7 +408,7 @@ static uint64_t artinchip_gpio_read(void *opaque, hwaddr addr, unsigned size)
     case GPIO_IRQ_ENABLE:
         return bank->irq_enable;
     case GPIO_IRQ_STATUS:
-        return gpio_irq_status(bank);
+        return gpio_irq_status(s, index);
     case GPIO_PIN_BASE ... GPIO_BANK_STRIDE - 4:
         return bank->config[(offset - GPIO_PIN_BASE) / 4];
     default:
@@ -307,17 +447,32 @@ static void artinchip_gpio_write(void *opaque, hwaddr addr, uint64_t value,
     case GPIO_OUTPUT_TOG:
         bank->outputs ^= value;
         break;
-    case GPIO_PIN_BASE ... GPIO_BANK_STRIDE - 4:
-        bank->config[(offset - GPIO_PIN_BASE) / 4] = value & GPIO_PIN_MASK;
+    case GPIO_PIN_BASE ... GPIO_BANK_STRIDE - 4: {
+        unsigned pin = (offset - GPIO_PIN_BASE) / 4;
+        uint32_t old = bank->config[pin];
+
+        bank->config[pin] = value & GPIO_PIN_MASK;
+        if ((gpio_debounce_enabled(s, old) ||
+             gpio_debounce_enabled(s, bank->config[pin])) &&
+            ((old ^ bank->config[pin]) &
+             (GPIO_DB_MASK | GPIO_INPUT_EN | 0xf))) {
+            gpio_debounce_seed(s, index, pin);
+            gpio_debounce_schedule(s);
+        } else if (gpio_debounce_enabled(s, bank->config[pin])) {
+            gpio_debounce_pin(s, index, pin,
+                              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+            gpio_debounce_schedule(s);
+        }
         gpio_update_mux_inputs(s);
         break;
+    }
     default:
         qemu_log_mask(LOG_UNIMP, "%s: offset 0x%" HWADDR_PRIx "\n",
                       __func__, addr);
         return;
     }
     gpio_update_outputs(s, index);
-    qemu_set_irq(s->irqs[index], gpio_irq_status(bank) != 0);
+    qemu_set_irq(s->irqs[index], gpio_irq_status(s, index) != 0);
 }
 
 static const MemoryRegionOps artinchip_gpio_ops = {
@@ -335,6 +490,11 @@ static void artinchip_gpio_init(Object *obj)
     ArtInChipGPIOState *s = ARTINCHIP_GPIO(obj);
     SysBusDevice *sbd = SYS_BUS_DEVICE(s);
 
+    timer_init_ns(&s->debounce_timer, QEMU_CLOCK_VIRTUAL,
+                  gpio_debounce_expire, s);
+    s->debounce_clock = qdev_init_clock_in(DEVICE(s), "debounce-clock",
+                                         gpio_debounce_clock_update,
+                                         s, ClockUpdate);
     s->routes = g_array_new(false, false, sizeof(ArtInChipGPIOMuxRoute));
     s->mux_outputs = g_array_new(false, false, sizeof(ArtInChipGPIOMuxOutput));
     memory_region_init_io(&s->iomem, obj, &artinchip_gpio_ops, s,
@@ -355,6 +515,7 @@ static void artinchip_gpio_finalize(Object *obj)
 {
     ArtInChipGPIOState *s = ARTINCHIP_GPIO(obj);
 
+    timer_del(&s->debounce_timer);
     g_array_unref(s->routes);
     for (unsigned index = 0; index < s->mux_outputs->len; index++) {
         qemu_free_irq(g_array_index(s->mux_outputs, ArtInChipGPIOMuxOutput,
@@ -367,6 +528,9 @@ static void artinchip_gpio_reset(Object *obj, ResetType type)
 {
     ArtInChipGPIOState *s = ARTINCHIP_GPIO(obj);
 
+    timer_del(&s->debounce_timer);
+    memset(s->debounce_deadline, 0, sizeof(s->debounce_deadline));
+    memset(s->debounce_levels, 0, sizeof(s->debounce_levels));
     for (unsigned int index = 0; index < GPIO_BANKS; index++) {
         ArtInChipGPIOBank *bank = &s->banks[index];
 
@@ -395,11 +559,44 @@ static int artinchip_gpio_post_load(void *opaque, int version_id)
         if (version_id < 2) {
             s->banks[index].driven = s->banks[index].inputs;
         }
+        if (!s->debounce_loaded && clock_has_source(s->debounce_clock)) {
+            for (unsigned pin = 0; pin < GPIO_PINS; pin++) {
+                gpio_debounce_seed(s, index, pin);
+            }
+        }
         gpio_update_outputs(s, index);
-        qemu_set_irq(s->irqs[index], gpio_irq_status(&s->banks[index]) != 0);
+        qemu_set_irq(s->irqs[index], gpio_irq_status(s, index) != 0);
     }
+    s->debounce_loaded = false;
+    gpio_debounce_schedule(s);
     return 0;
 }
+
+static bool gpio_debounce_needed(void *opaque)
+{
+    return clock_has_source(ARTINCHIP_GPIO(opaque)->debounce_clock);
+}
+
+static int gpio_debounce_post_load(void *opaque, int version_id)
+{
+    ARTINCHIP_GPIO(opaque)->debounce_loaded = true;
+    return 0;
+}
+
+static const VMStateDescription vmstate_artinchip_gpio_debounce = {
+    .name = TYPE_ARTINCHIP_GPIO "/debounce",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = gpio_debounce_needed,
+    .post_load = gpio_debounce_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT64_2DARRAY(debounce_deadline, ArtInChipGPIOState,
+                               GPIO_DB_STAGES, GPIO_LINES),
+        VMSTATE_UINT32_2DARRAY(debounce_levels, ArtInChipGPIOState,
+                               GPIO_DB_STAGES, GPIO_BANKS),
+        VMSTATE_END_OF_LIST()
+    },
+};
 
 static const VMStateDescription vmstate_artinchip_gpio_bank = {
     .name = "artinchip-gpio/bank",
@@ -425,6 +622,10 @@ static const VMStateDescription vmstate_artinchip_gpio = {
         VMSTATE_STRUCT_ARRAY(banks, ArtInChipGPIOState, GPIO_BANKS, 1,
                              vmstate_artinchip_gpio_bank, ArtInChipGPIOBank),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_artinchip_gpio_debounce,
+        NULL,
     },
 };
 
