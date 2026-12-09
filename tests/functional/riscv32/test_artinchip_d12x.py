@@ -63,15 +63,36 @@ class ArtInChipDemo68(QemuSystemTest):
                          '-device', 'w25q128,bus=qspi0,drive=nor')
         return Path(nor)
 
+    def _wait_for_pbp_shell(self):
+        for marker in ('Pre-Boot Program ... (', 'Psram_init done.',
+                       'goto run SPL'):
+            wait_for_console_pattern(self, marker, 'PBP return')
+        self._wait_for_shell()
+
     def test_sdk_original_pbp(self):
         self._add_sdk_nor(run_pbp=True)
         for _ in range(2):
             self.vm.launch()
-            for marker in ('Pre-Boot Program ... (', 'Psram_init done.',
-                           'goto run SPL'):
-                wait_for_console_pattern(self, marker, 'PBP return')
-            self._wait_for_shell()
+            self._wait_for_pbp_shell()
             self.vm.shutdown()
+
+    def test_sdk_nor_backup_pbp(self):
+        nor = self._add_sdk_nor(run_pbp=True)
+        backup = 128 * 1024
+        with nor.open('r+b') as flash:
+            header = flash.read(84)
+            loader_offset, = struct.unpack_from('<I', header, 80)
+            flash.seek(loader_offset)
+            loader_size, = struct.unpack_from('<I', flash.read(16), 12)
+            flash.seek(0)
+            boot_image = flash.read(loader_offset + loader_size)
+            self.assertLessEqual(backup + len(boot_image), 512 * 1024)
+            flash.seek(4)
+            flash.write(bytes([header[4] ^ 1]))
+            flash.seek(backup)
+            flash.write(boot_image)
+        self.vm.launch()
+        self._wait_for_pbp_shell()
 
     def test_sdk_corrupt_pbp(self):
         nor = self._add_sdk_nor(console=0, run_pbp=True)

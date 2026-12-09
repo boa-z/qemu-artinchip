@@ -106,6 +106,8 @@
 #define D12X_PBP_MAGIC 0x20504250
 #define D12X_DMA_DESCRIPTOR 0x300401d0
 #define D12X_ROM_NOR_ERROR 0x3004b004
+#define D12X_NOR_BACKUP_OFFSET 0x20000
+#define D12X_BOOT_IMAGE_ID_SHIFT 12
 #define ROM_DMA_CHANNEL 0x3004b000
 #elif defined(ARTINCHIP_ROM_D21X)
 #define PSRAM_BASE 0x40000000
@@ -1212,20 +1214,20 @@ bool d12x_pbp_nor_failed(void)
     return MMIO32(D12X_ROM_NOR_ERROR) || (MMIO32(QSPI_TCFG) & QSPI_START);
 }
 
-static void d12x_run_pbp(void)
+static bool d12x_load_pbp(uint32_t slot)
 {
     uint8_t *buffer = (uint8_t *)D12X_PBP_STAGING;
     uint8_t *destination = (uint8_t *)(D12X_PBP_ENTRY - D12X_PBP_HEADER_SIZE);
     uint8_t *private = (uint8_t *)D12X_PBP_PRIVATE;
     const ImageHeader *image = (const ImageHeader *)buffer;
     const size_t limit = D12X_PBP_LIMIT - D12X_PBP_STAGING;
-    void (*entry)(uint32_t, const void *) = (void *)D12X_PBP_ENTRY;
     uint32_t offset, length, private_offset, private_len;
 
-    if (!nor_read_image(0, buffer, limit) ||
-        !nor_pbp_header_valid(image, limit)) {
+    if (!nor_read_image(slot, buffer, limit) ||
+        !nor_pbp_header_valid(image, limit) ||
+        image->loader_offset > NOR_SPL_PART_BYTES - slot - BOOT_HEADER_BYTES) {
         boot_print(NOR_ROM_NAME " boot ROM: invalid PBP header\r\n");
-        return;
+        return false;
     }
 
     offset = image->pbp_offset;
@@ -1246,25 +1248,41 @@ static void d12x_run_pbp(void)
         !pbp_private_valid((const uint32_t *)(buffer + private_offset),
                           private_len)) {
         boot_print(NOR_ROM_NAME " boot ROM: invalid PBP resources\r\n");
-        return;
+        return false;
     }
 
     for (size_t index = length; index > 0; index--) {
         destination[index - 1] = buffer[offset + index - 1];
     }
-    if (!nor_read(private_offset, private, private_len)) {
+    if (!nor_read(slot + private_offset, private, private_len)) {
         boot_print(NOR_ROM_NAME " boot ROM: cannot read PBP private data\r\n");
-        return;
+        return false;
     }
     for (size_t index = 0; index < BOOT_HEADER_BYTES; index++) {
         private[private_len + index] = buffer[index];
     }
+    return true;
+}
+
+static void d12x_run_pbp(void)
+{
+    void (*entry)(uint32_t, const void *) = (void *)D12X_PBP_ENTRY;
+    uint32_t source = BOOT_SPI0_NOR;
+
+    if (!d12x_load_pbp(0)) {
+        boot_print(NOR_ROM_NAME " boot ROM: trying backup NOR PBP\r\n");
+        if (!d12x_load_pbp(D12X_NOR_BACKUP_OFFSET)) {
+            return;
+        }
+        source |= 1U << D12X_BOOT_IMAGE_ID_SHIFT;
+    }
+
     MMIO32(D12X_DMA_DESCRIPTOR) = 0;
     MMIO32(ROM_DMA_CHANNEL) = UINT32_MAX;
     MMIO32(D12X_ROM_NOR_ERROR) = 0;
     boot_print(NOR_ROM_NAME " boot ROM: SPI NOR PBP\r\n");
     asm volatile ("fence.i" : : : "memory");
-    entry(BOOT_SPI0_NOR, private);
+    entry(source, (const void *)D12X_PBP_PRIVATE);
     boot_print(NOR_ROM_NAME " boot ROM: PBP returned\r\n");
 }
 #endif

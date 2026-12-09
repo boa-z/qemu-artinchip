@@ -46,7 +46,9 @@ Original PBP cold boot
 
 Add ``run-pbp=on`` to the machine options alongside ``boot-nor=on``.
 The replacement ROM reads the unsigned primary container at NOR offset
-zero through QSPI0 PIO. It stages the PBP at entry address ``0x30043000``
+zero through QSPI0 PIO. If validation fails, it tries the documented
+backup offset ``0x20000`` and passes image ID 1 to the PBP. It stages
+the selected PBP at entry address ``0x30043000``
 and places the private parameters before a copy of the outer header in
 SRAM. The November 2026 SDK PBP scans forward from the private parameters
 to find this header and locate the SPL in NOR. The replacement ROM provides
@@ -59,12 +61,15 @@ then reads the SPL through QSPI0 and DMA, verifies the image and jumps to
 the unmodified SDK SPL. UART1 shows ``Pre-Boot Program ... (``,
 ``Psram_init done.`` and ``goto run SPL`` before the SPL banner. The
 functional test checks these messages and the RT-Thread prompt on two
-separate QEMU launches using the same SDK image.
+separate QEMU launches using the same SDK image. A separate test corrupts
+the primary container checksum and relocates the SDK PBP and SPL together
+to ``0x20000`` in a temporary copy. The stock primary SPL spans that offset,
+so the test uses a valid backup alongside an invalid primary.
 
 The physical BROM binary is unavailable in the SDK. Use ``-bios`` with
 ``boot-nor=off`` to supply a separate ROM. Boot straps, secure boot,
-alternate media, other PBP revisions and automatic NOR backup-slot
-selection remain unverified. The official boot overview lists 64 KiB of
+alternate media and other PBP revisions remain unverified. The official
+boot overview lists 64 KiB of
 SRAM. The model follows the official D12x address map and SDK linker
 layout for the 32 KiB system SRAM. The PBP spans into the separate 16 KiB
 video engine SRAM bank.
@@ -72,6 +77,8 @@ video engine SRAM bank.
 `D12x address map <https://aicdoc.artinchip.com/topics/product/memory-maps-d12x.html>`__
 
 `D12x BROM overview <https://aicdoc.artinchip.com/topics/ic/brom/d12x/brom-overview.html>`__
+
+`SPI NOR boot <https://aicdoc.artinchip.com/topics/ic/brom/common/brom-common-spi-nor-boot-1.html>`__
 
 Board peripherals
 -----------------
