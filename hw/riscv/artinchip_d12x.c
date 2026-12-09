@@ -295,6 +295,8 @@ static void d12x_realize(DeviceState *dev, Error **errp)
                              &error_abort);
     qdev_prop_set_uint32(xspi, "device-id", 0xc98dc98d);
     qdev_prop_set_bit(xspi, "psram-always-mapped", true);
+    qdev_prop_set_uint64(xspi, "interleaved-psram-base",
+                         ARTINCHIP_D12X_PSRAM_BASE);
     soc_clock(cmu, "xspi-clock", xspi, "clock");
     soc_clock(cmu, "xspi-bus-clock", xspi, "bus-clock");
     soc_reset(cmu, "xspi-reset", 0, xspi);

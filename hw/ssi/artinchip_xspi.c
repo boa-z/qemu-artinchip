@@ -12,8 +12,10 @@
 #include "hw/ssi/artinchip_xspi.h"
 #include "migration/vmstate.h"
 #include "qapi/error.h"
+#include "system/address-spaces.h"
 
 #define XSPI_CTL 0x00
+#define XSPI_TCR 0x08
 #define XSPI_STATUS 0x0c
 #define XSPI_INT_ENABLE 0x20
 #define XSPI_INT_STATUS 0x24
@@ -27,16 +29,23 @@
 #define XSPI_VERSION 0xffc
 #define XSPI_EN BIT(0)
 #define XSPI_XIP BIT(2)
+#define XSPI_MODE_MASK (3 << 4)
+#define XSPI_MODE_OPI (2 << 4)
+#define XSPI_PARALLEL BIT(6)
+#define XSPI_WIDE BIT(16)
+#define XSPI_CS_SEL BIT(4)
 #define XSPI_RX_RESET BIT(15)
 #define XSPI_TX_RESET BIT(31)
 #define XSPI_RX_DRQ BIT(8)
 #define XSPI_TX_DRQ BIT(24)
 #define XSPI_FIFO_MASK 0x017f017f
 #define XSPI_CS0_DONE BIT(12)
+#define XSPI_CS1_DONE BIT(13)
 #define XSPI_TX_UNDERFLOW BIT(11)
 #define XSPI_TX_OVERFLOW BIT(10)
 #define XSPI_RX_UNDERFLOW BIT(9)
 #define XSPI_RX_OVERFLOW BIT(8)
+#define XSPI_LUT_ADDR_ERROR BIT(16)
 #define XSPI_LUT_ERROR BIT(17)
 #define XSPI_OPI_ERROR BIT(22)
 #define LUT_WORDS 32
@@ -48,6 +57,7 @@ struct ArtInChipXSPIState {
     SysBusDevice parent_obj;
     MemoryRegion mmio;
     MemoryRegion *psram;
+    uint64_t interleaved_psram_base;
     Clock *clock;
     Clock *bus_clock;
     qemu_irq irq;
@@ -111,10 +121,70 @@ static void xspi_clock_changed(void *opaque, ClockEvent event)
     xspi_update_requests(s);
 }
 
+static uint32_t xspi_transfer_data(ArtInChipXSPIState *s, bool write,
+                                   unsigned length, unsigned address_bits)
+{
+    uint32_t control = s->regs[XSPI_CTL / 4];
+    bool parallel = control & XSPI_PARALLEL;
+    bool cs1 = s->regs[XSPI_TCR / 4] & XSPI_CS_SEL;
+    unsigned stride = parallel ? 1 : 2;
+    uint64_t address = s->regs[XSPI_ADDR / 4];
+    uint8_t data[FIFO_BYTES];
+    MemTxAttrs attrs = { .memory = true };
+
+    if ((control & XSPI_MODE_MASK) != XSPI_MODE_OPI ||
+        (control & XSPI_WIDE) || !length) {
+        return XSPI_OPI_ERROR;
+    }
+    if (address_bits == 24) {
+        address &= 0xffffff;
+    } else if (address_bits != 32) {
+        return XSPI_LUT_ADDR_ERROR;
+    }
+    address = address * 2 + (!parallel && cs1);
+    if (address + (length - 1) * stride >= memory_region_size(s->psram)) {
+        return XSPI_OPI_ERROR;
+    }
+    if (write) {
+        if (length > fifo8_num_used(&s->tx)) {
+            return XSPI_TX_UNDERFLOW;
+        }
+        fifo8_peek_buf(&s->tx, data, length);
+    } else if (length > fifo8_num_free(&s->rx)) {
+        return XSPI_RX_OVERFLOW;
+    }
+
+    address += s->interleaved_psram_base;
+    if (parallel) {
+        if (address_space_rw(&address_space_memory, address, attrs, data,
+                             length, write) != MEMTX_OK) {
+            return XSPI_OPI_ERROR;
+        }
+    } else {
+        for (unsigned index = 0; index < length; index++) {
+            if (address_space_rw(&address_space_memory,
+                                 address + index * stride, attrs,
+                                 &data[index], 1, write) != MEMTX_OK) {
+                return XSPI_OPI_ERROR;
+            }
+        }
+    }
+    if (write) {
+        fifo8_drop(&s->tx, length);
+    } else {
+        fifo8_push_all(&s->rx, data, length);
+    }
+    if (parallel) {
+        return XSPI_CS0_DONE | XSPI_CS1_DONE;
+    }
+    return cs1 ? XSPI_CS1_DONE : XSPI_CS0_DONE;
+}
+
 static void xspi_transfer(ArtInChipXSPIState *s, unsigned sequence)
 {
     unsigned address = s->regs[XSPI_ADDR / 4];
-    unsigned command = 0;
+    unsigned command = UINT_MAX;
+    unsigned address_bits = 0;
     unsigned receive = 0;
     unsigned send = 0;
     uint32_t *status = &s->regs[XSPI_INT_STATUS / 4];
@@ -143,11 +213,13 @@ static void xspi_transfer(ArtInChipXSPIState *s, unsigned sequence)
         case 0x15:
             receive = operand + 1;
             break;
-        case 0x02:
         case 0x03:
+        case 0x13:
+            address_bits = operand;
+            break;
+        case 0x02:
         case 0x10:
         case 0x12:
-        case 0x13:
             break;
         case 0x20:
         case 0x30:
@@ -159,6 +231,15 @@ static void xspi_transfer(ArtInChipXSPIState *s, unsigned sequence)
             xspi_update_irq(s);
             return;
         }
+    }
+
+    if (s->interleaved_psram_base != UINT64_MAX &&
+        (command == 0x00 || command == 0x80)) {
+        *status |= xspi_transfer_data(s, command == 0x80,
+                                      command == 0x80 ? send : receive,
+                                      address_bits);
+        xspi_update_irq(s);
+        return;
     }
 
     switch (command) {
@@ -418,6 +499,8 @@ static const Property xspi_properties[] = {
     DEFINE_PROP_UINT32("device-id", ArtInChipXSPIState, device_id, 0),
     DEFINE_PROP_BOOL("psram-always-mapped", ArtInChipXSPIState,
                      psram_always_mapped, false),
+    DEFINE_PROP_UINT64("interleaved-psram-base", ArtInChipXSPIState,
+                       interleaved_psram_base, UINT64_MAX),
 };
 
 static void xspi_class_init(ObjectClass *klass, const void *data)
