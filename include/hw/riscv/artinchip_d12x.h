@@ -17,6 +17,7 @@ struct ArtInChipD12xState {
     MemoryRegion sram;
     MemoryRegion sram_ve;
     MemoryRegion *psram;
+    bool psram_always_mapped;
     DeviceState *gpio;
     DeviceState *rgb;
     I2CBus *i2c0;

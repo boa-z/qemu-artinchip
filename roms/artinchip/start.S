@@ -3,7 +3,8 @@
 #include "boot-config.h"
 
 .section .text.entry, "ax"
-#if defined(ARTINCHIP_ROM_D13X) || defined(ARTINCHIP_ROM_D21X)
+#if defined(ARTINCHIP_ROM_D12X) || defined(ARTINCHIP_ROM_D13X) || \
+    defined(ARTINCHIP_ROM_D21X)
 .option norelax
 #endif
 .globl _start
@@ -19,7 +20,7 @@ _start:
 #elif defined(ARTINCHIP_ROM_D12P)
     li sp, 0x30042fe0
 #elif defined(ARTINCHIP_ROM_D12X)
-    li sp, 0x30048000
+    li sp, 0x3004c000
 #elif defined(ARTINCHIP_ROM_D21X)
     la t0, d21x_trap
     csrw mtvec, t0
@@ -54,6 +55,36 @@ d21x_clock_query:
     j 1b
 #endif
 
+#ifdef ARTINCHIP_ROM_D12X
+.org 0x552
+    li a0, 0
+    ret
+.org 0x556
+    li a0, 0
+    ret
+.org 0x6b0
+    j artinchip_pbp_check_header
+.org 0x6e2
+    j artinchip_pbp_checksum
+.org 0xa7e
+    j artinchip_pbp_init_dma
+.org 0xaf2
+    j artinchip_pbp_alloc_dma
+.org 0xb32
+    j artinchip_pbp_release_dma
+.org 0xb9a
+    j artinchip_pbp_submit_dma
+.org 0xbfc
+    j artinchip_pbp_poll_dma
+.org 0xd42
+    j d12x_pbp_nor_prepare
+.org 0xda6
+    j d12x_pbp_nor_finish
+.org 0xdc0
+    j d12x_pbp_nor_failed
+.org 0x5000
+#endif
+
 #ifdef ARTINCHIP_ROM_D13X
 .org 0x550
     j d13x_pbp_use_checksum
@@ -68,19 +99,19 @@ d21x_clock_query:
 .org 0x5be
     j d13x_pbp_encrypted_boot
 .org 0x78e
-    j d13x_pbp_check_header
+    j artinchip_pbp_check_header
 .org 0x7c0
-    j d13x_pbp_checksum
+    j artinchip_pbp_checksum
 .org 0xf80
-    j d13x_pbp_init_dma
+    j artinchip_pbp_init_dma
 .org 0xff4
-    j d13x_pbp_alloc_dma
+    j artinchip_pbp_alloc_dma
 .org 0x1034
-    j d13x_pbp_release_dma
+    j artinchip_pbp_release_dma
 .org 0x109c
-    j d13x_pbp_submit_dma
+    j artinchip_pbp_submit_dma
 .org 0x10fe
-    j d13x_pbp_poll_dma
+    j artinchip_pbp_poll_dma
 .org 0x1244
     j d13x_pbp_nor_prepare
 .org 0x12a8

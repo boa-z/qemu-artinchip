@@ -36,13 +36,45 @@ For SDK image version 1.0.0, launch QEMU with::
 
 The fixture uses UART1 for the SPL and RT-Thread console. Use
 ``-serial stdio -serial null`` to display replacement ROM diagnostics
-on UART0. The replacement ROM reads and validates the unsigned PBP and
-SPL headers on QSPI0, stages the SPL resources in PSRAM and enters the
-original SDK SPL. The vendor PBP execution path, signed and encrypted
-images, and alternate boot media are outside this ROM's support.
-Use ``-bios`` to supply a separate ROM when ``boot-nor`` is off.
+on UART0. By default the replacement ROM validates the unsigned NOR
+containers, stages the SPL resources in PSRAM and enters the SDK SPL.
 Guest NOR writes modify the raw image. Use a copy or add
 ``snapshot=on`` to the NOR drive for a disposable session.
+
+Original PBP cold boot
+----------------------
+
+Add ``run-pbp=on`` to the machine options alongside ``boot-nor=on``.
+The replacement ROM reads the unsigned primary container at NOR offset
+zero through QSPI0 PIO. It stages the PBP at entry address ``0x30043000``
+and places the private parameters before a copy of the outer header in
+SRAM. The November 2026 SDK PBP scans forward from the private parameters
+to find this header and locate the SPL in NOR. The replacement ROM provides
+the QSPI0, DMA and checksum services called by that PBP's default ROM
+service table.
+
+The XSPI PSRAM window starts disabled in this mode. The SDK PBP probes
+the two parallel PSRAM lanes and programs XSPI to enable the window. It
+then reads the SPL through QSPI0 and DMA, verifies the image and jumps to
+the unmodified SDK SPL. UART1 shows ``Pre-Boot Program ... (``,
+``Psram_init done.`` and ``goto run SPL`` before the SPL banner. The
+functional test checks these messages and the RT-Thread prompt on two
+separate QEMU launches using the same SDK image.
+
+The physical BROM binary is unavailable in the SDK. Use ``-bios`` with
+``boot-nor=off`` to supply a separate ROM. Boot straps, secure boot,
+alternate media, other PBP revisions and automatic NOR backup-slot
+selection remain unverified. The official boot overview lists 64 KiB of
+SRAM. The model follows the official D12x address map and SDK linker
+layout for the 32 KiB system SRAM. The PBP spans into the separate 16 KiB
+video engine SRAM bank.
+
+`D12x address map <https://aicdoc.artinchip.com/topics/product/memory-maps-d12x.html>`__
+
+`D12x BROM overview <https://aicdoc.artinchip.com/topics/ic/brom/d12x/brom-overview.html>`__
+
+Board peripherals
+-----------------
 
 Attach a writable FAT-formatted SD image with
 ``-drive if=none,id=sd,format=raw,file=sd.raw`` and
