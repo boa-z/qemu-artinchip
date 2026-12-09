@@ -11,7 +11,7 @@ from qemu_test import wait_for_console_pattern
 
 
 class ArtInChipDemo68(QemuSystemTest):
-    def test_sdk_cir_hal(self):
+    def _launch_sdk_hal(self, device, *args, defines=''):
         sdk = os.getenv('QEMU_TEST_LUBAN_LITE')
         if not sdk:
             self.skipTest('Set QEMU_TEST_LUBAN_LITE to the Luban-Lite SDK')
@@ -21,13 +21,14 @@ class ArtInChipDemo68(QemuSystemTest):
         (work / 'rtconfig.h').write_text(
             '#define KERNEL_BAREMETAL\n#define PLATFORM_LUBANLITE\n'
             '#define CPU_BASE 0x20000000\n#define CACHE_LINE_SIZE 32\n'
-            '#define AIC_LOG_LEVEL 0\n', encoding='ascii')
+            '#define AIC_LOG_LEVEL 0\n' + defines, encoding='ascii')
         entry = work / 'start.S'
         entry.write_text('.text\n.globl _start\n_start:\n'
                          'li sp, 0x30048000\ncall run_probe\n1: j 1b\n',
                          encoding='ascii')
-        firmware = work / 'cir.elf'
-        probe = self.data_file('riscv32', 'artinchip_d12x_cir.c')
+        firmware = work / f'{device}.elf'
+        probe = self.data_file('riscv32', f'artinchip_d12x_{device}.c')
+        hal = {'cir': 'hal_cir.c', 'spienc': 'hal_spienc_v1x.c'}[device]
         includes = [work, sdk / 'bsp/common/include',
                     sdk / 'bsp/artinchip/sys/d12x/include',
                     sdk / 'bsp/artinchip/include/hal',
@@ -38,16 +39,38 @@ class ArtInChipDemo68(QemuSystemTest):
                         '-ffunction-sections', '-Wl,--gc-sections,--no-relax',
                         '-Wl,-Ttext=0x30040000', *(f'-I{p}' for p in includes),
                         entry, probe,
-                        sdk / 'bsp/artinchip/hal/cir/hal_cir.c',
+                        sdk / 'bsp/artinchip/hal' / device / hal,
                         '-o', firmware], check=True)
         self.set_machine('artinchip-d12x-demo68-nor')
         self.require_accelerator('tcg')
         self.vm.set_console()
         self.vm.add_args('-bios', 'none', '-device',
-                         f'loader,file={firmware},cpu-num=0')
+                         f'loader,file={firmware},cpu-num=0', *args)
         self.vm.launch()
+
+    def test_sdk_cir_hal(self):
+        self._launch_sdk_hal('cir')
         wait_for_console_pattern(self, 'CIR HAL NEC and RC5 timing passed',
                                  failure_message='CIR HAL mismatch')
+
+    def test_sdk_spienc_hal(self):
+        nor = Path(self.scratch_file('spienc.raw'))
+        with nor.open('wb') as image:
+            image.truncate(16 * 1024 * 1024)
+            image.seek(0x1203)
+            image.write(bytes.fromhex(
+                'ec3bd6c62b331249e46b857bdaab6eeebf8e667562f60d8e'
+                '1f6b7df5895087a520ecc0d193'))
+        self._launch_sdk_hal(
+            'spienc', '-machine', 'spienc-key-secret=spikey',
+            '-object', 'secret,id=spikey,format=base64,'
+            'data=AAECAwQFBgcICQoLDA0ODxAREhMUFRYX',
+            '-drive', f'if=none,format=raw,id=nor,file={nor}',
+            '-device', 'zb25vq128a,bus=qspi0,drive=nor',
+            defines='#define AIC_SPIENC_QSPI0\n'
+                    '#define AIC_SPIENC_QSPI0_TWEAK 0x12345678\n')
+        wait_for_console_pattern(self, 'SPI ENC HAL PIO and XIP passed',
+                                 failure_message='SPI ENC HAL mismatch')
 
     def _setup_nor(self, console, run_pbp=False):
         self.set_machine('artinchip-d12x-demo68-nor')

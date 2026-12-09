@@ -49,7 +49,8 @@ supported operations and open hardware comparisons. The Demo68
      - SDK workload with known input to compare sample rate and channel order.
    * - SPI ENC
      - QTest checks SDK ciphertext against unaligned writes, reads and QSPI0
-       XIP, plus protection interrupt, clock and reset behavior.
+       XIP, plus protection interrupt, clock and reset behavior. The SDK v1.x
+       HAL probe decrypts the fixture through QSPI0 PIO and XIP.
      - Encrypted boot media and physical protection and key provisioning.
    * - CIR
      - QTest drives PC6, samples PC7 and observes FIFO, carrier, packet
