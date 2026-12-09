@@ -118,6 +118,9 @@ An indirect single-channel command accesses only the selected byte lane.
 QTest checks both modes, transfer completion and FIFO underflow.
 The codec module clock follows the SDK's AUDIO_SCLK PLL selection and divider.
 QTest checks both parents, fractional PLL changes, clock gating and reset.
+The DMIC QTest uses the silent audio backend to check the SDK's mono
+halfword and packed stereo word transfers on DMA port 14. The test also
+checks that DMA waits while the codec module clock is gated.
 Alternate pad functions, analog behavior, power modes, display dithering,
 and codec/DMIC operation with SDK workloads remain partial or unverified.
 AXICFG v1.1 exposes read and write configuration for the CPU, AHB bridge,
@@ -141,6 +144,9 @@ Open hardware checks
   interleaved layout across indirect mode changes.
 * RS485. The current backend carries byte data. A ninth-bit-aware test
   transport is needed to exercise address detection and filtering.
+* Audio. The stock Demo68 configuration disables the RT-Thread audio
+  device. A capture workload with a known input is needed to compare the
+  sample rate and channel order. The silent backend verifies DMA flow.
 * Display. The output depth fields and the dither controls are documented.
   The error diffusion patterns and frame-to-frame randomization still need
   a known output sequence from hardware.
