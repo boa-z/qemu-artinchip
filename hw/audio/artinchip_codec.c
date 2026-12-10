@@ -17,6 +17,7 @@
 #define CODEC_TX_IF         0x24
 #define CODEC_DMIC_FIFO     0x30
 #define CODEC_TX_FIFO       0x34
+#define CODEC_TX_UNDERRUN_ZERO BIT(2)
 #define CODEC_FIFO_ENABLE   0x38
 #define CODEC_FIFO_STATUS   0x3c
 #define CODEC_TX_IRQ_SHIFT  20
@@ -76,6 +77,7 @@ struct ArtInChipCodecState {
     SWVoiceOut *output;
     unsigned rate;
     unsigned channels;
+    uint32_t last_tx_frame;
     CodecInput input[2];
     qemu_irq irq;
     qemu_irq request[CODEC_CHANNELS];
@@ -155,11 +157,37 @@ static void codec_push(CodecFifo *fifo, uint32_t sample)
     }
 }
 
-static void codec_pop(CodecFifo *fifo, unsigned count)
+static void codec_pop(CodecFifo *fifo, unsigned count, bool account)
 {
     fifo->start = (fifo->start + count) % CODEC_FIFO_DEPTH;
     fifo->used -= count;
-    fifo->transferred += count;
+    if (account) {
+        fifo->transferred += count;
+    }
+}
+
+static void codec_playback_underrun(ArtInChipCodecState *s, unsigned frames)
+{
+    uint16_t samples[CODEC_FIFO_DEPTH * 2];
+    uint32_t frame = (s->regs[CODEC_TX_FIFO / 4] & CODEC_TX_UNDERRUN_ZERO)
+                     ? 0 : s->last_tx_frame;
+    unsigned frame_bytes = s->channels * sizeof(samples[0]);
+    unsigned chunk = MIN(frames, CODEC_FIFO_DEPTH);
+
+    for (unsigned index = 0; index < chunk; index++) {
+        samples[index * s->channels] = frame;
+        if (s->channels == 2) {
+            samples[index * 2 + 1] = frame >> 16;
+        }
+    }
+    while (frames) {
+        chunk = MIN(frames, CODEC_FIFO_DEPTH);
+        if (audio_be_write(s->audio_be, s->output, samples,
+                           chunk * frame_bytes) < chunk * frame_bytes) {
+            break;
+        }
+        frames -= chunk;
+    }
 }
 
 static void codec_playback(void *opaque, int available)
@@ -171,7 +199,7 @@ static void codec_playback(void *opaque, int available)
     unsigned frames = available / frame_bytes;
     unsigned count = MIN(fifo->used, frames);
     bool had_space = codec_tx_has_space(s);
-    size_t written;
+    unsigned written;
 
     if (s->tx_fifo_irq && count < frames) {
         s->regs[CODEC_FIFO_STATUS / 4] |= CODEC_TX_UNDERFLOW;
@@ -185,8 +213,15 @@ static void codec_playback(void *opaque, int available)
         }
     }
     written = audio_be_write(s->audio_be, s->output, samples,
-                             count * frame_bytes);
-    codec_pop(fifo, written / frame_bytes);
+                             count * frame_bytes) / frame_bytes;
+    if (s->tx_fifo_irq && written) {
+        s->last_tx_frame =
+            fifo->sample[(fifo->start + written - 1) % CODEC_FIFO_DEPTH];
+    }
+    codec_pop(fifo, written, !s->tx_fifo_irq);
+    if (s->tx_fifo_irq && written == count && count < frames) {
+        codec_playback_underrun(s, frames - count);
+    }
     codec_update_tx_status(s, had_space);
     codec_update_requests(s);
 }
@@ -327,7 +362,7 @@ static uint64_t codec_read(void *opaque, hwaddr offset, unsigned size)
 
             sample = (sample >> 16) | (right & 0xffff0000);
         }
-        codec_pop(fifo, count);
+        codec_pop(fifo, count, true);
         codec_update_requests(s);
         return size == 2 ? sample >> 16 : sample;
     }
@@ -360,8 +395,16 @@ static void codec_write(void *opaque, hwaddr offset, uint64_t value,
                 s->regs[CODEC_FIFO_STATUS / 4] |= CODEC_TX_OVERFLOW;
             } else {
                 codec_push(&s->fifo[CODEC_TX], value);
+                if (s->tx_fifo_irq) {
+                    s->fifo[CODEC_TX].transferred++;
+                }
             }
             codec_update_requests(s);
+        }
+        return;
+    case CODEC_TX_COUNT:
+        if (s->tx_fifo_irq) {
+            s->fifo[CODEC_TX].transferred = value;
         }
         return;
     case CODEC_FIFO_STATUS:
@@ -485,6 +528,7 @@ static void codec_reset(Object *obj, ResetType type)
 
     memset(s->fifo, 0, sizeof(s->fifo));
     memset(s->regs, 0, sizeof(s->regs));
+    s->last_tx_frame = 0;
     s->regs[0x08 / 4] = s->regs[0x0c / 4] = 0xffaa45;
     s->regs[0x10 / 4] = s->regs[0x14 / 4] = 0xffd522;
     s->regs[0x18 / 4] = s->regs[0x20 / 4] = 0xa0a00000;
@@ -538,10 +582,37 @@ static const VMStateDescription codec_fifo_vmstate = {
     },
 };
 
+static int codec_pre_load(void *opaque)
+{
+    ArtInChipCodecState *s = opaque;
+
+    s->last_tx_frame = 0;
+    return 0;
+}
+
+static bool codec_last_tx_frame_needed(void *opaque)
+{
+    ArtInChipCodecState *s = opaque;
+
+    return s->tx_fifo_irq && s->last_tx_frame;
+}
+
+static const VMStateDescription codec_last_tx_frame_vmstate = {
+    .name = TYPE_ARTINCHIP_CODEC "/last-tx-frame",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = codec_last_tx_frame_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(last_tx_frame, ArtInChipCodecState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription codec_vmstate = {
     .name = TYPE_ARTINCHIP_CODEC,
     .version_id = 2,
     .minimum_version_id = 1,
+    .pre_load = codec_pre_load,
     .post_load = codec_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, ArtInChipCodecState, CODEC_REG_COUNT),
@@ -550,6 +621,10 @@ static const VMStateDescription codec_vmstate = {
         VMSTATE_CLOCK(bus_clock, ArtInChipCodecState),
         VMSTATE_CLOCK(module_clock, ArtInChipCodecState),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &codec_last_tx_frame_vmstate,
+        NULL
     },
 };
 

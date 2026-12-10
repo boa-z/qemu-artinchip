@@ -204,8 +204,11 @@ comparison described in the interrupt section for the free-space threshold.
 Playback uses the same DMA port 14 as DMIC capture, with separate transmit and
 receive requests. QTest covers the SDK's mono halfword and stereo word writes,
 including a stall at the FIFO free-space threshold and completion after resume.
-The standalone codec test compares 64 distinct stereo frames against the host
-WAV output at 48 kHz, checking sample content and channel order. Run it with
+The writable TX counter advances when a frame enters the FIFO. The playback
+backend repeats the last transmitted frame or emits silence on underrun,
+according to ``TX_UR_DATA``. The standalone codec test compares 64 distinct
+stereo frames and both underrun modes against the host WAV output at 48 kHz.
+Run it with
 ``python3 tests/qtest/artinchip_codec.py /path/to/build``.
 The DMIC QTest uses the silent audio backend to check the SDK's mono
 halfword and packed stereo word transfers on DMA port 14. The test also
