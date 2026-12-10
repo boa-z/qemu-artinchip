@@ -23,6 +23,7 @@
 #define CMU_PLL_IN      0x0a4
 #define CMU_APB1        0x124
 #define CMU_WDT         0x20c
+#define CMU_WDT_WRITE_DISABLE BIT(28)
 #define CMU_DDR         0x210
 #define CMU_AUDIO_SCLK  0x230
 #define CMU_PWMCS_SDFM  0x240
@@ -144,6 +145,8 @@ struct ArtInChipCMUState {
     Clock *usb_phy_clock[2];
     Clock *gmac_clock[2];
     Clock *gtc_clock;
+    Clock *wdt_bus_clock;
+    Clock *wdt_clock;
     Clock *syscfg_clock;
     Clock *adcim_bus_clock;
     Clock *adcim_clock;
@@ -180,6 +183,7 @@ struct ArtInChipCMUState {
     Clock *mtop_clock;
     Clock *gpio_clock;
     qemu_irq gtc_reset;
+    qemu_irq wdt_reset;
     qemu_irq gpio_reset;
     qemu_irq xspi_reset;
     qemu_irq rtc_bus_enable;
@@ -426,6 +430,10 @@ static void artinchip_cmu_update_d12x(ArtInChipCMUState *s)
     clock_update_hz(s->dce_clock, s->dce == CMU_BUS_MASK ? 24000000 : 0);
     artinchip_cmu_update_spienc(s);
     clock_update_hz(s->cir_clock, s->cir == CMU_BUS_MASK ? 24000000 : 0);
+    clock_update_hz(s->wdt_bus_clock,
+                    (s->wdt & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
+    clock_update_hz(s->wdt_clock,
+                    (s->wdt & CMU_MOD_MASK) == CMU_MOD_MASK ? 32000 : 0);
     qemu_set_irq(s->mtop_enable, mtop_enabled);
 }
 
@@ -964,8 +972,14 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
     case CMU_APB1:
         break;
     case CMU_WDT:
-        if (s->d12x) {
-            s->wdt = value & (CMU_BUS_MASK | CMU_MOD_ENABLE);
+        if (s->d12x && !(s->wdt & CMU_WDT_WRITE_DISABLE)) {
+            old = s->wdt;
+            s->wdt = value & (CMU_BUS_MASK | CMU_MOD_ENABLE |
+                              CMU_WDT_WRITE_DISABLE);
+            artinchip_cmu_update_d12x(s);
+            if ((old & CMU_RESET_N) && !(s->wdt & CMU_RESET_N)) {
+                qemu_irq_pulse(s->wdt_reset);
+            }
         }
         break;
     case CMU_MTOP:
@@ -1160,6 +1174,8 @@ static void artinchip_cmu_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), s->usb_host_reset, "usb-host-reset", 2);
     qdev_init_gpio_out_named(DEVICE(s), s->usb_phy_reset, "usb-phy-reset", 2);
     s->gtc_clock = qdev_init_clock_out(DEVICE(s), "gtc-clock");
+    s->wdt_bus_clock = qdev_init_clock_out(DEVICE(s), "wdt-bus-clock");
+    s->wdt_clock = qdev_init_clock_out(DEVICE(s), "wdt-clock");
     s->syscfg_clock = qdev_init_clock_out(DEVICE(s), "syscfg-clock");
     s->adcim_bus_clock = qdev_init_clock_out(DEVICE(s), "adcim-bus-clock");
     s->adcim_clock = qdev_init_clock_out(DEVICE(s), "adcim-clock");
@@ -1232,6 +1248,7 @@ static void artinchip_cmu_init(Object *obj)
     qdev_init_gpio_out_named(DEVICE(s), s->qspi_reset, "qspi-reset",
                             ARTINCHIP_D21X_QSPI_COUNT);
     qdev_init_gpio_out_named(DEVICE(s), &s->gtc_reset, "gtc-reset", 1);
+    qdev_init_gpio_out_named(DEVICE(s), &s->wdt_reset, "wdt-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->gpio_reset, "gpio-reset", 1);
     qdev_init_gpio_out_named(DEVICE(s), &s->rtc_bus_enable,
                             "rtc-bus-enable", 1);

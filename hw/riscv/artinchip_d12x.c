@@ -86,7 +86,7 @@ static const D12xPeripheral peripherals[] = {
     { "gtc", TYPE_ARTINCHIP_GTC, 0x19050000, 0, "clock" },
     { "sid", TYPE_ARTINCHIP_SID, 0x19010000 },
     { "wri", TYPE_ARTINCHIP_WRI, 0x1900f000 },
-    { "wdt", TYPE_ARTINCHIP_WDT, 0x19000000, 64 },
+    { "wdt", TYPE_ARTINCHIP_WDT, 0x19000000, 64, "clock" },
     { "gpio", TYPE_ARTINCHIP_GPIO, 0x18700000 },
     { "codec", TYPE_ARTINCHIP_CODEC, D12X_CODEC_BASE, D12X_CODEC_IRQ },
 };
@@ -216,6 +216,8 @@ static void d12x_realize(DeviceState *dev, Error **errp)
         if (!strcmp(desc->name, "de")) {
             soc_clock(cmu, "de-pixel-clock", device, "pixel-clock");
             qdev_prop_set_bit(device, "color-correction", true);
+        } else if (!strcmp(desc->name, "wdt")) {
+            soc_clock(cmu, "wdt-bus-clock", device, "bus-clock");
         } else if (!strcmp(desc->name, "adcim")) {
             soc_clock(cmu, "adcim-bus-clock", device, "bus-clock");
         } else if (!strcmp(desc->name, "gpio")) {

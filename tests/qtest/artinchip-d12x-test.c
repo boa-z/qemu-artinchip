@@ -25,6 +25,7 @@
 #define DE_BASE 0x18a00000
 #define RGB_BASE 0x18800000
 #define VE_BASE 0x18c00000
+#define WDT_BASE 0x19000000
 #define WRI_BASE 0x1900f000
 #define MTOP_BASE 0x184ff000
 #define AXICFG_BASE 0x184fe000
@@ -766,16 +767,65 @@ static void test_de_line_compare(void)
 static void test_watchdog(void)
 {
     QTestState *qts = qtest_init(MACHINE);
+    QTestState *target = qtest_init(MACHINE " -incoming defer");
+    const uint32_t clock = CMU_BASE + 0x20c;
+    const uint32_t count = WDT_BASE + 4;
+    const uint32_t reset_threshold = WDT_BASE + 0x48;
+    const uint32_t lock = BIT(28);
+    const int64_t tick = 31250;
 
     g_assert_cmphex(qtest_readl(qts, WRI_BASE), ==, 1);
     qtest_writel(qts, WRI_BASE, 1);
     qtest_writel(qts, WRI_BASE + 0x100, 0x12345678);
     g_assert_cmphex(qtest_readb(qts, WRI_BASE + 0x100), ==, 0x78);
-    qtest_writel(qts, 0x19000048, 7);
-    qtest_writel(qts, 0x19000000, 1);
-    qtest_clock_step(qts, 8 * 31250);
+
+    g_assert_cmphex(qtest_readl(qts, clock), ==, 0);
+    qtest_writel(qts, reset_threshold, 7);
+    g_assert_cmphex(qtest_readl(qts, WDT_BASE + 0xffc), ==, 0);
+    qtest_writel(qts, clock, CMU_BUS);
+    g_assert_cmphex(qtest_readl(qts, WDT_BASE + 0xffc), ==, 0x100);
+    g_assert_cmpuint(qtest_readl(qts, reset_threshold), ==, 320000);
+    qtest_writel(qts, WDT_BASE, 1);
+    qtest_clock_step(qts, 8 * tick);
+    g_assert_cmpuint(qtest_readl(qts, count), ==, 0);
+
+    qtest_writel(qts, clock, CMU_MODULE);
+    qtest_clock_step(qts, 2 * tick);
+    qtest_writel(qts, clock, CMU_MODULE & ~BIT(12));
+    qtest_clock_step(qts, tick);
+    g_assert_cmpuint(qtest_readl(qts, count), ==, 0);
+    qtest_writel(qts, clock, CMU_BUS);
+    qtest_clock_step(qts, 8 * tick);
+    g_assert_cmpuint(qtest_readl(qts, count), ==, 3);
+
+    qtest_writel(qts, clock, BIT(12));
+    qtest_writel(qts, clock, CMU_MODULE | lock);
+    g_assert_cmphex(qtest_readl(qts, WDT_BASE), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, count), ==, 0);
+    qtest_writel(qts, clock, CMU_BUS);
+    g_assert_cmphex(qtest_readl(qts, clock), ==, CMU_MODULE | lock);
+
+    qtest_writel(qts, WDT_BASE + 0x44, 5);
+    qtest_writel(qts, reset_threshold, 7);
+    qtest_writel(qts, WDT_BASE + 8, 1);
+    qtest_writel(qts, WDT_BASE, 1);
+    qtest_clock_set(target, qtest_clock_step(qts, 4 * tick + tick / 2));
+    artinchip_migrate(qts, target);
+    qtest_quit(qts);
+    qts = target;
+
+    g_assert_cmphex(qtest_readl(qts, clock), ==, CMU_MODULE | lock);
+    g_assert_cmpuint(qtest_readl(qts, count), ==, 4);
+    qtest_clock_step(qts, tick + tick / 2 - 1);
+    g_assert_cmpuint(qtest_readb(qts, CLIC_IP(64)), ==, 0);
+    qtest_clock_step(qts, 1);
+    g_assert_cmpuint(qtest_readb(qts, CLIC_IP(64)), ==, 1);
+    qtest_writel(qts, WDT_BASE + 0xc, 1);
+    g_assert_cmpuint(qtest_readb(qts, CLIC_IP(64)), ==, 0);
+    qtest_clock_step(qts, 2 * tick);
     qtest_qmp_eventwait(qts, "WATCHDOG");
     qtest_qmp_eventwait(qts, "RESET");
+    g_assert_cmphex(qtest_readl(qts, clock), ==, 0);
     g_assert_cmphex(qtest_readl(qts, WRI_BASE), ==, BIT(10));
     g_assert_cmphex(qtest_readl(qts, WRI_BASE + 0x100), ==, 0x12345678);
     qtest_quit(qts);
