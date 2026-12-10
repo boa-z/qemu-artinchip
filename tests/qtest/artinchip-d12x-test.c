@@ -913,6 +913,50 @@ static void test_cir(void)
     qtest_quit(qts);
 }
 
+static void test_cir_rx_filter(void)
+{
+    const char *gpio = "/machine/soc/gpio";
+    const unsigned pc6 = 2 * 32 + 6;
+    QTestState *qts = qtest_init(MACHINE);
+    QTestState *target = qtest_init(MACHINE " -incoming defer");
+
+    qtest_writel(qts, CMU_BASE + 0x9b0, CMU_BUS);
+    qtest_writel(qts, GPIOA_BASE + 0x280 + 6 * 4, 8);
+    qtest_set_irq_in(qts, gpio, "pin-in", pc6, 1);
+    qtest_writel(qts, CIR_BASE + 0x14, 23);
+    qtest_writel(qts, CIR_BASE + 0x18, (4 << 16) | 32);
+    qtest_writel(qts, CIR_BASE + 0x1c, (47 << 16) | 2);
+    qtest_writel(qts, CIR_BASE, 1);
+    qtest_set_irq_in(qts, gpio, "pin-in", pc6, 0);
+    qtest_clock_step(qts, 1000);
+    qtest_set_irq_in(qts, gpio, "pin-in", pc6, 1);
+    qtest_clock_step(qts, 40000);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 4), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0x10), ==, BIT(8));
+
+    qtest_set_irq_in(qts, gpio, "pin-in", pc6, 0);
+    qtest_clock_set(target, qtest_clock_step(qts, 1000));
+    artinchip_migrate(qts, target);
+    qtest_quit(qts);
+    qts = target;
+
+    qtest_clock_step(qts, 6000);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0x10), ==, BIT(11) | BIT(8));
+    qtest_set_irq_in(qts, gpio, "pin-in", pc6, 1);
+    qtest_clock_step(qts, 1000);
+    qtest_set_irq_in(qts, gpio, "pin-in", pc6, 0);
+    qtest_clock_step(qts, 2000);
+    qtest_set_irq_in(qts, gpio, "pin-in", pc6, 1);
+    qtest_clock_step(qts, 35000);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0x10), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0x30), ==, 10);
+    g_assert_cmphex(qtest_readl(qts, CIR_BASE + 0x30), ==, 0xa0);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(95)), ==, 1);
+    qtest_writel(qts, CIR_BASE + 4, 6);
+    g_assert_cmphex(qtest_readb(qts, CLIC_IP(95)), ==, 0);
+    qtest_quit(qts);
+}
+
 static void qspi_pio_transfer(QTestState *qts, uint32_t base,
                               const uint8_t *tx, unsigned tx_len,
                               uint8_t *rx, unsigned rx_len)
@@ -1383,6 +1427,7 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d12x/tsen", test_tsen);
     qtest_add_func("/artinchip-d12x/tsen-reset-reason", test_tsen_reset_reason);
     qtest_add_func("/artinchip-d12x/cir", test_cir);
+    qtest_add_func("/artinchip-d12x/cir-rx-filter", test_cir_rx_filter);
     qtest_add_func("/artinchip-d12x/spienc", test_spienc);
     qtest_add_func("/artinchip-d12x/uart-rs485", test_uart_rs485);
     qtest_add_func("/artinchip-d12x/qspi-bit-mode", test_qspi_bit_mode);

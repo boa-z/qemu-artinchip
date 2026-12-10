@@ -153,11 +153,14 @@ level interrupts, clock gating and CMU reset. The model qualifies transitions by
 elapsed clock periods. A rate change or clock gate restarts pending
 qualification windows while preserving the last filtered level.
 CIR QTest injects an infrared envelope at PC6 and observes carrier output
-on PC7. The SDK CIR HAL probe checks the NEC and RC5 carrier and sample
-dividers, transmitter busy state and packet completion. Set
+on PC7. The receiver qualifies input transitions using the programmed APB
+noise threshold. Rejected glitches leave the current pulse width intact.
+QTest checks rejection before and during a capture and migrates a pending
+edge between instances. The SDK CIR HAL probe checks the NEC and RC5 carrier
+and sample dividers, transmitter busy state and packet completion. Set
 ``QEMU_TEST_LUBAN_LITE`` to the SDK checkout with its cross toolchain to run
-``ArtInChipDemo68.test_sdk_cir_hal``. Real infrared receive/decode, noise
-filtering and hardware FIFO timing still need a board comparison.
+``ArtInChipDemo68.test_sdk_cir_hal``. Real infrared receive/decode and hardware
+FIFO timing still need a board comparison.
 The display engine applies the SDK-programmed color correction matrix
 and Gamma lookup tables to composed RGB pixels. The RGB output QTest
 checks the signed matrix offsets, clamping, Gamma interpolation, and the

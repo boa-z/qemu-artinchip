@@ -59,6 +59,7 @@ struct ArtInChipCIRState {
     Fifo8 rx;
     Fifo8 tx;
     QEMUTimer rx_timer;
+    QEMUTimer rx_filter_timer;
     QEMUTimer tx_timer;
     uint32_t control;
     uint32_t status;
@@ -126,9 +127,6 @@ static void cir_rx_schedule(ArtInChipCIRState *s)
                        s->rx_threshold >> 16;
     uint64_t ticks = MAX(samples, 1) * (s->rx_divider + UINT64_C(1));
 
-    if (!s->rx_active) {
-        ticks = MAX(ticks, (s->rx_config >> 16) + 1);
-    }
     timer_mod(&s->rx_timer, s->rx_start +
               MAX(clock_ticks_to_ns(s->clock, ticks), 1));
 }
@@ -152,15 +150,10 @@ static void cir_rx_tick(void *opaque)
     cir_update_irq(s);
 }
 
-static void cir_rx_edge(void *opaque, int line, int level)
+static void cir_rx_accept(ArtInChipCIRState *s, bool next)
 {
-    ArtInChipCIRState *s = opaque;
-    bool next = !!level ^ !!(s->rx_config & CIR_INVERT);
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
-    if (next == s->rx_level) {
-        return;
-    }
     if (clock_is_enabled(s->clock) && (s->control & CIR_RX_ENABLE)) {
         unsigned active = MAX(s->rx_threshold >> 16, 1);
         unsigned idle = MAX(extract32(s->rx_threshold, 0, 16), 1);
@@ -168,8 +161,7 @@ static void cir_rx_edge(void *opaque, int line, int level)
         uint64_t ticks = clock_ns_to_ticks(s->clock, now - s->rx_start);
         uint64_t samples = ticks / divider;
 
-        if ((s->rx_active || (s->rx_candidate && samples >= active)) &&
-            ticks > (s->rx_config >> 16)) {
+        if (s->rx_active || (s->rx_candidate && samples >= active)) {
             s->rx_active = true;
             cir_receive_duration(s, MIN(samples, idle));
         }
@@ -182,6 +174,33 @@ static void cir_rx_edge(void *opaque, int line, int level)
         }
     }
     s->rx_level = next;
+}
+
+static void cir_rx_filter_tick(void *opaque)
+{
+    ArtInChipCIRState *s = opaque;
+
+    cir_rx_accept(s, !s->rx_level);
+}
+
+static void cir_rx_edge(void *opaque, int line, int level)
+{
+    ArtInChipCIRState *s = opaque;
+    bool next = !!level ^ !!(s->rx_config & CIR_INVERT);
+    unsigned noise = s->rx_config >> 16;
+
+    if (next == s->rx_level) {
+        timer_del(&s->rx_filter_timer);
+    } else if (!noise || !(s->control & CIR_RX_ENABLE) ||
+               !clock_is_enabled(s->clock)) {
+        timer_del(&s->rx_filter_timer);
+        cir_rx_accept(s, next);
+    } else if (!timer_pending(&s->rx_filter_timer)) {
+        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        uint64_t delay = clock_ticks_to_ns(s->clock, noise + 1);
+
+        timer_mod(&s->rx_filter_timer, now + MAX(delay, 1));
+    }
 }
 
 static void cir_tx_complete(ArtInChipCIRState *s)
@@ -268,6 +287,10 @@ static void cir_cancel(ArtInChipCIRState *s, uint32_t disabled)
 {
     if (disabled & CIR_RX_ENABLE) {
         timer_del(&s->rx_timer);
+        if (timer_pending(&s->rx_filter_timer)) {
+            s->rx_level = !s->rx_level;
+            timer_del(&s->rx_filter_timer);
+        }
         s->rx_active = false;
         s->rx_candidate = false;
     }
@@ -440,6 +463,8 @@ static void cir_init(Object *obj)
     fifo8_create(&s->rx, CIR_RX_CAPACITY);
     fifo8_create(&s->tx, CIR_TX_CAPACITY);
     timer_init_ns(&s->rx_timer, QEMU_CLOCK_VIRTUAL, cir_rx_tick, s);
+    timer_init_ns(&s->rx_filter_timer, QEMU_CLOCK_VIRTUAL,
+                  cir_rx_filter_tick, s);
     timer_init_ns(&s->tx_timer, QEMU_CLOCK_VIRTUAL, cir_tx_tick, s);
     s->clock = qdev_init_clock_in(DEVICE(s), "clock", cir_clock_update, s,
                                   ClockUpdate);
@@ -457,6 +482,7 @@ static void cir_finalize(Object *obj)
     ArtInChipCIRState *s = ARTINCHIP_CIR(obj);
 
     timer_del(&s->rx_timer);
+    timer_del(&s->rx_filter_timer);
     timer_del(&s->tx_timer);
     fifo8_destroy(&s->rx);
     fifo8_destroy(&s->tx);
@@ -475,10 +501,35 @@ static int cir_post_load(void *opaque, int version_id)
     return 0;
 }
 
+static int cir_pre_load(void *opaque)
+{
+    ArtInChipCIRState *s = opaque;
+
+    timer_del(&s->rx_filter_timer);
+    return 0;
+}
+
+static bool cir_rx_filter_pending(void *opaque)
+{
+    return timer_pending(&ARTINCHIP_CIR(opaque)->rx_filter_timer);
+}
+
+static const VMStateDescription vmstate_cir_rx_filter = {
+    .name = TYPE_ARTINCHIP_CIR "/rx-filter",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = cir_rx_filter_pending,
+    .fields = (const VMStateField[]) {
+        VMSTATE_TIMER(rx_filter_timer, ArtInChipCIRState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_cir = {
     .name = TYPE_ARTINCHIP_CIR,
     .version_id = 1,
     .minimum_version_id = 1,
+    .pre_load = cir_pre_load,
     .post_load = cir_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_CLOCK(clock, ArtInChipCIRState),
@@ -511,6 +562,10 @@ static const VMStateDescription vmstate_cir = {
         VMSTATE_BOOL(tx_level, ArtInChipCIRState),
         VMSTATE_BOOL(tx_modulated, ArtInChipCIRState),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_cir_rx_filter,
+        NULL,
     },
 };
 
