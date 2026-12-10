@@ -144,8 +144,11 @@ CAN0/1, PWM, ADCIM, GPAI, RTP, TSEN, CIR, codec/DMIC, GE, VE, DCE, MTOP, GTC,
 SID, WDT and WRI. Device-level coverage includes DMA and MTOP accounting,
 VE clock/reset, GT911 I2C and GPIO interrupts, watchdog reset, and THS v2.0
 sampling and overtemperature reset. The watchdog and thermal reset tests
-verify the corresponding latched WRI flags. The DCE QTest checks CRC-32
-and SUM, tail padding, address errors,
+verify the corresponding latched WRI flags. The watchdog test also checks
+independent bus and 32 kHz module gates, peripheral reset, and the CMU
+write lock. It migrates an active counter between instances and checks the
+CLIC interrupt and reset thresholds against virtual time. The DCE QTest
+checks CRC-32 and SUM, tail padding, address errors,
 and completion interrupts. DCE operations complete synchronously in QEMU.
 GPIO inputs use the two programmable debounce stages clocked by APB0.
 QTest checks pulse rejection at both stages, input readback, edge and

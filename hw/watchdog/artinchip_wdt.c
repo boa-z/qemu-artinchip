@@ -4,6 +4,7 @@
 #include "qemu/log.h"
 #include "qemu/timer.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/core/sysbus.h"
 #include "hw/watchdog/artinchip_wdt.h"
 #include "migration/vmstate.h"
@@ -42,6 +43,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(ArtInChipWDTState, ARTINCHIP_WDT)
 struct ArtInChipWDTState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
+    Clock *bus_clock;
+    Clock *clock;
     QEMUTimer timer;
     qemu_irq irq;
     qemu_irq timeout;
@@ -62,11 +65,17 @@ static uint32_t artinchip_wdt_threshold(ArtInChipWDTState *s, unsigned int kind)
     return s->thresholds[s->scene * WDT_THRESHOLDS + kind];
 }
 
+static bool artinchip_wdt_running(ArtInChipWDTState *s)
+{
+    return (s->control & WDT_ENABLE) &&
+           (!clock_has_source(s->clock) || clock_is_enabled(s->clock));
+}
+
 static uint32_t artinchip_wdt_count(ArtInChipWDTState *s, int64_t now)
 {
     uint64_t count = s->count;
 
-    if (s->control & WDT_ENABLE) {
+    if (artinchip_wdt_running(s)) {
         count += (now - s->started_ns) / WDT_TICK_NS;
     }
     return MIN(count, UINT32_MAX);
@@ -82,7 +91,7 @@ static void artinchip_wdt_schedule(ArtInChipWDTState *s)
     uint32_t target;
 
     timer_del(&s->timer);
-    if (!(s->control & WDT_ENABLE) || s->reset_fired) {
+    if (!artinchip_wdt_running(s) || s->reset_fired) {
         return;
     }
     target = artinchip_wdt_threshold(s, WDT_RESET_THRESHOLD);
@@ -93,6 +102,20 @@ static void artinchip_wdt_schedule(ArtInChipWDTState *s)
         int64_t ticks = MAX((int64_t)target + 1 - s->count, 0);
 
         timer_mod_ns(&s->timer, s->started_ns + ticks * WDT_TICK_NS);
+    }
+}
+
+static void artinchip_wdt_clock_change(void *opaque, ClockEvent event)
+{
+    ArtInChipWDTState *s = opaque;
+
+    if (event == ClockPreUpdate) {
+        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+        s->count = artinchip_wdt_count(s, now);
+        s->started_ns = now;
+    } else {
+        artinchip_wdt_schedule(s);
     }
 }
 
@@ -146,6 +169,9 @@ static uint64_t artinchip_wdt_read(void *opaque, hwaddr addr, unsigned size)
     unsigned int scene = (addr - WDT_THRESHOLD0) / 0x10;
     unsigned int index = (addr % 0x10) / 4;
 
+    if (clock_has_source(s->bus_clock) && !clock_is_enabled(s->bus_clock)) {
+        return 0;
+    }
     switch (addr) {
     case WDT_CONTROL:
         return s->control | ((uint32_t)s->scene << 24);
@@ -173,6 +199,9 @@ static void artinchip_wdt_write(void *opaque, hwaddr addr, uint64_t value,
     unsigned int index = (addr % 0x10) / 4;
     int64_t now;
 
+    if (clock_has_source(s->bus_clock) && !clock_is_enabled(s->bus_clock)) {
+        return;
+    }
     if (addr != WDT_OPERATION) {
         s->previous_op = 0;
     }
@@ -222,11 +251,23 @@ static const MemoryRegionOps artinchip_wdt_ops = {
     .impl.max_access_size = 4,
 };
 
+static void artinchip_wdt_reset_in(void *opaque, int index, int level)
+{
+    if (level) {
+        device_cold_reset(DEVICE(opaque));
+    }
+}
+
 static void artinchip_wdt_init(Object *obj)
 {
     ArtInChipWDTState *s = ARTINCHIP_WDT(obj);
 
     timer_init_ns(&s->timer, QEMU_CLOCK_VIRTUAL, artinchip_wdt_expire, s);
+    s->bus_clock = qdev_init_clock_in(DEVICE(s), "bus-clock", NULL, NULL, 0);
+    s->clock = qdev_init_clock_in(DEVICE(s), "clock",
+                                 artinchip_wdt_clock_change, s,
+                                 ClockPreUpdate | ClockUpdate);
+    qdev_init_gpio_in_named(DEVICE(s), artinchip_wdt_reset_in, "reset", 1);
     memory_region_init_io(&s->iomem, obj, &artinchip_wdt_ops, s,
                           TYPE_ARTINCHIP_WDT, WDT_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->iomem);
@@ -264,6 +305,9 @@ static int artinchip_wdt_post_load(void *opaque, int version_id)
         return -EINVAL;
     }
     artinchip_wdt_update_irq(s);
+    if (clock_has_source(s->clock)) {
+        artinchip_wdt_schedule(s);
+    }
     return 0;
 }
 
