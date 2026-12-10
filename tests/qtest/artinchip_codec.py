@@ -110,20 +110,31 @@ def test_d12x(bindir):
             vm.write(DMA + 0x100, 1)
             vm.step(1_000_000)
             assert vm.read(CODEC + 0x3c) & 0xff0000 == 64 << 16
+            assert vm.read(CODEC + 0x4c) == FRAME_COUNT
             assert vm.cmd('readb 0x20801080') & 1
             vm.write(CODEC + 0x24, 1 << 4)
+            vm.step(30_000_000)
+            vm.write(CODEC + 0x34, (64 << 8) | 7)
             vm.step(30_000_000)
             assert vm.read(CODEC + 0x4c) == FRAME_COUNT
             vm.qmp('quit')
             assert vm.process.wait(timeout=8) == 0
 
         with wave.open(str(destination), 'rb') as wav:
-            assert wav.getparams()[:4] == (2, 2, 48000, FRAME_COUNT)
+            assert wav.getparams()[:3] == (2, 2, 48000)
             captured = struct.iter_unpack('<hh', wav.readframes(FRAME_COUNT))
             for actual, expected in zip(captured, frames, strict=True):
                 assert all(abs(a - e) <= 1 for a, e in zip(actual, expected)), (
                     actual, expected)
-        print('PASS: D12x DMA 14 stereo PCM content, order and rate')
+            underrun = list(struct.iter_unpack('<hh', wav.readframes(
+                wav.getnframes() - FRAME_COUNT)))
+            silence = next(index for index, frame in enumerate(underrun)
+                           if frame == (0, 0))
+            assert silence >= FRAME_COUNT
+            assert len(underrun) - silence >= FRAME_COUNT
+            assert all(frame == frames[-1] for frame in underrun[:silence])
+            assert all(frame == (0, 0) for frame in underrun[silence:])
+        print('PASS: D12x DMA 14 stereo PCM and both FIFO underrun modes')
 
 
 test_d12x(Path(sys.argv[1]).resolve())

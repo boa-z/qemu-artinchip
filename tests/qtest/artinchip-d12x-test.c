@@ -269,6 +269,7 @@ static void test_codec_tx_fifo_irq(void)
     const uint32_t irq_enable = CODEC_BASE + 0x38;
     const uint32_t status = CODEC_BASE + 0x3c;
     const uint32_t data = CODEC_BASE + 0x48;
+    const uint32_t tx_count = CODEC_BASE + 0x4c;
     const uint32_t pending = CLIC_IP(54);
 
     qtest_writel(qts, CMU_BASE + 0x830, CMU_MODULE);
@@ -281,7 +282,9 @@ static void test_codec_tx_fifo_irq(void)
     g_assert_cmphex(qtest_readb(qts, pending), ==, 0);
 
     qtest_writel(qts, fifo_control, (127 << 8) | 3);
+    qtest_writel(qts, tx_count, UINT32_MAX);
     qtest_writel(qts, data, 0x11223344);
+    g_assert_cmpuint(qtest_readl(qts, tx_count), ==, 0);
     g_assert_cmphex(qtest_readl(qts, status), ==, 127 << 16);
     qtest_writel(qts, fifo_control, (126 << 8) | 3);
     g_assert_cmphex(qtest_readl(qts, status), ==, empty | (127 << 16));
@@ -294,6 +297,7 @@ static void test_codec_tx_fifo_irq(void)
     g_assert_cmphex(qtest_readl(qts, status), ==, 0);
     qtest_writel(qts, data, 0);
     g_assert_cmphex(qtest_readl(qts, status), ==, overflow);
+    g_assert_cmpuint(qtest_readl(qts, tx_count), ==, 127);
     g_assert_cmphex(qtest_readb(qts, pending), ==, 0);
     qtest_writel(qts, irq_enable, BIT(5));
     g_assert_cmphex(qtest_readb(qts, pending), ==, 1);
@@ -309,10 +313,12 @@ static void test_codec_tx_fifo_irq(void)
     qtest_writel(qts, CODEC_BASE + 0x24, BIT(4));
     qtest_writel(qts, CODEC_BASE + 0x60, BIT(1));
     qtest_clock_step(qts, 100000000);
+    g_assert_cmpuint(qtest_readl(qts, tx_count), ==, 127);
     g_assert_cmphex(qtest_readl(qts, status), ==,
                     empty | underflow | (128 << 16));
     g_assert_cmphex(qtest_readb(qts, pending), ==, 1);
     qtest_writel(qts, CODEC_BASE + 0x60, BIT(2));
+    g_assert_cmpuint(qtest_readl(qts, tx_count), ==, 0);
     g_assert_cmphex(qtest_readl(qts, status), ==, empty | (128 << 16));
     g_assert_cmphex(qtest_readb(qts, pending), ==, 0);
     qtest_quit(qts);
