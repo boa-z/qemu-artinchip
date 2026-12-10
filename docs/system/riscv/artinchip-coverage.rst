@@ -37,15 +37,18 @@ supported operations and open hardware comparisons. The Demo68
        parallel transfers on silicon.
    * - Clock, reset and GPIO
      - QTest covers selected CMU clock and reset paths, GPIO debounce,
-       IRQ and module reset.
+       IRQ and module reset. Watchdog QTest checks separate gates, the
+       CMU write lock and the interrupt and reset deadlines after migration.
      - AHBCFG register and reset values, alternate pad functions and power modes.
    * - Display and video
      - SDK scanout; QTest covers DE line interrupts and JPEG paths in a
        build with libjpeg.
      - Frame CRC, single-frame behavior and dithering.
    * - Codec and DMIC
-     - QTest checks codec clocks, playback IRQ and mono/stereo DMA. A WAV
-       test checks 64 distinct stereo frames at 48 kHz. DMIC uses silence.
+     - QTest checks codec clocks, the playback counter, IRQ and mono/stereo
+       DMA. A WAV test checks distinct stereo frames at 48 kHz and verifies
+       repeat-last and zero output on underrun. A D-Bus probe verifies
+       nonzero mono and stereo DMIC samples at 16 kHz through DMA.
      - SDK workload with known input to compare sample rate and channel order.
    * - SPI ENC
      - QTest checks SDK ciphertext against unaligned writes, reads and QSPI0
@@ -54,8 +57,9 @@ supported operations and open hardware comparisons. The Demo68
      - Encrypted boot media and physical protection and key provisioning.
    * - CIR
      - QTest drives PC6, samples PC7 and observes FIFO, carrier, packet
-       completion, repeat, interrupt and reset behavior. SDK HAL configures
-       NEC and RC5 timing and transmits test pulses.
+       completion, repeat, interrupt and reset behavior. The receive filter
+       rejects glitches and preserves pending qualification across migration.
+       SDK HAL configures NEC and RC5 timing and transmits test pulses.
      - SDK NEC and RC5 receive/decode with a real remote and board-level timing.
    * - UART, CAN and TSEN
      - SDK console, CAN loopback and TSEN reads.
@@ -66,11 +70,11 @@ SDK and release validation, 9 December 2026
 
 The RV32 and RV64 builds used for this run enabled the ArtInChip VE JPEG
 backend. The local run did not enable AVC. The platform selection passed
-304 QTest cases across five SoC families. The Demo68 suite passed all ten
+305 QTest cases across five SoC families. The Demo68 suite passed all ten
 functional cases with the stock NOR image, the SDK cross toolchain and
-mtools. The separate D12x and D126 WAV checks passed. D12x capture coverage
-uses the silent backend and checks DMA flow. Real DMIC sample content and
-the other board comparisons remain listed in :doc:`artinchip-d12x`.
+mtools. The separate D12x and D126 WAV checks and the D12x D-Bus DMIC
+probe passed. Physical DMIC input and the other board comparisons remain
+listed in :doc:`artinchip-d12x`.
 
 The firmware candidate was packaged from 11 existing SDK build outputs
 with the three SDK revisions listed above. The candidate manifest SHA-256
@@ -198,7 +202,8 @@ was used. Real-board comparison for these paths remains unverified.
        and mapped data path.
    * - PWM and timers
      - Four ordinary PWM channels with selected GPIO pad routes and a
-       watchdog. QTest PWM pinmux, resets and watchdog boot reason.
+       watchdog. QTest PWM pinmux, watchdog gates, migration and WRI reset
+       reason.
      - Partial support. Six EPWM v1.0, three CAP and two QEP channels,
        ordinary PWM and six EPWM fault inputs. EPWM can trigger PSADC.
      - Partial support. Six EPWM, three CAP, ten QEP, AP XPWM0–7,
@@ -227,7 +232,7 @@ was used. Real-board comparison for these paths remains unverified.
        migration. Additional hardware triggers are missing.
    * - Audio
      - Shared codec with D12x playback FIFO IRQ and bidirectional DMA port
-       14. QTest mono/stereo DMA and stereo host PCM capture.
+       14. QTest mono/stereo DMA, WAV playback and D-Bus PCM input.
      - I2S0/1 partial. Codec data path and DMA.
      - SDK codec playback. QTest ADC and DMIC DMA and I2S0–2 PCM
        loopback over DMA. SAI missing.

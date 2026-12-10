@@ -219,6 +219,12 @@ Run it with
 The DMIC QTest uses the silent audio backend to check the SDK's mono
 halfword and packed stereo word transfers on DMA port 14. The test also
 checks that DMA waits while the codec module clock is gated.
+The standalone D-Bus probe supplies signed PCM at 16 kHz and checks the
+guest DMA samples and left/right order for mono and stereo. It requires a
+build with D-Bus display support, a session bus and Python GObject bindings::
+
+    dbus-run-session -- python3 tests/qtest/artinchip_d12x_dmic.py /path/to/build
+
 Alternate pad functions, analog behavior, power modes, display dithering,
 and codec/DMIC operation with SDK workloads remain partial or unverified.
 AXICFG v1.1 exposes read and write configuration for the CPU, AHB bridge,
@@ -243,12 +249,16 @@ Open hardware checks
 * RS485. The current backend carries byte data. A ninth-bit-aware test
   transport is needed to exercise address detection and filtering.
 * Audio. The stock Demo68 configuration disables the RT-Thread audio
-  device. A capture workload with a known input is needed to compare the
-  sample rate and channel order. The silent backend verifies DMA flow.
+  device. The D-Bus probe verifies the modeled 16 kHz capture path. An SDK
+  workload with a known physical input is still needed to compare capture
+  timing and channel order on hardware.
 * Display. Frame CRC, single-frame timing and the dither modes still need
   hardware traces. The DE v1.2 register manual describes ``0x170`` as CRC
   control, while the shared SDK HAL also defines writeback fields there.
   A D12x frame CRC trace is needed to confirm the checksum input and format.
+  The SDK defines a single-frame completion flag at ``0x1d8[8]`` while the
+  D12x register reference marks that bit reserved. A trace from a DBI panel
+  mode needs to establish the interrupt status and TE timing.
 * SPI ENC. The software vector uses a fixture key and validates the v1.x
   HAL and QSPI data paths. eFuse provisioning and interrupt/FIFO timing
   still need a board comparison.
