@@ -14,6 +14,8 @@
 #define WEL 2
 #define E_FAIL 4
 #define P_FAIL 8
+#define ECC_CORRECTED 0x10
+#define ECC_FAILED 0x20
 
 static void chip_select(QTestState *qts, bool select)
 {
@@ -283,6 +285,70 @@ static void link_blocks(QTestState *qts, unsigned logical, unsigned physical)
     g_assert_cmphex(status(qts) & (P_FAIL | WEL | BUSY), ==, 0);
 }
 
+static void test_ecc_pages(void)
+{
+    QTestState *qts = qtest_init(MACHINE " " NAND
+        ",ecc-corrected-page=0,ecc-failed-page=65535");
+
+    g_assert_cmphex(status(qts), ==, 0);
+    SEND(qts, 0x1f, 0xa0, 0);
+    SEND(qts, 0x06);
+    SEND(qts, 0x02, 0, 0, 0x71);
+    page_command(qts, 0x10, 0);
+    SEND(qts, 0x06);
+    SEND(qts, 0x02, 0x07, 0xff, 0x35, 0xa1);
+    page_command(qts, 0x10, IMAGE_PAGES - 1);
+
+    page_command(qts, 0x13, 0);
+    g_assert_cmphex(cache_byte(qts, 0x03, 0), ==, 0x71);
+    g_assert_cmphex(status(qts), ==, ECC_CORRECTED);
+    page_command(qts, 0x13, IMAGE_PAGES - 1);
+    g_assert_cmphex(status(qts), ==, ECC_FAILED);
+    g_assert_cmphex(cache_byte(qts, 0x03, 2047), ==, 0x35);
+    g_assert_cmphex(cache_byte(qts, 0x03, 2048), ==, 0xa1);
+    page_command(qts, 0x13, 1);
+    g_assert_cmphex(status(qts), ==, 0);
+
+    /* Swapping blocks must move the bytes but not the injection point. */
+    link_blocks(qts, 0, 2);
+    page_command(qts, 0x13, 0);
+    g_assert_cmphex(cache_byte(qts, 0x03, 0), ==, 0xff);
+    g_assert_cmphex(status(qts), ==, ECC_CORRECTED);
+    page_command(qts, 0x13, 128);
+    g_assert_cmphex(cache_byte(qts, 0x03, 0), ==, 0x71);
+    g_assert_cmphex(status(qts), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_ecc_modes(void)
+{
+    QTestState *qts = qtest_init(MACHINE " " NAND ",ecc-failed-page=1");
+
+    page_command(qts, 0x13, 1);
+    g_assert_cmphex(status(qts), ==, ECC_FAILED);
+    SEND(qts, 0xff);
+    qtest_clock_step(qts, 10000000);
+    g_assert_cmphex(status(qts), ==, 0);
+    page_command(qts, 0x13, 1);
+    g_assert_cmphex(status(qts), ==, ECC_FAILED);
+    qtest_system_reset(qts);
+    g_assert_cmphex(status(qts), ==, 0);
+    page_command(qts, 0x13, 1);
+    g_assert_cmphex(status(qts), ==, ECC_FAILED);
+
+    SEND(qts, 0x1f, 0xb0, 0x08); /* ECC disabled */
+    page_command(qts, 0x13, 1);
+    g_assert_cmphex(status(qts), ==, 0);
+    SEND(qts, 0x1f, 0xb0, 0x10); /* Continuous read */
+    page_command(qts, 0x13, 1);
+    g_assert_cmphex(status(qts), ==, 0);
+    SEND(qts, 0x1f, 0xb0, 0x58); /* OTP parameter page */
+    page_command(qts, 0x13, 1);
+    g_assert_cmphex(cache_byte(qts, 0x03, 0), ==, 'O');
+    g_assert_cmphex(status(qts), ==, 0);
+    qtest_quit(qts);
+}
+
 static void check_lut(QTestState *qts, const uint8_t expected[80])
 {
     chip_select(qts, true);
@@ -514,6 +580,8 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     if (qtest_has_machine("sifive_u") && qtest_has_device("w25n01gv")) {
+        qtest_add_func("/w25n01gv/ecc/pages", test_ecc_pages);
+        qtest_add_func("/w25n01gv/ecc/modes", test_ecc_modes);
         qtest_add_func("/w25n01gv/commands", test_commands);
         qtest_add_func("/w25n01gv/cache-protocol", test_cache_protocol);
         qtest_add_func("/w25n01gv/framing", test_framing);

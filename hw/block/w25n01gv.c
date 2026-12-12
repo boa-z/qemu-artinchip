@@ -3,6 +3,7 @@
 #include "qemu/osdep.h"
 #include "qapi/error.h"
 #include "hw/block/w25n01gv.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
 #include "hw/core/resettable.h"
 #include "hw/ssi/ssi.h"
@@ -80,6 +81,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(W25N01GVState, W25N01GV)
 #define STATUS_WEL          BIT(1)
 #define STATUS_ERASE_FAIL   BIT(2)
 #define STATUS_PROGRAM_FAIL BIT(3)
+#define STATUS_ECC_CORRECTED BIT(4)
 #define STATUS_ECC_FAIL     BIT(5)
 #define STATUS_LUT_FULL     BIT(6)
 #define BBM_ENABLED         BIT(15)
@@ -96,6 +98,8 @@ struct W25N01GVState {
     uint32_t aux_present;
     MemoryRegion programmed_bits;
     uint32_t backend_stride;
+    int32_t ecc_corrected_page;
+    int32_t ecc_failed_page;
     bool readonly;
     uint8_t cache[PAGE_BYTES];
     uint8_t protection;
@@ -422,6 +426,14 @@ static void w25n01gv_load_cache(W25N01GVState *s, uint32_t row)
     if (!ok) {
         memset(s->cache, 0xff, sizeof(s->cache));
         s->status |= STATUS_ECC_FAIL;
+    } else if ((s->config & (CONFIG_ECC | CONFIG_BUF | CONFIG_OTP)) ==
+               (CONFIG_ECC | CONFIG_BUF)) {
+        /* Inject only the buffered read result, using the logical page. */
+        if (row == s->ecc_corrected_page) {
+            s->status |= STATUS_ECC_CORRECTED;
+        } else if (row == s->ecc_failed_page) {
+            s->status |= STATUS_ECC_FAIL;
+        }
     }
 }
 
@@ -559,7 +571,7 @@ static int w25n01gv_set_cs(SSIPeripheral *peripheral, bool high)
         break;
     case CMD_PAGE_READ:
         if (s->count == 4) {
-            s->status &= ~(STATUS_WEL | STATUS_ECC_FAIL);
+            s->status &= ~(STATUS_WEL | STATUS_ECC_CORRECTED | STATUS_ECC_FAIL);
             w25n01gv_load_cache(s, s->row);
             w25n01gv_delay(s, 50);
         }
@@ -693,6 +705,17 @@ static void w25n01gv_realize(SSIPeripheral *peripheral, Error **errp)
     uint64_t perm = BLK_PERM_CONSISTENT_READ;
     int64_t length;
 
+    if (s->ecc_corrected_page < -1 || s->ecc_corrected_page >= PAGE_COUNT ||
+        s->ecc_failed_page < -1 || s->ecc_failed_page >= PAGE_COUNT) {
+        error_setg(errp, "W25N01GV ECC pages must be -1 (disabled) or 0..%d",
+                   PAGE_COUNT - 1);
+        return;
+    }
+    if (s->ecc_corrected_page >= 0 &&
+        s->ecc_corrected_page == s->ecc_failed_page) {
+        error_setg(errp, "ecc-corrected-page and ecc-failed-page must differ");
+        return;
+    }
     memset(s->aux_data, 0xff, sizeof(s->aux_data));
     if (s->aux) {
         uint64_t aux_perm = BLK_PERM_CONSISTENT_READ;
@@ -813,6 +836,9 @@ static const VMStateDescription vmstate_w25n01gv = {
 };
 
 static const Property w25n01gv_properties[] = {
+    DEFINE_PROP_INT32("ecc-corrected-page", W25N01GVState, ecc_corrected_page,
+                      -1),
+    DEFINE_PROP_INT32("ecc-failed-page", W25N01GVState, ecc_failed_page, -1),
     DEFINE_PROP_DRIVE("drive", W25N01GVState, blk),
     DEFINE_PROP_DRIVE("aux-drive", W25N01GVState, aux),
     DEFINE_PROP_UUID_NODEFAULT("unique-id", W25N01GVState, unique_id),
