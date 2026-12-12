@@ -62,11 +62,11 @@ static void artinchip_d21x_board_create_fdt(MachineState *machine)
 
     plic = phandle++;
     qemu_fdt_add_subnode(fdt, plic_node);
-    qemu_fdt_setprop_string(fdt, plic_node, "compatible", "sifive,plic-1.0.0");
+    qemu_fdt_setprop_string(fdt, plic_node, "compatible", "thead,c900-plic");
     qemu_fdt_setprop_sized_cells(fdt, plic_node, "reg",
                                  2, D21X_PLIC_BASE, 2, D21X_PLIC_SIZE);
     qemu_fdt_setprop_cell(fdt, plic_node, "#address-cells", 0);
-    qemu_fdt_setprop_cell(fdt, plic_node, "#interrupt-cells", 1);
+    qemu_fdt_setprop_cell(fdt, plic_node, "#interrupt-cells", 2);
     qemu_fdt_setprop_cell(fdt, plic_node, "phandle", plic);
     qemu_fdt_setprop_cell(fdt, plic_node, "riscv,ndev", D21X_PLIC_SOURCES - 1);
     qemu_fdt_setprop(fdt, plic_node, "interrupt-controller", NULL, 0);
@@ -89,7 +89,7 @@ static void artinchip_d21x_board_create_fdt(MachineState *machine)
                                 2, D21X_RTC_BASE + 0x800, 2, 0x100);
     qemu_fdt_setprop_cell(fdt, rtc_node, "clocks", apb_clk);
     qemu_fdt_setprop_cell(fdt, rtc_node, "interrupt-parent", plic);
-    qemu_fdt_setprop_cell(fdt, rtc_node, "interrupts", D21X_RTC_IRQ);
+    qemu_fdt_setprop_cells(fdt, rtc_node, "interrupts", D21X_RTC_IRQ, 4);
 
     qemu_fdt_add_subnode(fdt, "/aliases");
     qemu_fdt_setprop_string(fdt, "/aliases", "rtc0", rtc_node);
@@ -109,7 +109,8 @@ static void artinchip_d21x_board_create_fdt(MachineState *machine)
         qemu_fdt_setprop_cell(fdt, uart, "reg-io-width", 4);
         qemu_fdt_setprop_cell(fdt, uart, "clock-frequency", D21X_UART_CLOCK_HZ);
         qemu_fdt_setprop_cell(fdt, uart, "interrupt-parent", plic);
-        qemu_fdt_setprop_cell(fdt, uart, "interrupts", D21X_UART_IRQ + index);
+        qemu_fdt_setprop_cells(fdt, uart, "interrupts",
+                               D21X_UART_IRQ + index, 4);
         qemu_fdt_setprop_string(fdt, "/aliases", alias, uart);
         if (!index) {
             qemu_fdt_setprop_string(fdt, "/chosen", "stdout-path", uart);

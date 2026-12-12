@@ -200,6 +200,7 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
                                     0x2000, 0x80, 0x200000, 0x1000,
                                     D21X_PLIC_SIZE));
     sifive_plic_enable_level_sensitive(plic);
+    sifive_plic_enable_thead_delegation(plic);
 
     riscv_aclint_swi_create(sysmem, D21X_CLINT_BASE, 0, 1, false);
     riscv_aclint_mtimer_create(sysmem, D21X_CLINT_BASE + RISCV_ACLINT_SWI_SIZE,

@@ -60,7 +60,10 @@ struct SiFivePLICState {
     uint32_t *enable;
     uint32_t *input_level;
 
+    bool delegated;
+
     /* config */
+    bool thead_delegation;
     char *hart_config;
     uint32_t hartid_base;
     uint32_t num_sources;
@@ -84,6 +87,7 @@ DeviceState *sifive_plic_create(MemoryRegion *container,
     uint32_t pending_base, uint32_t enable_base,
     uint32_t enable_stride, uint32_t context_base,
     uint32_t context_stride, uint32_t aperture_size);
+void sifive_plic_enable_thead_delegation(DeviceState *dev);
 void sifive_plic_enable_level_sensitive(DeviceState *dev);
 
 #endif

@@ -32,6 +32,8 @@
 #include "hw/core/irq.h"
 #include "system/kvm.h"
 
+#define THEAD_PLIC_PER 0x1ffffc
+
 static bool addr_between(uint32_t addr, uint32_t base, uint32_t num)
 {
     return addr >= base && addr - base < num;
@@ -135,9 +137,29 @@ static void sifive_plic_update(SiFivePLICState *plic)
     }
 }
 
+static bool sifive_plic_accepts(void *opaque, hwaddr addr, unsigned size,
+                                bool is_write, MemTxAttrs attrs)
+{
+    SiFivePLICState *plic = opaque;
+    privilege_mode_t priv;
+
+    if (!plic->thead_delegation || !current_cpu || attrs.debug) {
+        return true;
+    }
+
+    /* RISC-V MemTxAttrs do not encode the effective privilege (MPRV). */
+    riscv_cpu_eff_priv(&RISCV_CPU(current_cpu)->env, &priv, NULL);
+    return priv == PRV_M || (priv == PRV_S && plic->delegated &&
+                             addr != THEAD_PLIC_PER);
+}
+
 static uint64_t sifive_plic_read(void *opaque, hwaddr addr, unsigned size)
 {
     SiFivePLICState *plic = opaque;
+
+    if (plic->thead_delegation && addr == THEAD_PLIC_PER) {
+        return plic->delegated;
+    }
 
     if (addr_between(addr, plic->priority_base, plic->num_sources << 2)) {
         uint32_t irq = (addr - plic->priority_base) >> 2;
@@ -186,6 +208,11 @@ static void sifive_plic_write(void *opaque, hwaddr addr, uint64_t value,
         unsigned size)
 {
     SiFivePLICState *plic = opaque;
+
+    if (plic->thead_delegation && addr == THEAD_PLIC_PER) {
+        plic->delegated = value & 1;
+        return;
+    }
 
     if (addr_between(addr, plic->priority_base, plic->num_sources << 2)) {
         uint32_t irq = (addr - plic->priority_base) >> 2;
@@ -270,6 +297,7 @@ static const MemoryRegionOps sifive_plic_ops = {
     .write = sifive_plic_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid = {
+        .accepts = sifive_plic_accepts,
         .min_access_size = 4,
         .max_access_size = 4
     }
@@ -280,6 +308,7 @@ static void sifive_plic_reset(DeviceState *dev)
     SiFivePLICState *s = SIFIVE_PLIC(dev);
     int i;
 
+    s->delegated = false;
     memset(s->source_priority, 0, sizeof(uint32_t) * s->num_sources);
     memset(s->target_priority, 0, sizeof(uint32_t) * s->num_addrs);
     memset(s->pending, 0, sizeof(uint32_t) * s->bitfield_words);
@@ -376,6 +405,11 @@ static void sifive_plic_irq_request(void *opaque, int irq, int level)
     }
 }
 
+void sifive_plic_enable_thead_delegation(DeviceState *dev)
+{
+    SIFIVE_PLIC(dev)->thead_delegation = true;
+}
+
 void sifive_plic_enable_level_sensitive(DeviceState *dev)
 {
     SiFivePLICState *s = SIFIVE_PLIC(dev);
@@ -458,6 +492,24 @@ static const VMStateDescription vmstate_sifive_plic_input_level = {
     },
 };
 
+static bool sifive_plic_delegation_needed(void *opaque)
+{
+    SiFivePLICState *s = opaque;
+
+    return s->thead_delegation;
+}
+
+static const VMStateDescription vmstate_sifive_plic_delegation = {
+    .name = "riscv_sifive_plic/thead-delegation",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = sifive_plic_delegation_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_BOOL(delegated, SiFivePLICState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription vmstate_sifive_plic = {
     .name = "riscv_sifive_plic",
     .version_id = 1,
@@ -479,6 +531,7 @@ static const VMStateDescription vmstate_sifive_plic = {
         },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_sifive_plic_input_level,
+        &vmstate_sifive_plic_delegation,
         NULL
     },
 };

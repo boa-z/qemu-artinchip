@@ -189,6 +189,7 @@ maee_strong_order:
 
 enter_supervisor:
     la t0, supervisor_maee
+enter_s_mode:
     csrw mepc, t0
     li t0, 0x1800
     csrc mstatus, t0
@@ -217,6 +218,42 @@ maee_trap:
 
 maee_done:
     csrw satp, zero
+    sfence.vma
+
+    /* D213ECV faults at the first S-context enable word until delegated. */
+    li s1, 0x20002080
+    li s2, 0x201ffffc
+    li s6, 5
+    la s7, plic_delegate
+    la t0, supervisor_enable
+    j enter_s_mode
+
+plic_delegate:
+    csrr t0, mtval
+    bne t0, s1, fail
+    li t0, 1
+    sw t0, 0(s2)
+    li s6, 7
+    la s7, plic_done
+    mret
+
+supervisor_enable:
+    lw t0, 0(s1)
+    bnez t0, supervisor_fail
+    li t1, 2
+    sw t1, 0(s1)
+    lw t0, 0(s1)
+    bne t0, t1, supervisor_fail
+    /* S-mode must not change the permission register. */
+    sw zero, 0(s2)
+    j supervisor_fail
+
+plic_done:
+    csrr t0, mtval
+    bne t0, s2, fail
+    lw t0, 0(s2)
+    li t1, 1
+    bne t0, t1, fail
     la a0, pass_message
     j print
 #endif
