@@ -284,19 +284,8 @@ static void test_ve_jpeg_encode(void)
     qtest_quit(qts);
 }
 
-static void test_ve_jpeg(void)
+static void setup_ve_jpeg(QTestState *qts, uint32_t output, bool color)
 {
-    const uint32_t output = DDR_BASE + 0x1000;
-    const uint8_t scan[] = { 0x0f, 0xff, 0xd9 };
-#ifdef CONFIG_ARTINCHIP_VE_JPEG
-    const uint8_t two_blocks[] = { 0x06, 0x01, 0xff, 0xd9 };
-#endif
-    uint8_t pixels[256];
-    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo");
-
-    memset(pixels, 0x5a, sizeof(pixels));
-    qtest_memwrite(qts, DDR_BASE + 1, scan, sizeof(scan));
-    qtest_memwrite(qts, output, pixels, sizeof(pixels));
     qtest_writel(qts, CMU_VE, 0x3100);
     qtest_writel(qts, PLIC_BASE + VE_IRQ * 4, 1);
     qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE + 4, 1U << (VE_IRQ % 32));
@@ -311,13 +300,15 @@ static void test_ve_jpeg(void)
     qtest_writel(qts, VE_JPEG + 0x14, (8 << 16) | 8);
     qtest_writel(qts, VE_JPEG + 0x18, 0x11500);
     qtest_writel(qts, VE_JPEG + 0x90, 3);
-    qtest_writel(qts, VE_JPEG + 0x94, 0);
-    for (unsigned index = 0; index < 64; index++) {
-        qtest_writel(qts, VE_JPEG + 0x98, 1);
+    for (unsigned comp = 0; comp < (color ? 3 : 1); comp++) {
+        qtest_writel(qts, VE_JPEG + 0x94, comp * 64);
+        for (unsigned index = 0; index < 64; index++) {
+            qtest_writel(qts, VE_JPEG + 0x98, 1);
+        }
     }
     for (unsigned bank = 0; bank < 3; bank++) {
         qtest_writel(qts, VE_JPEG + 0x80, (bank << 10) | 3);
-        for (unsigned table = 0; table < 4; table += 2) {
+        for (unsigned table = 0; table < 4; table += color ? 1 : 2) {
             qtest_writel(qts, VE_JPEG + 0x84, (bank << 10) | (table * 16));
             for (unsigned length = 0; length < 16; length++) {
                 unsigned value = bank == 2 ? (length > 1) :
@@ -335,6 +326,120 @@ static void test_ve_jpeg(void)
     qtest_writel(qts, VE_JPEG + 0x160, 8);
     qtest_writel(qts, VE_JPEG + 0x214, DDR_BASE);
     qtest_writel(qts, VE_JPEG + 0x234, 1);
+}
+
+#ifdef CONFIG_ARTINCHIP_VE_JPEG
+static void test_ve_jpeg_nv12(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo -bios none");
+    const uint32_t y = DDR_BASE + 0x1000, uv = DDR_BASE + 0x2000;
+    /*
+     * One 4:2:0 MCU. All DC and EOB codes are 00. Four Y blocks have
+     * zero DC, followed by category 7 chroma DC values +64 and -64.
+     * Unit quantization gives Y=128, Cb=136 and Cr=120 after IDCT.
+     */
+    const uint8_t scan[] = { 0, 0, 0x20, 0x03, 0xf3, 0xff, 0xd9 };
+    uint8_t pixels[16 * 32];
+
+    setup_ve_jpeg(qts, y, true);
+    qtest_memwrite(qts, DDR_BASE + 1, scan, sizeof(scan));
+    qtest_memset(qts, y, 0xa5, sizeof(pixels));
+    qtest_memset(qts, uv, 0xa5, sizeof(pixels));
+    qtest_writel(qts, VE_JPEG + 0x80, (3 << 10) | 3);
+    qtest_writel(qts, VE_JPEG + 0x84, (3 << 10) | 12);
+    qtest_writel(qts, VE_JPEG + 0x88, 7);
+    qtest_writel(qts, VE_PIC, BIT(16) | 32);
+    qtest_writel(qts, VE_PIC + 4, (16 << 16) | 16);
+    qtest_writel(qts, VE_PIC + 12, uv);
+    qtest_writel(qts, VE_JPEG + 0x14, (16 << 16) | 16);
+    qtest_writel(qts, VE_JPEG + 0x18, 0x63a55);
+    qtest_writel(qts, VE_JPEG, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG + 4), ==, 1);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, VE_IRQ);
+    qtest_writel(qts, VE_JPEG + 4, 1);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_CLAIM, VE_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, 0);
+    qtest_memread(qts, y, pixels, sizeof(pixels));
+    for (unsigned i = 0; i < sizeof(pixels); i++) {
+        g_assert_cmphex(pixels[i], ==, i % 32 < 16 ? 128 : 0xa5);
+    }
+    qtest_memread(qts, uv, pixels, sizeof(pixels));
+    for (unsigned i = 0; i < sizeof(pixels); i++) {
+        unsigned expected = i / 32 < 8 && i % 32 < 16 ?
+                            (i % 2 ? 120 : 136) : 0xa5;
+
+        g_assert_cmphex(pixels[i], ==, expected);
+    }
+    qtest_quit(qts);
+}
+
+static void test_ve_jpeg_window(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo -bios none");
+    const uint32_t output = DDR_BASE + 0x1000;
+    /* One zero-DC, all-EOB block, starting at the last byte of a word. */
+    const uint8_t scan[] = { 0x0f, 0xff, 0xd9 };
+    uint8_t pixels[128];
+
+    setup_ve_jpeg(qts, output, false);
+    qtest_memwrite(qts, DDR_BASE + 7, scan, sizeof(scan));
+    qtest_memset(qts, output, 0xa5, sizeof(pixels));
+    qtest_writel(qts, VE_JPEG + 0x160, 56);
+    /* The EOI in RAM lies outside the programmed stream window. */
+    qtest_writel(qts, VE_JPEG + 0x208, DDR_BASE + 8);
+    qtest_writel(qts, VE_JPEG + 0x0c0, 2);
+    qtest_writel(qts, VE_JPEG, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG + 4), ==, 2);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, 0);
+    qtest_memread(qts, output, pixels, sizeof(pixels));
+    for (unsigned i = 0; i < sizeof(pixels); i++) {
+        g_assert_cmphex(pixels[i], ==, 0xa5);
+    }
+
+    /* Error remains pending across masking and an unrelated W1C. */
+    qtest_writel(qts, VE_JPEG + 4, 1);
+    qtest_writel(qts, VE_JPEG + 0x0c0, 0);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, VE_IRQ);
+    qtest_writel(qts, VE_JPEG + 4, 2);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_CLAIM, VE_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, 0);
+
+    /* Retry without resetting or reloading tables; crop to a partial MCU. */
+    qtest_writel(qts, VE_PIC + 4, (5 << 16) | 7);
+    qtest_writel(qts, VE_JPEG + 0x208, DDR_BASE + 7 + sizeof(scan));
+    qtest_writel(qts, VE_JPEG, 1);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, VE_JPEG + 4), ==, 1);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, VE_IRQ);
+    qtest_writel(qts, VE_JPEG + 4, 1);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_CLAIM, VE_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, 0);
+    qtest_memread(qts, output, pixels, sizeof(pixels));
+    for (unsigned i = 0; i < sizeof(pixels); i++) {
+        unsigned expected = i / 16 < 7 && i % 16 < 5 ? 128 : 0xa5;
+
+        g_assert_cmphex(pixels[i], ==, expected);
+    }
+    qtest_quit(qts);
+}
+#endif
+
+static void test_ve_jpeg(void)
+{
+    const uint32_t output = DDR_BASE + 0x1000;
+    const uint8_t scan[] = { 0x0f, 0xff, 0xd9 };
+#ifdef CONFIG_ARTINCHIP_VE_JPEG
+    const uint8_t two_blocks[] = { 0x06, 0x01, 0xff, 0xd9 };
+#endif
+    uint8_t pixels[256];
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo");
+
+    memset(pixels, 0x5a, sizeof(pixels));
+    qtest_memwrite(qts, DDR_BASE + 1, scan, sizeof(scan));
+    qtest_memwrite(qts, output, pixels, sizeof(pixels));
+    setup_ve_jpeg(qts, output, false);
     qtest_writel(qts, VE_JPEG, 1);
     g_assert_cmphex(qtest_readl(qts, VE_JPEG + 4), ==, 0);
     qtest_clock_step(qts, 10000);
@@ -3275,6 +3380,129 @@ static void test_graphics(void)
     qtest_quit(qts);
 }
 
+static QTestState *ge_setup_irq(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo -bios none");
+
+    qtest_writel(qts, CMU_GE, 0x3100);
+    qtest_writel(qts, PLIC_BASE + GE_IRQ * 4, 1);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE + 4, BIT(GE_IRQ % 32));
+    qtest_writel(qts, GE_BASE, 3);
+    return qts;
+}
+
+static void ge_run_irq(QTestState *qts, unsigned status)
+{
+    qtest_writel(qts, GE_BASE + 8, 5);
+    g_assert_cmphex(qtest_readl(qts, GE_BASE + 4), ==, 0x20);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, GE_BASE + 4), ==, status);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, GE_IRQ);
+    qtest_writel(qts, GE_BASE + 4, status);
+    qtest_writel(qts, PLIC_BASE + PLIC_M_CLAIM, GE_IRQ);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, 0);
+}
+
+static void test_graphics_copy_rotate(void)
+{
+    static const uint8_t expected[][6] = {
+        { 1, 2, 3, 4, 5, 6 }, /* copy */
+        { 4, 1, 5, 2, 6, 3 }, /* 90 degrees clockwise */
+        { 6, 5, 4, 3, 2, 1 }, /* 180 */
+        { 3, 6, 2, 5, 1, 4 }, /* 270 */
+    };
+    QTestState *qts = ge_setup_irq();
+    const uint32_t dest = DDR_BASE + 0x1000;
+
+    /* Distinct pitches and a non-square source expose swapped dimensions. */
+    for (unsigned i = 0; i < 6; i++) {
+        qtest_writel(qts, DDR_BASE + i / 3 * 16 + i % 3 * 4, 0xff000001 + i);
+    }
+    qtest_writel(qts, GE_BASE + 0x014, (2 << 16) | 3);
+    qtest_writel(qts, GE_BASE + 0x018, 16);
+    qtest_writel(qts, GE_BASE + 0x020, DDR_BASE);
+    qtest_writel(qts, GE_BASE + 0x108, 24);
+    qtest_writel(qts, GE_BASE + 0x110, dest);
+    for (unsigned rot = 0; rot < ARRAY_SIZE(expected); rot++) {
+        unsigned width = rot & 1 ? 2 : 3;
+        unsigned height = rot & 1 ? 3 : 2;
+
+        qtest_memset(qts, dest, 0xa5, 72);
+        qtest_writel(qts, GE_BASE + 0x010, (rot << 4) | 1);
+        qtest_writel(qts, GE_BASE + 0x104, (height << 16) | width);
+        ge_run_irq(qts, 1);
+        for (unsigned i = 0; i < 18; i++) {
+            unsigned x = i % 6, y = i / 6;
+            uint32_t pixel = 0xa5a5a5a5;
+
+            if (x < width && y < height) {
+                pixel = 0xff000000 | expected[rot][y * width + x];
+            }
+            g_assert_cmphex(qtest_readl(qts, dest + i * 4), ==, pixel);
+        }
+    }
+    qtest_quit(qts);
+}
+
+static void test_graphics_scale_blend(void)
+{
+    QTestState *qts = ge_setup_irq();
+    const uint32_t background = DDR_BASE + 0x1000;
+    const uint32_t dest = DDR_BASE + 0x2000;
+    const uint32_t size = (1 << 16) | 3;
+    const uint32_t expected[] = { 0xff0000ff, 0xff80007f, 0xffff0000 };
+
+    /* Cancel an in-flight fill. Neither DMA nor its IRQ may survive. */
+    qtest_writel(qts, GE_BASE + 0x010, 5);
+    qtest_writel(qts, GE_BASE + 0x01c, 0xff0000ff);
+    qtest_writel(qts, GE_BASE + 0x104, size);
+    qtest_writel(qts, GE_BASE + 0x108, 16);
+    qtest_writel(qts, GE_BASE + 0x110, background);
+    qtest_writel(qts, GE_BASE + 8, 5);
+    qtest_writel(qts, GE_BASE + 8, 4);
+    qtest_clock_step(qts, 10000);
+    g_assert_cmphex(qtest_readl(qts, GE_BASE + 4), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, background), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, PLIC_BASE + PLIC_M_CLAIM), ==, 0);
+    ge_run_irq(qts, 1);
+
+    /* Sample alternate red pixels over the filled blue background. */
+    qtest_writel(qts, DDR_BASE, 0x00ff0000);
+    qtest_writel(qts, DDR_BASE + 8, 0x80ff0000);
+    qtest_writel(qts, DDR_BASE + 16, 0xffff0000);
+    qtest_writel(qts, GE_BASE + 0x010, 1);
+    qtest_writel(qts, GE_BASE + 0x014, (1 << 16) | 6);
+    qtest_writel(qts, GE_BASE + 0x018, 24);
+    qtest_writel(qts, GE_BASE + 0x020, DDR_BASE);
+    qtest_writel(qts, GE_BASE + 0x050, 1);
+    qtest_writel(qts, GE_BASE + 0x054, size);
+    qtest_writel(qts, GE_BASE + 0x058, 16);
+    qtest_writel(qts, GE_BASE + 0x060, background);
+    qtest_writel(qts, GE_BASE + 0x090, BIT(15) | (2 << 11) | (3 << 8) | 1);
+    qtest_writel(qts, GE_BASE + 0x110, dest);
+    qtest_writel(qts, GE_BASE + 0x200, 1);
+    qtest_writel(qts, GE_BASE + 0x210, (1 << 16) | 6);
+    qtest_writel(qts, GE_BASE + 0x214, size);
+    qtest_writel(qts, GE_BASE + 0x21c, 0x20000);
+    qtest_writel(qts, GE_BASE + 0x224, 0x10000);
+
+    /* Reject a short pitch before the first write, then retry the job. */
+    qtest_memset(qts, dest, 0xa5, 16);
+    qtest_writel(qts, GE_BASE + 0x108, 8);
+    ge_run_irq(qts, 2);
+    for (unsigned i = 0; i < 4; i++) {
+        g_assert_cmphex(qtest_readl(qts, dest + i * 4), ==, 0xa5a5a5a5);
+    }
+    qtest_writel(qts, GE_BASE + 0x108, 16);
+    ge_run_irq(qts, 1);
+    for (unsigned i = 0; i < ARRAY_SIZE(expected); i++) {
+        g_assert_cmphex(qtest_readl(qts, dest + i * 4), ==, expected[i]);
+        g_assert_cmphex(qtest_readl(qts, background + i * 4), ==, 0xff0000ff);
+    }
+    g_assert_cmphex(qtest_readl(qts, dest + 12), ==, 0xa5a5a5a5);
+    qtest_quit(qts);
+}
+
 static void test_graphics_color_key(void)
 {
     QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo "
@@ -4510,6 +4738,10 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d21x/usb-device", test_udc);
     qtest_add_func("/artinchip-d21x/dvp", test_dvp);
     qtest_add_func("/artinchip-d21x/ve-jpeg", test_ve_jpeg);
+#ifdef CONFIG_ARTINCHIP_VE_JPEG
+    qtest_add_func("/artinchip-d21x/ve-jpeg-nv12", test_ve_jpeg_nv12);
+    qtest_add_func("/artinchip-d21x/ve-jpeg-window", test_ve_jpeg_window);
+#endif
     qtest_add_func("/artinchip-d21x/ve-jpeg-encode", test_ve_jpeg_encode);
     qtest_add_func("/artinchip-d21x/dma", test_dma);
     qtest_add_func("/artinchip-d21x/dma-fill", test_dma_fill);
@@ -4531,6 +4763,10 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d21x/display", test_display);
     qtest_add_func("/artinchip-d21x/display-yuv", test_display_yuv);
     qtest_add_func("/artinchip-d21x/graphics", test_graphics);
+    qtest_add_func("/artinchip-d21x/graphics-copy-rotate",
+                   test_graphics_copy_rotate);
+    qtest_add_func("/artinchip-d21x/graphics-scale-blend",
+                   test_graphics_scale_blend);
     qtest_add_func("/artinchip-d21x/graphics-color-key",
                    test_graphics_color_key);
     qtest_add_func("/artinchip-d21x/graphics-gradient", test_graphics_gradient);
