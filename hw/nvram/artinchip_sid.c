@@ -20,6 +20,9 @@
 #define SID_SHADOW        0x200
 #define SID_BANK_SIZE     0x100
 #define SID_MARK          0x018
+#define SID_CP_VERSION    0x01c
+#define SID_LDO_TRIM      0x028
+#define SID_ADC_CODES     0x02c
 #define SID_FEATURE       0x024
 #define SID_BOOT_CONFIG   0x030
 #define SID_SECURITY      0x038
@@ -39,6 +42,9 @@ struct ArtInChipSIDState {
     bool v21;
     uint32_t mark_word;
     uint32_t feature_word;
+    uint32_t cp_word;
+    uint32_t ldo_word;
+    uint32_t adc_word;
     uint32_t boot_config_word;
     uint32_t security_word;
     uint32_t package_id;
@@ -53,6 +59,12 @@ static uint32_t artinchip_sid_fuse_word(ArtInChipSIDState *s, unsigned offset)
     switch (offset) {
     case SID_MARK:
         return s->mark_word;
+    case SID_CP_VERSION:
+        return s->cp_word;
+    case SID_LDO_TRIM:
+        return s->ldo_word;
+    case SID_ADC_CODES:
+        return s->adc_word;
     case SID_FEATURE:
         return s->feature_word;
     case SID_BOOT_CONFIG:
@@ -201,7 +213,7 @@ static const VMStateDescription vmstate_artinchip_sid_v21 = {
 
 static const VMStateDescription vmstate_artinchip_sid = {
     .name = TYPE_ARTINCHIP_SID,
-    .version_id = 3,
+    .version_id = 4,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(address, ArtInChipSIDState),
@@ -213,6 +225,9 @@ static const VMStateDescription vmstate_artinchip_sid = {
         VMSTATE_UINT32_EQUAL_V(boot_config_word, ArtInChipSIDState, 2),
         VMSTATE_UINT32_EQUAL_V(security_word, ArtInChipSIDState, 2),
         VMSTATE_UINT32_EQUAL_V(mark_word, ArtInChipSIDState, 3),
+        VMSTATE_UINT32_EQUAL_V(cp_word, ArtInChipSIDState, 4),
+        VMSTATE_UINT32_EQUAL_V(ldo_word, ArtInChipSIDState, 4),
+        VMSTATE_UINT32_EQUAL_V(adc_word, ArtInChipSIDState, 4),
         VMSTATE_END_OF_LIST()
     },
     .subsections = (const VMStateDescription * const []) {
@@ -225,6 +240,9 @@ static const Property artinchip_sid_properties[] = {
     DEFINE_PROP_BOOL("v21", ArtInChipSIDState, v21, false),
     DEFINE_PROP_UINT32("package-id", ArtInChipSIDState, package_id, 0),
     DEFINE_PROP_UINT32("mark-word", ArtInChipSIDState, mark_word, 0),
+    DEFINE_PROP_UINT32("cp-word", ArtInChipSIDState, cp_word, 0),
+    DEFINE_PROP_UINT32("ldo-word", ArtInChipSIDState, ldo_word, 0),
+    DEFINE_PROP_UINT32("adc-word", ArtInChipSIDState, adc_word, 0),
     DEFINE_PROP_UINT32("feature-word", ArtInChipSIDState, feature_word, 0),
     DEFINE_PROP_UINT32("boot-config-word", ArtInChipSIDState,
                        boot_config_word, 0),

@@ -2743,6 +2743,27 @@ static void test_sid(void)
     qtest_quit(qts);
 }
 
+static void test_sid_calibration(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo "
+        "-global artinchip-sid.cp-word=0xa00000 "
+        "-global artinchip-sid.ldo-word=0x12 "
+        "-global artinchip-sid.adc-word=0x79679e");
+
+    for (int i = 0; i < 2; i++) {
+        qtest_writel(qts, CMU_SID, 0x1100);
+        qtest_writel(qts, SID_SHADOW + 0x2c, 0);
+        g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x1c), ==, 0xa00000);
+        g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x28), ==, 0x12);
+        g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x2c), ==, 0x79679e);
+        qtest_writel(qts, SID_ADDRESS, 0x2c);
+        qtest_writel(qts, SID_CONTROL, SID_READ);
+        g_assert_cmphex(qtest_readl(qts, SID_READ_DATA), ==, 0x79679e);
+        qtest_system_reset(qts);
+    }
+    qtest_quit(qts);
+}
+
 static void test_sid_boot_fuses(void)
 {
     static const struct {
@@ -4838,6 +4859,7 @@ int main(int argc, char **argv)
                         GINT_TO_POINTER(true), test_dma_qspi);
     qtest_add_func("/artinchip-d21x/dma-qspi-quantum", test_dma_qspi_quantum);
     qtest_add_func("/artinchip-d21x/sid", test_sid);
+    qtest_add_func("/artinchip-d21x/sid-calibration", test_sid_calibration);
     qtest_add_func("/artinchip-d21x/sid-boot-fuses", test_sid_boot_fuses);
     qtest_add_func("/artinchip-d21x/rtc", test_rtc);
     qtest_add_func("/artinchip-d21x/i2c", test_i2c);
