@@ -145,6 +145,7 @@
 #define GPIO_OUT_TOG   0x18
 #define GPIO_PIN0      0x80
 #define GPIO_BANKA_IRQ 68
+#define CMU_WDT        0x1802020c
 #define WDT_BASE       0x19000000
 #define WDT_CTL        0x000
 #define WDT_CNT        0x004
@@ -847,6 +848,61 @@ static void test_boot_clock_registers(void)
     qtest_quit(qts);
 }
 
+static void test_watchdog_clocks(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo");
+
+    /* The bus gate controls MMIO, independently of the counter clock. */
+    g_assert_cmphex(qtest_readl(qts, CMU_WDT), ==, 0);
+    qtest_writel(qts, WDT_BASE + WDT_RST_THD, 5);
+    g_assert_cmpuint(qtest_readl(qts, WDT_BASE + WDT_RST_THD), ==, 0);
+    qtest_writel(qts, CMU_WDT, 0x3100);
+    g_assert_cmpuint(qtest_readl(qts, WDT_BASE + WDT_RST_THD), ==, 320000);
+    qtest_writel(qts, WDT_BASE + WDT_CTL, 1);
+    qtest_writel(qts, CMU_WDT, 0x2100);
+    qtest_clock_step(qts, 5 * 31250);
+    g_assert_cmpuint(qtest_readl(qts, WDT_BASE + WDT_CTL), ==, 0);
+    qtest_writel(qts, CMU_WDT, 0x3000);
+    qtest_clock_step(qts, 7 * 31250);
+    g_assert_cmpuint(qtest_readl(qts, WDT_BASE + WDT_CNT), ==, 5);
+    qtest_writel(qts, CMU_WDT, 0x3100);
+    qtest_clock_step(qts, 3 * 31250);
+    g_assert_cmpuint(qtest_readl(qts, WDT_BASE + WDT_CNT), ==, 8);
+
+    /* Reset the peripheral, then lock the CMU configuration. */
+    qtest_writel(qts, CMU_WDT, 0x1100);
+    qtest_writel(qts, CMU_WDT, 0x10003100);
+    qtest_writel(qts, CMU_WDT, 0);
+    g_assert_cmphex(qtest_readl(qts, CMU_WDT), ==, 0x10003100);
+    g_assert_cmpuint(qtest_readl(qts, WDT_BASE + WDT_CTL), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, WDT_BASE + WDT_CNT), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_watchdog_migration(void)
+{
+    QTestState *source, *target;
+    int64_t source_time;
+
+    source = qtest_init("-M artinchip-d21x-d213ecv-demo");
+    target = qtest_init("-M artinchip-d21x-d213ecv-demo -incoming defer");
+    qtest_writel(source, CMU_WDT, 0x3100);
+    qtest_writel(source, WDT_BASE + WDT_IRQ_THD, 8);
+    qtest_writel(source, WDT_BASE + WDT_IRQ_EN, 1);
+    qtest_writel(source, WDT_BASE + WDT_CTL, 1);
+    source_time = qtest_clock_step(source, 5 * 31250);
+    artinchip_migrate(source, target);
+
+    g_assert_cmphex(qtest_readl(target, CMU_WDT), ==, 0x3100);
+    qtest_clock_set(target, source_time + 3 * 31250);
+    g_assert_cmpuint(qtest_readl(target, WDT_BASE + WDT_CNT), ==, 8);
+    g_assert_cmpuint(qtest_readl(target, WDT_BASE + WDT_IRQ_ST), ==, 0);
+    qtest_clock_step(target, 31250);
+    g_assert_cmpuint(qtest_readl(target, WDT_BASE + WDT_IRQ_ST), ==, 1);
+    qtest_quit(target);
+    qtest_quit(source);
+}
+
 static void test_watchdog(void)
 {
     const uint32_t wri = 0x1900f000;
@@ -856,6 +912,7 @@ static void test_watchdog(void)
     g_assert_cmphex(qtest_readl(qts, wri + 0xffc), ==, 0x100);
     qtest_writel(qts, wri, 1);
     g_assert_cmphex(qtest_readl(qts, wri), ==, 0);
+    qtest_writel(qts, CMU_WDT, 0x3100);
     g_assert_cmpuint(qtest_readl(qts, WDT_BASE + WDT_RST_THD), ==, 320000);
     qtest_writel(qts, PLIC_BASE + WDT_IRQ * 4, 1);
     qtest_writel(qts, PLIC_BASE + PLIC_M_ENABLE + (WDT_IRQ / 32) * 4,
@@ -881,6 +938,7 @@ static void test_watchdog(void)
     qtest_qmp_eventwait(qts, "WATCHDOG");
     qtest_qmp_eventwait(qts, "RESET");
     g_assert_cmpuint(qtest_readl(qts, WDT_BASE + WDT_CTL), ==, 0);
+    qtest_writel(qts, CMU_WDT, 0x3100);
     g_assert_cmpuint(qtest_readl(qts, WDT_BASE + WDT_RST_THD), ==, 320000);
     g_assert_cmphex(qtest_readl(qts, wri), ==, 0x400);
     qtest_writel(qts, wri, 0x400);
@@ -4827,6 +4885,9 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d21x/boot-clock-registers",
                    test_boot_clock_registers);
     qtest_add_func("/artinchip-d21x/watchdog", test_watchdog);
+    qtest_add_func("/artinchip-d21x/watchdog-clocks", test_watchdog_clocks);
+    qtest_add_func("/artinchip-d21x/watchdog-migration",
+                   test_watchdog_migration);
     qtest_add_func("/artinchip-d21x/syscfg", test_syscfg);
     qtest_add_func("/artinchip-d21x/adcim", test_adcim);
     qtest_add_func("/artinchip-d21x/gpai", test_gpai);

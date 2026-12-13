@@ -274,6 +274,7 @@ struct ArtInChipCMUState {
     uint32_t qspi[ARTINCHIP_D21X_QSPI_COUNT];
     uint32_t xspi;
     bool d12x;
+    bool d21x;
     uint32_t i2c[2];
     uint32_t mtop;
     uint32_t pll_in;
@@ -404,6 +405,14 @@ static void artinchip_cmu_update_pwm(ArtInChipCMUState *s)
     clock_update_hz(s->pwm_clock, (s->pwm & mask) == mask ? rate : 0);
 }
 
+static void artinchip_cmu_update_wdt(ArtInChipCMUState *s)
+{
+    clock_update_hz(s->wdt_bus_clock,
+                    (s->wdt & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
+    clock_update_hz(s->wdt_clock,
+                    (s->wdt & CMU_MOD_MASK) == CMU_MOD_MASK ? 32000 : 0);
+}
+
 static void artinchip_cmu_update_d12x(ArtInChipCMUState *s)
 {
     uint64_t pll = artinchip_cmu_pll_int1_rate(s);
@@ -430,10 +439,6 @@ static void artinchip_cmu_update_d12x(ArtInChipCMUState *s)
     clock_update_hz(s->dce_clock, s->dce == CMU_BUS_MASK ? 24000000 : 0);
     artinchip_cmu_update_spienc(s);
     clock_update_hz(s->cir_clock, s->cir == CMU_BUS_MASK ? 24000000 : 0);
-    clock_update_hz(s->wdt_bus_clock,
-                    (s->wdt & CMU_BUS_MASK) == CMU_BUS_MASK ? 24000000 : 0);
-    clock_update_hz(s->wdt_clock,
-                    (s->wdt & CMU_MOD_MASK) == CMU_MOD_MASK ? 32000 : 0);
     qemu_set_irq(s->mtop_enable, mtop_enabled);
 }
 
@@ -972,11 +977,11 @@ static void artinchip_cmu_write(void *opaque, hwaddr offset, uint64_t value,
     case CMU_APB1:
         break;
     case CMU_WDT:
-        if (s->d12x && !(s->wdt & CMU_WDT_WRITE_DISABLE)) {
+        if ((s->d12x || s->d21x) && !(s->wdt & CMU_WDT_WRITE_DISABLE)) {
             old = s->wdt;
             s->wdt = value & (CMU_BUS_MASK | CMU_MOD_ENABLE |
                               CMU_WDT_WRITE_DISABLE);
-            artinchip_cmu_update_d12x(s);
+            artinchip_cmu_update_wdt(s);
             if ((old & CMU_RESET_N) && !(s->wdt & CMU_RESET_N)) {
                 qemu_irq_pulse(s->wdt_reset);
             }
@@ -1388,6 +1393,8 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
     }
     s->rtc = CMU_BUS_ENABLE;
     qemu_irq_raise(s->rtc_bus_enable);
+    s->wdt = 0;
+    artinchip_cmu_update_wdt(s);
     if (s->d12x) {
         memset(s->i2c, 0, sizeof(s->i2c));
         s->mtop = 0;
@@ -1395,7 +1402,6 @@ static void artinchip_cmu_reset(Object *obj, ResetType type)
         s->spienc = 0;
         s->cir = 0;
         s->pll_in = 0;
-        s->wdt = 0;
         artinchip_cmu_update_d12x(s);
     }
 }
@@ -1406,6 +1412,7 @@ static int artinchip_cmu_post_load(void *opaque, int version_id)
 
     artinchip_cmu_update_ddr(s);
     artinchip_cmu_update_xspi(s);
+    artinchip_cmu_update_wdt(s);
     if (s->d12x) {
         artinchip_cmu_update_d12x(s);
         artinchip_cmu_update_codec(s);
@@ -1552,6 +1559,24 @@ static const VMStateDescription vmstate_artinchip_cmu_audio_sclk = {
     },
 };
 
+static bool artinchip_cmu_d21x_wdt_needed(void *opaque)
+{
+    ArtInChipCMUState *s = opaque;
+
+    return s->d21x && s->wdt;
+}
+
+static const VMStateDescription vmstate_artinchip_cmu_d21x_wdt = {
+    .name = TYPE_ARTINCHIP_CMU "/d21x-wdt",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = artinchip_cmu_d21x_wdt_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(wdt, ArtInChipCMUState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static bool artinchip_cmu_d12x_needed(void *opaque)
 {
     return ARTINCHIP_CMU(opaque)->d12x;
@@ -1657,6 +1682,7 @@ static const VMStateDescription vmstate_artinchip_cmu = {
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_artinchip_cmu_d12x,
+        &vmstate_artinchip_cmu_d21x_wdt,
         &vmstate_artinchip_cmu_gpai,
         &vmstate_artinchip_cmu_rtp,
         &vmstate_artinchip_cmu_pwmcs,
@@ -1669,6 +1695,7 @@ static const VMStateDescription vmstate_artinchip_cmu = {
 };
 
 static const Property artinchip_cmu_properties[] = {
+    DEFINE_PROP_BOOL("d21x", ArtInChipCMUState, d21x, false),
     DEFINE_PROP_BOOL("d12x", ArtInChipCMUState, d12x, false),
     DEFINE_PROP_BOOL("d13x-audio-clock", ArtInChipCMUState, d13x_audio_clock,
                      false),

@@ -210,6 +210,7 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
                               D21X_TIMEBASE_FREQ, true);
 
     cmu = qdev_new(TYPE_ARTINCHIP_CMU);
+    qdev_prop_set_bit(cmu, "d21x", true);
     object_property_add_child(OBJECT(soc), "cmu", OBJECT(cmu));
     if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(cmu), errp)) {
         return;
@@ -567,6 +568,11 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
 
     wdt = qdev_new(TYPE_ARTINCHIP_WDT);
     object_property_add_child(OBJECT(soc), "wdt", OBJECT(wdt));
+    qdev_connect_clock_in(wdt, "bus-clock",
+                          qdev_get_clock_out(cmu, "wdt-bus-clock"));
+    qdev_connect_clock_in(wdt, "clock", qdev_get_clock_out(cmu, "wdt-clock"));
+    qdev_connect_gpio_out_named(cmu, "wdt-reset", 0,
+                                qdev_get_gpio_in_named(wdt, "reset", 0));
     qdev_connect_gpio_out_named(wdt, "timeout", 0,
                                qdev_get_gpio_in_named(wri, "watchdog", 0));
     if (!sysbus_realize_and_unref(SYS_BUS_DEVICE(wdt), errp)) {
