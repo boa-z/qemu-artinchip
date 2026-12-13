@@ -126,8 +126,9 @@
 #define SID_ADDRESS    0x19010004
 #define SID_READ_DATA  0x1901000c
 #define SID_TIMING     0x19010010
-#define SID_FEATURE    0x19010224
+#define SID_PACKAGE    0x1901001c
 #define SID_SHADOW     0x19010200
+#define SID_FEATURE    (SID_SHADOW + 0x24)
 #define SID_READ       0x0a1c0010
 #define NAND_PAGE      (2048 + 64)
 #define NAND_IMAGE     (NAND_PAGE * 65536)
@@ -2801,6 +2802,48 @@ static void test_sid(void)
     qtest_quit(qts);
 }
 
+static uint32_t sid_direct_read(QTestState *qts, uint32_t offset)
+{
+    qtest_writel(qts, SID_ADDRESS, offset);
+    qtest_writel(qts, SID_CONTROL, SID_READ);
+    return qtest_readl(qts, SID_READ_DATA);
+}
+
+static void test_sid_chipid(void)
+{
+    static const uint8_t chipid[] = {
+        0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+        0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xae, 0xff,
+    };
+    uint8_t data[sizeof(chipid)];
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo "
+        "-global artinchip-sid.chipid-word0=0x33221100 "
+        "-global artinchip-sid.chipid-word1=0x77665544 "
+        "-global artinchip-sid.mark-word=0xbbaa9988 "
+        "-global artinchip-sid.cp-word=0xffaeddcc "
+        "-global artinchip-sid.feature-word=0x50000");
+
+    qtest_writel(qts, CMU_SID, 0x1100);
+    qtest_memread(qts, SID_SHADOW + 0x10, data, sizeof(data));
+    g_assert_cmpmem(data, sizeof(data), chipid, sizeof(chipid));
+    for (unsigned i = 0; i < sizeof(data); i += 4) {
+        uint32_t word = ldl_le_p(data + i);
+
+        g_assert_cmphex(sid_direct_read(qts, 0x10 + i), ==, word);
+        qtest_writel(qts, SID_SHADOW + 0x10 + i, ~word);
+        g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x10 + i), ==, word);
+    }
+    /* CP revision occupies the last CHIPID word, not controller +0x1c. */
+    g_assert_cmphex(extract32(ldl_le_p(data + 12), 20, 6), ==, 0x3a);
+    g_assert_cmphex(qtest_readl(qts, SID_PACKAGE), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x0c), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x20), ==, 0);
+    g_assert_cmphex(sid_direct_read(qts, 0x110), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SID_FEATURE), ==, 0x00c50000);
+    g_assert_cmphex(sid_direct_read(qts, 0x24), ==, 0x00c50000);
+    qtest_quit(qts);
+}
+
 static void test_sid_calibration(void)
 {
     QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo "
@@ -2808,16 +2851,46 @@ static void test_sid_calibration(void)
         "-global artinchip-sid.ldo-word=0x12 "
         "-global artinchip-sid.adc-word=0x79679e");
 
-    for (int i = 0; i < 2; i++) {
-        qtest_writel(qts, CMU_SID, 0x1100);
-        qtest_writel(qts, SID_SHADOW + 0x2c, 0);
-        g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x1c), ==, 0xa00000);
-        g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x28), ==, 0x12);
-        g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x2c), ==, 0x79679e);
-        qtest_writel(qts, SID_ADDRESS, 0x2c);
-        qtest_writel(qts, SID_CONTROL, SID_READ);
-        g_assert_cmphex(qtest_readl(qts, SID_READ_DATA), ==, 0x79679e);
-        qtest_system_reset(qts);
+    qtest_writel(qts, CMU_SID, 0x1100);
+    qtest_writel(qts, SID_SHADOW + 0x2c, 0);
+    g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x1c), ==, 0xa00000);
+    g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x28), ==, 0x12);
+    g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x2c), ==, 0x79679e);
+    g_assert_cmphex(sid_direct_read(qts, 0x2c), ==, 0x79679e);
+    qtest_quit(qts);
+}
+
+static void test_sid_retention(void)
+{
+    static const uint32_t words[] = {
+        0x12345678, 0x87654321, 0xdeadbeef, 0xa00000,
+        0, 0xc50000, 0x12, 0x79679e,
+    };
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo "
+        "-global artinchip-sid.chipid-word0=0x12345678 "
+        "-global artinchip-sid.chipid-word1=0x87654321 "
+        "-global artinchip-sid.mark-word=0xdeadbeef "
+        "-global artinchip-sid.cp-word=0xa00000 "
+        "-global artinchip-sid.feature-word=0x50000 "
+        "-global artinchip-sid.ldo-word=0x12 "
+        "-global artinchip-sid.adc-word=0x79679e");
+
+    qtest_writel(qts, CMU_SID, 0x1100);
+    g_assert_cmphex(sid_direct_read(qts, 0x2c), ==, 0x79679e);
+    qtest_writel(qts, CMU_SID, 0);
+    g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x10), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, SID_READ_DATA), ==, 0);
+    qtest_writel(qts, CMU_SID, 0x1000);
+    g_assert_cmphex(qtest_readl(qts, SID_READ_DATA), ==, 0x79679e);
+    for (unsigned i = 0; i < ARRAY_SIZE(words); i++) {
+        g_assert_cmphex(qtest_readl(qts, SID_SHADOW + 0x10 + 4 * i), ==,
+                        words[i]);
+    }
+    qtest_system_reset(qts);
+    qtest_writel(qts, CMU_SID, 0x1100);
+    g_assert_cmphex(qtest_readl(qts, SID_READ_DATA), ==, 0);
+    for (unsigned i = 0; i < ARRAY_SIZE(words); i++) {
+        g_assert_cmphex(sid_direct_read(qts, 0x10 + 4 * i), ==, words[i]);
     }
     qtest_quit(qts);
 }
@@ -4920,7 +4993,9 @@ int main(int argc, char **argv)
                         GINT_TO_POINTER(true), test_dma_qspi);
     qtest_add_func("/artinchip-d21x/dma-qspi-quantum", test_dma_qspi_quantum);
     qtest_add_func("/artinchip-d21x/sid", test_sid);
+    qtest_add_func("/artinchip-d21x/sid-chipid", test_sid_chipid);
     qtest_add_func("/artinchip-d21x/sid-calibration", test_sid_calibration);
+    qtest_add_func("/artinchip-d21x/sid-retention", test_sid_retention);
     qtest_add_func("/artinchip-d21x/sid-boot-fuses", test_sid_boot_fuses);
     qtest_add_func("/artinchip-d21x/rtc", test_rtc);
     qtest_add_func("/artinchip-d21x/i2c", test_i2c);
