@@ -9,6 +9,7 @@
 #include "hw/nvram/artinchip_sid.h"
 #include "migration/vmstate.h"
 
+/* Controller offsets from the MMIO base. */
 #define SID_CONTROL       0x000
 #define SID_ADDRESS       0x004
 #define SID_WRITE_DATA    0x008
@@ -19,6 +20,10 @@
 #define SID_VERSION       0x0fc
 #define SID_SHADOW        0x200
 #define SID_BANK_SIZE     0x100
+
+/* Fuse offsets relative to SID_SHADOW, also used by SID_ADDRESS. */
+#define SID_CHIPID_LO     0x010
+#define SID_CHIPID_HI     0x014
 #define SID_MARK          0x018
 #define SID_CP_VERSION    0x01c
 #define SID_LDO_TRIM      0x028
@@ -26,6 +31,7 @@
 #define SID_FEATURE       0x024
 #define SID_BOOT_CONFIG   0x030
 #define SID_SECURITY      0x038
+
 #define SID_IDLE          (2 << 8)
 #define SID_READ_START    BIT(4)
 #define SID_WRITE_START   BIT(0)
@@ -40,6 +46,9 @@ struct ArtInChipSIDState {
     Clock *bus_clock;
     Clock *module_clock;
     bool v21;
+    /* D213 CHIPID occupies four words, including mark and CP revision. */
+    uint32_t chipid_word0;
+    uint32_t chipid_word1;
     uint32_t mark_word;
     uint32_t feature_word;
     uint32_t cp_word;
@@ -57,6 +66,10 @@ struct ArtInChipSIDState {
 static uint32_t artinchip_sid_fuse_word(ArtInChipSIDState *s, unsigned offset)
 {
     switch (offset) {
+    case SID_CHIPID_LO:
+        return s->chipid_word0;
+    case SID_CHIPID_HI:
+        return s->chipid_word1;
     case SID_MARK:
         return s->mark_word;
     case SID_CP_VERSION:
@@ -213,7 +226,7 @@ static const VMStateDescription vmstate_artinchip_sid_v21 = {
 
 static const VMStateDescription vmstate_artinchip_sid = {
     .name = TYPE_ARTINCHIP_SID,
-    .version_id = 4,
+    .version_id = 5,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(address, ArtInChipSIDState),
@@ -228,6 +241,8 @@ static const VMStateDescription vmstate_artinchip_sid = {
         VMSTATE_UINT32_EQUAL_V(cp_word, ArtInChipSIDState, 4),
         VMSTATE_UINT32_EQUAL_V(ldo_word, ArtInChipSIDState, 4),
         VMSTATE_UINT32_EQUAL_V(adc_word, ArtInChipSIDState, 4),
+        VMSTATE_UINT32_EQUAL_V(chipid_word0, ArtInChipSIDState, 5),
+        VMSTATE_UINT32_EQUAL_V(chipid_word1, ArtInChipSIDState, 5),
         VMSTATE_END_OF_LIST()
     },
     .subsections = (const VMStateDescription * const []) {
@@ -239,6 +254,8 @@ static const VMStateDescription vmstate_artinchip_sid = {
 static const Property artinchip_sid_properties[] = {
     DEFINE_PROP_BOOL("v21", ArtInChipSIDState, v21, false),
     DEFINE_PROP_UINT32("package-id", ArtInChipSIDState, package_id, 0),
+    DEFINE_PROP_UINT32("chipid-word0", ArtInChipSIDState, chipid_word0, 0),
+    DEFINE_PROP_UINT32("chipid-word1", ArtInChipSIDState, chipid_word1, 0),
     DEFINE_PROP_UINT32("mark-word", ArtInChipSIDState, mark_word, 0),
     DEFINE_PROP_UINT32("cp-word", ArtInChipSIDState, cp_word, 0),
     DEFINE_PROP_UINT32("ldo-word", ArtInChipSIDState, ldo_word, 0),

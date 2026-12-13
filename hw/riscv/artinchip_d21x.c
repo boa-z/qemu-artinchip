@@ -2,6 +2,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/units.h"
+#include "qemu/bitops.h"
 #include "qapi/error.h"
 #include "hw/audio/artinchip_codec.h"
 #include "hw/audio/artinchip_i2s.h"
@@ -173,6 +174,7 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
     DeviceState *wdt;
     DeviceState *wri;
     DeviceState *sid;
+    uint32_t feature;
     DeviceState *rtc;
     DeviceState *adcim;
     DeviceState *gpai;
@@ -584,7 +586,11 @@ static void artinchip_d21x_realize(DeviceState *dev, Error **errp)
 
     sid = qdev_new(TYPE_ARTINCHIP_SID);
     object_property_add_child(OBJECT(soc), "sid", OBJECT(sid));
-    qdev_prop_set_uint32(sid, "feature-word", soc->sid_feature_word);
+    /* The board supplies DDR [23:20]. Preserve temperature trim [19:16]. */
+    feature = object_property_get_uint(OBJECT(sid), "feature-word",
+                                       &error_abort);
+    feature = deposit32(feature, 20, 4, soc->sid_feature_word >> 20);
+    qdev_prop_set_uint32(sid, "feature-word", feature);
     qdev_connect_clock_in(sid, "bus-clock",
                          qdev_get_clock_out(cmu, "sid-bus-clock"));
     qdev_connect_clock_in(sid, "module-clock",

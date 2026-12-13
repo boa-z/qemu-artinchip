@@ -1010,6 +1010,15 @@ the software test coverage. Every row is pending physical board comparison.
      - Read-only virtual fuses through the shadow window and direct read
        command, with bus and module gates. The board sets the DDR3 128 MiB
        feature field using the encoding in Luban-Lite ``ram_param.c``.
+       Fuse offsets are relative to the shadow window at ``0x19010200``.
+       The four little-endian words of the D213 CHIPID at offsets
+       ``0x10``, ``0x14``, ``0x18`` and ``0x1c`` can be supplied with
+       ``-global artinchip-sid.chipid-word0=VALUE``, ``chipid-word1``,
+       ``mark-word`` and ``cp-word`` respectively. The CP revision uses
+       bits 25:20 of the last word. The controller register at
+       ``0x1901001c`` is distinct and has no inferred package value.
+       The board fixes bits 23:20 of ``feature-word`` at offset ``0x24``.
+       Synthetic temperature trim occupies bits 19:16 of that word.
        The boot and security configuration words at ``0x30`` and ``0x38``
        default to zero and can be set for register diagnostics with
        ``-global artinchip-sid.boot-config-word=VALUE`` and
