@@ -193,6 +193,7 @@
 #define UART_USR       0x7c
 #define PLIC_BASE      0x20000000
 #define PLIC_M_ENABLE  0x2000
+#define PLIC_PER       0x1ffffc
 #define PLIC_M_CLAIM   0x200004
 #define CLINT_MTIME    0x2400bff8
 #define CMU_GTC        0x1802090c
@@ -428,6 +429,18 @@ static void test_memory(void)
     qtest_writel(qts, DDR_BASE + 0x7fffffc, 0x55667788);
     g_assert_cmphex(qtest_readl(qts, SRAM_BASE + 0x17ffc), ==, 0x11223344);
     g_assert_cmphex(qtest_readl(qts, DDR_BASE + 0x7fffffc), ==, 0x55667788);
+    qtest_quit(qts);
+}
+
+static void test_plic_delegation(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo");
+
+    g_assert_cmphex(qtest_readl(qts, PLIC_BASE + PLIC_PER), ==, 0);
+    qtest_writel(qts, PLIC_BASE + PLIC_PER, UINT32_MAX);
+    g_assert_cmphex(qtest_readl(qts, PLIC_BASE + PLIC_PER), ==, 1);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, PLIC_BASE + PLIC_PER), ==, 0);
     qtest_quit(qts);
 }
 
@@ -4462,6 +4475,7 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/artinchip-d21x/memory", test_memory);
+    qtest_add_func("/artinchip-d21x/plic-delegation", test_plic_delegation);
     qtest_add_func("/artinchip-d21x/uart-irq", test_uart_irq);
     qtest_add_func("/artinchip-d21x/uart-dma", test_uart_dma);
     qtest_add_func("/artinchip-d21x/timers", test_timers);

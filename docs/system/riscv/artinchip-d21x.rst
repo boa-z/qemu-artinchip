@@ -882,8 +882,11 @@ the software test coverage. Every row is pending physical board comparison.
        The board enables level-sensitive gateway behavior. An asserted
        source can be claimed again after completion, as exercised by
        the SDMC test.
-       159 external IDs follow the Linux tree. Vendor permission and
-       extended source registers used in SDK initialization remain absent.
+       159 external IDs follow the Linux tree. M-mode firmware must set bit 0
+       at ``0x201ffffc`` before S-mode can access the PLIC. Reset clears
+       this bit. The generated device tree uses ``thead,c900-plic`` so
+       OpenSBI enables delegation. Extended source registers used in SDK
+       initialization remain absent.
    * - CLINT at ``0x24000000``
      - Partially Implemented
      - Vendor DT and Luban-Lite core header. Machine software interrupt
