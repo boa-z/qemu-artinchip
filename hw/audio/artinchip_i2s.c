@@ -35,6 +35,7 @@
 #define I2S_TX_ENABLE   BIT(2)
 #define I2S_LOOPBACK    BIT(3)
 #define I2S_MUTE        BIT(6)
+#define I2S_DOUT_ENABLE BIT(8)
 #define I2S_CLK_MASTER  (BIT(18) | BIT(17))
 #define I2S_RX_READY    BIT(0)
 #define I2S_RX_OVERRUN  BIT(1)
@@ -114,23 +115,48 @@ static uint64_t i2s_frame_ticks(const ArtInChipI2SState *s)
         0, 1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 176, 192,
     };
     uint32_t control = s->regs[I2S_CTL / 4];
-    uint32_t required = I2S_ENABLE | I2S_LOOPBACK | I2S_RX_ENABLE |
-                        I2S_TX_ENABLE | I2S_CLK_MASTER;
+    uint32_t required = I2S_ENABLE | I2S_TX_ENABLE | I2S_CLK_MASTER;
     unsigned mode = extract32(control, 4, 2);
     unsigned period = extract32(s->regs[I2S_FMT0 / 4], 8, 10) + 1;
 
     if ((control & required) != required || mode == 3 ||
         !i2s_sample_bits(s) || (s->regs[I2S_FMT1 / 4] & 0xcf) ||
-        (s->regs[I2S_CH_CFG / 4] & 0xff) != 0x11 ||
+        (s->regs[I2S_CH_CFG / 4] & 0xf) != 1 ||
         (s->regs[I2S_TX_SELECT / 4] & 0xfffff) != 0x10003 ||
-        (s->regs[I2S_RX_SELECT / 4] & 0xf0000) != 0x10000 ||
-        (s->regs[I2S_TX_MAP1 / 4] & 0xff) != 0x10 ||
-        (s->regs[I2S_RX_MAP1 / 4] & 0xff) != 0x10) {
+        (s->regs[I2S_TX_MAP1 / 4] & 0xff) != 0x10) {
+        return 0;
+    }
+
+    if (control & I2S_LOOPBACK) {
+        if (!(control & I2S_RX_ENABLE) ||
+            (s->regs[I2S_CH_CFG / 4] & 0xf0) != 0x10 ||
+            (s->regs[I2S_RX_SELECT / 4] & 0xf0000) != 0x10000 ||
+            (s->regs[I2S_RX_MAP1 / 4] & 0xff) != 0x10) {
+            return 0;
+        }
+    } else if (!(control & I2S_DOUT_ENABLE)) {
         return 0;
     }
 
     return period * (mode ? 2 : 1) *
            dividers[extract32(s->regs[I2S_CLK_DIV / 4], 4, 4)];
+}
+
+/*
+ * In TX-only DMA mode there is no receiver to observe each serial frame.
+ * Service up to eight stereo frames per callback, leaving at least half
+ * the programmed watermark for the DMA engine. Keep frame granularity for
+ * PIO, interrupt-driven playback and loopback.
+ */
+static unsigned i2s_batch_frames(const ArtInChipI2SState *s)
+{
+    unsigned threshold = extract32(s->regs[I2S_FIFO_CTL / 4], 12, 7);
+
+    if ((s->regs[I2S_CTL / 4] & (I2S_LOOPBACK | I2S_RX_ENABLE)) ||
+        s->regs[I2S_INT_ENABLE / 4] != I2S_TX_DRQ) {
+        return 1;
+    }
+    return MAX(1, MIN(8, threshold / 4));
 }
 
 static void i2s_schedule(ArtInChipI2SState *s, int64_t from)
@@ -139,7 +165,8 @@ static void i2s_schedule(ArtInChipI2SState *s, int64_t from)
 
     if (ticks && clock_is_enabled(s->bus_clock) &&
         clock_is_enabled(s->module_clock)) {
-        uint64_t delay = clock_ticks_to_ns(s->module_clock, ticks);
+        uint64_t delay = clock_ticks_to_ns(s->module_clock,
+                                           ticks * i2s_batch_frames(s));
 
         timer_mod_ns(s->frame_timer, from + MAX(1, delay));
     } else {
@@ -155,10 +182,8 @@ static void i2s_clock_changed(void *opaque, ClockEvent event)
     i2s_update_requests(s);
 }
 
-static void i2s_frame(void *opaque)
+static void i2s_shift_frame(ArtInChipI2SState *s)
 {
-    ArtInChipI2SState *s = opaque;
-
     for (unsigned channel = 0; channel < 2; channel++) {
         uint32_t sample;
 
@@ -167,12 +192,26 @@ static void i2s_frame(void *opaque)
             break;
         }
         sample = fifo32_pop(&s->tx_fifo);
+        /* External serial output consumes samples without feeding RX. */
+        if (!(s->regs[I2S_CTL / 4] & I2S_LOOPBACK)) {
+            continue;
+        }
         if (fifo32_is_full(&s->rx_fifo)) {
             s->regs[I2S_INT_STATUS / 4] |= I2S_RX_OVERRUN;
             continue;
         }
         fifo32_push(&s->rx_fifo, s->regs[I2S_CTL / 4] & I2S_MUTE ? 0 : sample);
         s->regs[I2S_RX_COUNT / 4]++;
+    }
+}
+
+static void i2s_frame(void *opaque)
+{
+    ArtInChipI2SState *s = opaque;
+    unsigned frames = i2s_batch_frames(s);
+
+    while (frames--) {
+        i2s_shift_frame(s);
     }
     i2s_fifo_changed(s);
     i2s_schedule(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
@@ -233,6 +272,7 @@ static void i2s_write(void *opaque, hwaddr offset, uint64_t value,
     ArtInChipI2SState *s = opaque;
     unsigned bits;
     uint64_t old_ticks;
+    unsigned old_batch = i2s_batch_frames(s);
 
     if (!clock_is_enabled(s->bus_clock)) {
         return;
@@ -260,6 +300,9 @@ static void i2s_write(void *opaque, hwaddr offset, uint64_t value,
             fifo32_reset(&s->rx_fifo);
         }
         s->regs[I2S_FIFO_CTL / 4] = value & 0x7f3f7;
+        if (old_batch != i2s_batch_frames(s)) {
+            i2s_schedule(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+        }
         break;
     case I2S_INT_STATUS:
         s->regs[I2S_INT_STATUS / 4] &= ~value;
@@ -268,13 +311,17 @@ static void i2s_write(void *opaque, hwaddr offset, uint64_t value,
     case I2S_INT_ENABLE:
         s->regs[I2S_INT_ENABLE / 4] = value & (I2S_IRQ_MASK | I2S_TX_DRQ |
                                               I2S_RX_DRQ);
+        if (old_batch != i2s_batch_frames(s)) {
+            i2s_schedule(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+        }
         i2s_update_requests(s);
         return;
     default:
         if (offset / 4 < ARRAY_SIZE(masks) && masks[offset / 4]) {
             old_ticks = i2s_frame_ticks(s);
             s->regs[offset / 4] = value & masks[offset / 4];
-            if (i2s_frame_ticks(s) != old_ticks) {
+            if (i2s_frame_ticks(s) != old_ticks ||
+                old_batch != i2s_batch_frames(s)) {
                 i2s_schedule(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
             }
             i2s_update_requests(s);

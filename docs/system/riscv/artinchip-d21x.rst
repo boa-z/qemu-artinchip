@@ -1388,7 +1388,9 @@ the software test coverage. Every row is pending physical board comparison.
        Master-clocked stereo linear PCM internal loopback supports the
        default channel order, TX and RX FIFOs, threshold DMA requests,
        interrupts, clock gates and reset. QTest transfers signed 16-bit and
-       32-bit samples through both DMA directions. External audio, slave
+       32-bit samples through both DMA directions. With DOUT enabled,
+       stereo playback drains the TX FIFO at the programmed frame rate
+       without looping data into RX or producing host audio. Slave
        clocking, multi-channel TDM and companded formats remain open. The
        stock Demo128 device tree leaves both I2S controllers disabled.
 

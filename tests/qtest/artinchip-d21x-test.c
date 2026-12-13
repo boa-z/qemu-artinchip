@@ -2988,6 +2988,92 @@ static void test_sdmc(void)
     g_assert_cmpint(g_unlink(path), ==, 0);
 }
 
+static void test_i2s_playback(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo");
+    const uint32_t base = 0x18601000;
+    const uint32_t cmu = 0x18020824;
+
+    /* 24 MHz oscillator, BCLK /16, stereo 16-bit: 21333 ns per frame. */
+    qtest_writel(qts, cmu, 0x3100);
+    qtest_writel(qts, base + 0x04, 0xf33);
+    qtest_writel(qts, base + 0x24, 0x172);
+    qtest_writel(qts, base + 0x30, 1);
+    qtest_writel(qts, base + 0x34, 0x110003);
+    qtest_writel(qts, base + 0x48, 0x76543210);
+    for (unsigned i = 0; i < 4; i++) {
+        qtest_writew(qts, base + 0x20, i);
+    }
+    qtest_writel(qts, base, 0x60115);
+    qtest_clock_step(qts, 21000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x107c0000);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x107e0000);
+    qtest_writel(qts, cmu, 0x3000);
+    qtest_clock_step(qts, 50000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x107e0000);
+    qtest_writel(qts, cmu, 0x3100);
+    qtest_clock_step(qts, 22000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x10800000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x0c) & BIT(6), ==, 0);
+    qtest_clock_step(qts, 22000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x0c) & BIT(6), ==, BIT(6));
+    g_assert_cmphex(qtest_readl(qts, base + 0x2c), ==, 0);
+    qtest_writel(qts, base, 0x60111);
+    qtest_writel(qts, base + 0x0c, BIT(6));
+    qtest_clock_step(qts, 50000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x0c) & BIT(6), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_i2s_playback_dma(void)
+{
+    QTestState *qts = qtest_init("-M artinchip-d21x-d213ecv-demo");
+    const uint32_t base = 0x18601000;
+    const uint32_t desc = SRAM_BASE + 0x4000;
+    const uint32_t config = BIT(25) | BIT(24) | (13 << 16) | BIT(9) | 1;
+
+    /* 24 MHz / 4 / 32 = 187.5 kHz. A batch spans 42.666 us. */
+    qtest_writel(qts, CMU_DMA, 0x3000);
+    qtest_writel(qts, 0x18020824, 0x3100);
+    qtest_writel(qts, base + 0x04, 0xf33);
+    qtest_writel(qts, base + 0x24, 0x131);
+    qtest_writel(qts, base + 0x30, 1);
+    qtest_writel(qts, base + 0x34, 0x110003);
+    qtest_writel(qts, base + 0x48, 0x76543210);
+    dma_descriptor(qts, desc, config, DDR_BASE, base + 0x20, 160, DMA_END);
+    qtest_writel(qts, DMA_MODE, BIT(3));
+    qtest_writel(qts, DMA_TASK, desc);
+    qtest_writel(qts, DMA_ENABLE, 1);
+    qtest_writel(qts, base + 0x1c, BIT(7));
+    qtest_writel(qts, base, 0x60115);
+
+    /* The DMA controller fills to 64 samples, then refills 16 at once. */
+    qtest_clock_step(qts, 42000);
+    g_assert_cmpuint(qtest_readl(qts, DMA_LEFT), ==, 32);
+    g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x10400000);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x10500000);
+    qtest_clock_step(qts, 1000);
+    g_assert_cmpuint(qtest_readl(qts, DMA_LEFT), ==, 0);
+    g_assert_cmpuint(qtest_readl(qts, base + 0x28), ==, 80);
+    g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x10400000);
+
+    /* A low watermark and PIO both need single-frame service. */
+    qtest_writel(qts, base + 0x14, 4 << 12);
+    qtest_clock_step(qts, 6000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x10420000);
+    qtest_writel(qts, base + 0x14, 64 << 12);
+    qtest_clock_step(qts, 6000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x10420000);
+    qtest_writel(qts, base + 0x1c, 0);
+    qtest_clock_step(qts, 6000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x18), ==, 0x10440000);
+    g_assert_cmphex(qtest_readl(qts, base + 0x0c) & BIT(6), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, base + 0x2c), ==, 0);
+    qtest_quit(qts);
+}
+
 static void test_i2s_loopback_dma(void)
 {
     static const uint32_t samples[] = {
@@ -4787,6 +4873,8 @@ int main(int argc, char **argv)
     qtest_add_func("/artinchip-d21x/video-avc-decode", test_video_avc_decode);
 #endif
     qtest_add_func("/artinchip-d21x/codec-dma", test_codec_dma);
+    qtest_add_func("/artinchip-d21x/i2s-playback", test_i2s_playback);
+    qtest_add_func("/artinchip-d21x/i2s-playback-dma", test_i2s_playback_dma);
     qtest_add_func("/artinchip-d21x/i2s-loopback-dma", test_i2s_loopback_dma);
     qtest_add_func("/artinchip-d21x/codec-dmic-capture",
                    test_codec_dmic_capture);
