@@ -18,8 +18,8 @@ is a reference for scope. E907 CLIC and fast-interrupt entry, independent
 ISA changes, and board wiring each need their own review and tests.
 
 The downstream series is based on QEMU upstream `master` at
-`7223ad1c9ba3`. The immediately preceding baseline was `3c061218fcf3`.
-The rebased shared series ends at `ef6d3f3a46` on `feat/qemu-common`.
+`20c0565dea3c`. The immediately preceding baseline was `7223ad1c9ba3`.
+The rebased shared series ends at `7b4b8da2c4` on `feat/qemu-common`.
 That branch provides the Zbit ZB25VQ128A SPI NOR model. The Demo68 boot
 fixtures and board tests for the part live on `feat/artinchip`.
 
@@ -96,10 +96,14 @@ boundary tests follow the documented v5.1 output end-address register.
 The fork stacks `feat/qemu-common` on QEMU upstream `master`, then
 `feat/artinchip` on `feat/qemu-common`.
 
+- `master` mirrors `upstream/master` without downstream commits.
 - `feat/qemu-common` carries reusable QEMU changes, T-Head CPU and CLIC
-  support, and standalone CPU validation on `virt`.
+  support, optional PLIC delegation, W25N01GV ECC injection and standalone
+  device and CPU tests.
 - `feat/artinchip` carries the integration for all supported ArtInChip SoCs,
-  their peripherals, boards, boot ROMs and board-level validation.
+  their peripherals, boards, boot ROMs and board-level validation. This
+  includes D21x PLIC wiring, I2S DMA playback, display timing, thermal and
+  watchdog models, and GE and JPEG tests.
 
 Develop changes shared with other QEMU platforms on `feat/qemu-common`.
 When updating the upstream base, rebase `feat/qemu-common` first. After
@@ -209,8 +213,9 @@ the UART DMA path.
 The USB token hook keeps existing USB devices on core control-transfer handling
 unless their class selects raw tokens. The shared branch tests the EHCI
 interrupt mask on q35 and packed PPM output with Bochs display. Platform
-QTests verify the ArtInChip USB routes and display pixels. The WAV exit fix
-includes the standalone audio test linkage. The shared branch also carries the digital video source
+QTests verify the ArtInChip USB routes and display pixels. An AC97 QTest
+checks audio cleanup on exit with the WAV backend. The shared branch also
+carries the digital video source
 interface. The [C906/C907FD CPU validation](docs/system/riscv/artinchip-c9xx-cpu.rst)
 describes the CPU-only probes and shared RISC-V findings. Fork-specific code
 remains experimental and is subject to the code provenance requirements in
@@ -226,6 +231,9 @@ remains experimental and is subject to the code provenance requirements in
 - The SDK burner image generated from the Luban `d211_demo128_nand` build
   booted on D213 through SPL, OpenSBI, U-Boot, and Linux 5.10.44. The console
   reported a read/write UBIFS root.
+- In the separate guest ROM Linux shell test, Luban Linux 5.10.44 reached
+  the prompt after an `S90adbd` store access fault at `ffffffff40970002`.
+  The shell check does not validate ADB startup.
 - The D21x Luban-Lite 1.3.3 burner image booted through tinySPL to MSH. The
   shell listed `/rodata` and `/data` and reported running RT-Thread tasks.
 - The Demo88 production image imported to NAND booted the stock SPL, FIT,
