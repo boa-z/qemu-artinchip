@@ -518,13 +518,14 @@ static void de_frame(void *opaque)
             s->regs[DE_IRQ_STATUS / 4] |= DE_CONFIG_DONE;
         }
     }
+    /* Host scanout work must not extend the programmed frame period. */
+    de_schedule(s);
     if (!de_scanout(s, false)) {
         s->regs[DE_IRQ_STATUS / 4] |= DE_UNDERFLOW;
     }
     s->redraw = false;
     s->regs[DE_IRQ_STATUS / 4] |= DE_VBLANK;
     de_update_irq(s);
-    de_schedule(s);
 }
 
 static void de_clock_update(void *opaque, ClockEvent event)
